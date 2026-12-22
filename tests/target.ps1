@@ -1,5 +1,5 @@
 # Test window: appends every interaction it receives to $Out.
-param([string]$Out)
+param([string]$Out, [switch]$Empty)
 Add-Type -AssemblyName System.Windows.Forms
 function Note($text) { Add-Content -LiteralPath $Out -Value $text }
 $form = [Windows.Forms.Form]@{ Text = 'wJump test target'; Width = 420; Height = 320; StartPosition = 'CenterScreen'; TopMost = $true }
@@ -18,7 +18,11 @@ $list = [Windows.Forms.ListBox]@{ Left = 20; Top = 130; Width = 200; Height = 10
 [void]$list.Items.AddRange(@('One', 'Two', 'Three'))
 $list.add_MouseDoubleClick({ Note "double:$($list.Items[$list.IndexFromPoint($_.Location)])" })
 $list.add_MouseUp({ if ($_.Button -eq 'Right') { Note "right:$($list.Items[$list.IndexFromPoint($_.Location)])" } })
-$form.MainMenuStrip = $menu
-$form.Controls.AddRange(@($text, $button, $list, $menu))
+if ($Empty) {
+    $form.FormBorderStyle = 'None'
+} else {
+    $form.MainMenuStrip = $menu
+    $form.Controls.AddRange(@($text, $button, $list, $menu))
+}
 $form.add_Shown({ $form.Activate(); [void]$text.Focus(); Note "hwnd:$($form.Handle)" })
 [void]$form.ShowDialog()

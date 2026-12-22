@@ -1,7 +1,7 @@
 //! Finds clickable elements through UI Automation, in one bulk cached query per window.
 
 use crate::model::{dedup, Element, Rect};
-use windows::core::{Interface, Result, BOOL};
+use windows::core::{Interface, Result, BOOL, BSTR, HRESULT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Variant::VARIANT;
@@ -58,8 +58,17 @@ impl Scanner {
                 uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
             let enabled =
                 uia.CreatePropertyCondition(UIA_IsEnabledPropertyId, &VARIANT::from(true))?;
-            let condition =
-                uia.CreateAndCondition(&uia.CreateAndCondition(&visible, &enabled)?, &clickable)?;
+            // File Explorer exposes every column of every file as an edit field of this class.
+            let explorer_cell = uia.CreatePropertyCondition(
+                UIA_ClassNamePropertyId,
+                &VARIANT::from(BSTR::from("UIProperty")),
+            )?;
+            let condition = uia.CreateAndConditionFromNativeArray(&[
+                Some(visible),
+                Some(enabled),
+                Some(uia.CreateNotCondition(&explorer_cell)?),
+                Some(clickable),
+            ])?;
 
             let cache = uia.CreateCacheRequest()?;
             for p in [
@@ -83,7 +92,15 @@ impl Scanner {
             // A popup can close mid-scan; that must not fail the whole scan.
             let _ = self.scan_window(hwnd, &mut found);
         }
-        self.scan_window(target, &mut found)?;
+        let popups = found.len();
+        if let Err(e) = self.scan_window(target, &mut found) {
+            // The app rebuilt part of its UI while it was being read; a second look usually works.
+            if e.code() != HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32) {
+                return Err(e);
+            }
+            found.truncate(popups);
+            self.scan_window(target, &mut found)?;
+        }
         let mut found = dedup(found);
         found.truncate(MAX_ELEMENTS);
         Ok(found)

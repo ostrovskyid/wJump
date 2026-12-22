@@ -2,6 +2,7 @@
 
 use crate::hints::place_badges;
 use crate::model::{Action, Rect};
+use crate::scanner::window_rect;
 use std::cell::RefCell;
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -64,46 +65,43 @@ impl Overlay {
         }
     }
 
-    /// Lays out badges for `targets` (screen coordinates) and shows them.
+    /// Shows a label on each target (screen coordinates).
     pub fn show(&self, target: HWND, targets: &[Rect], labels: &[String]) -> Result<()> {
         let Some(area) = targets.iter().copied().reduce(|a, b| a.union(&b)) else { return Ok(()) };
-        unsafe {
-            let px = |v: i32| v * GetDpiForWindow(target).max(96) as i32 / 96;
-            let font = CreateFontW(
-                -px(13), 0, 0, 0, FW_BOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Consolas"),
-            );
-            let dc = GetDC(None);
-            let old = SelectObject(dc, font.into());
-            let sizes: Vec<_> = labels
-                .iter()
-                .map(|l| {
-                    let mut s = SIZE::default();
-                    let _ = GetTextExtentPoint32W(dc, &wide(l), &mut s);
-                    (s.cx + px(6), s.cy + px(2))
-                })
-                .collect();
-            SelectObject(dc, old);
-            ReleaseDC(None, dc);
+        let (font, sizes) = measure(target, labels);
+        self.present(area, &place_badges(targets, &sizes, area), labels, font)
+    }
 
-            let badges = place_badges(targets, &sizes, area)
-                .iter()
-                .zip(labels)
-                .map(|(r, l)| {
-                    let r = RECT {
-                        left: r.left - area.left,
-                        top: r.top - area.top,
-                        right: r.right - area.left,
-                        bottom: r.bottom - area.top,
-                    };
-                    (r, wide(l))
-                })
-                .collect();
-            SCENE.with_borrow_mut(|s| {
-                let _ = DeleteObject(s.font.into());
-                *s = Scene { badges, font, ..Default::default() };
-            });
-            self.update("", Action::Click);
+    /// Shows a short text in the middle of the target window.
+    pub fn message(&self, target: HWND, text: &str) -> Result<()> {
+        let text = [text.to_string()];
+        let (font, sizes) = measure(target, &text);
+        let (x, y) = window_rect(target)?.center();
+        let (w, h) = sizes[0];
+        let area = Rect::new(x - w / 2, y - h / 2, x - w / 2 + w, y - h / 2 + h);
+        self.present(area, &[area], &text, font)
+    }
+
+    fn present(&self, area: Rect, badges: &[Rect], labels: &[String], font: HFONT) -> Result<()> {
+        let badges = badges
+            .iter()
+            .zip(labels)
+            .map(|(r, l)| {
+                let r = RECT {
+                    left: r.left - area.left,
+                    top: r.top - area.top,
+                    right: r.right - area.left,
+                    bottom: r.bottom - area.top,
+                };
+                (r, wide(l))
+            })
+            .collect();
+        SCENE.with_borrow_mut(|s| {
+            let _ = unsafe { DeleteObject(s.font.into()) };
+            *s = Scene { badges, font, ..Default::default() };
+        });
+        self.update("", Action::Click);
+        unsafe {
             SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
@@ -134,6 +132,30 @@ impl Overlay {
 
     pub fn hide(&self) {
         let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+    }
+}
+
+/// The badge font for the target's display scaling, and the badge size of each text.
+fn measure(target: HWND, texts: &[String]) -> (HFONT, Vec<(i32, i32)>) {
+    unsafe {
+        let px = |v: i32| v * GetDpiForWindow(target).max(96) as i32 / 96;
+        let font = CreateFontW(
+            -px(13), 0, 0, 0, FW_BOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Consolas"),
+        );
+        let dc = GetDC(None);
+        let old = SelectObject(dc, font.into());
+        let sizes = texts
+            .iter()
+            .map(|t| {
+                let mut s = SIZE::default();
+                let _ = GetTextExtentPoint32W(dc, &wide(t), &mut s);
+                (s.cx + px(6), s.cy + px(2))
+            })
+            .collect();
+        SelectObject(dc, old);
+        ReleaseDC(None, dc);
+        (font, sizes)
     }
 }
 

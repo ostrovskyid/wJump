@@ -7,7 +7,7 @@ A feature gets in only if it helps to find or click something. Speed comes befor
 ## Where we are
 
 Working prototype: `Ctrl+;` shows hints on the active window and its open menus; click,
-double-click, right-click. 7 unit tests and 9 end-to-end checks pass.
+double-click, right-click. 7 unit tests and 11 end-to-end checks pass.
 
 Measured on 2026-12-23 (`--scan`, release build, warm runs):
 
@@ -15,31 +15,34 @@ Measured on 2026-12-23 (`--scan`, release build, warm runs):
 |---|---|---|
 | Claude app | 114 | ~75 ms |
 | Chrome | 277 | ~250 ms |
+| File Explorer | 112 | ~190 ms |
+| VS Code | 153 | ~90 ms |
 
 The exe is 250 KB. It uses about 18 MB of memory while running.
 
 Known gaps:
-- Chrome is too slow to feel instant.
-- Several windows returned 0 elements in the first scan. Minimized or hidden windows would
-  explain it, but that was not checked.
-- Not tested: File Explorer, VS Code, several monitors, mixed display scaling, elevated apps.
-- If a scan finds nothing or fails, the user sees nothing at all.
+- Chrome and File Explorer are too slow to feel instant.
+- Not tested: several monitors, mixed display scaling, elevated apps.
 
 ## 1. Reliable
 
-- [ ] Check File Explorer, VS Code, Chrome, Windows Settings and Office/PDF apps in real use;
-      list what is missing or wrongly labelled
-- [ ] Explain the windows that returned 0 elements
-- [ ] Retry once when the UI changes mid-scan ("element not available", 0x80040201)
-- [ ] Show a short message when there is nothing to hint
-- [ ] Test two monitors with different scaling
-- [ ] Decide on elevated apps: document the limit, or offer "run as administrator"
+- [x] Explain the windows that returned 0 elements: all were hidden or invisible helper windows
+- [x] File Explorer: 112 -> 68 hints by skipping the per-column cells of each file
+- [x] VS Code, Windows Settings, Chrome and Claude app return sensible elements
+- [x] Retry once when the UI changes mid-scan (no automated test, hard to trigger on purpose)
+- [x] Show a short message when there is nothing to hint, or the window can't be read
+- [ ] Use it daily for a few days and list what is missing or wrongly labelled
+- [ ] Telegram, Warp, Superhuman, Raycast: check with their windows open
+- [ ] Two monitors with different scaling (only one monitor was available)
+- [ ] Elevated apps: Windows blocks clicks into them unless wJump is elevated too; check what
+      the user sees, then decide
 
 **Done when** hints work in every app used daily, or the exception is written down.
 
 ## 2. Fast
 
 - [ ] Log the scan in parts: UI Automation query, reading results, drawing
+- [ ] Find out why File Explorer needs ~190 ms (skipping cells did not measurably change it)
 - [ ] Find out why Chrome needs ~250 ms and try: fewer conditions, control view only,
       searching the page separately from the browser frame
 - [ ] If the query itself is the limit, try scanning in the background when a window gets

@@ -6,6 +6,8 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
@@ -56,16 +58,24 @@ function Check($what, [bool]$ok) {
 }
 function Saw($event) { WaitFor { (Lines $events) -contains $event } 1500 }
 
+function OpenTarget([string[]]$extra) {
+    $script:target = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList (@('-NoProfile', '-File', "`"$PSScriptRoot\target.ps1`"", '-Out', "`"$events`"") + $extra)
+    if (-not (WaitFor { (Lines $events) -like 'hwnd:*' } 15000)) { throw 'test window did not open' }
+    $script:hwnd = [IntPtr][long](@(Lines $events) -like 'hwnd:*')[0].Substring(5)
+}
+function FocusTarget {
+    [void][W.U]::SetForegroundWindow($hwnd)
+    [void](WaitFor { [W.U]::GetForegroundWindow() -eq $hwnd })
+}
+function OverlayVisible { [W.U]::IsWindowVisible([W.U]::FindWindow('wJumpOverlay', [NullString]::Value)) }
+
 $old = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$old)
 $target = $app = $null
 try {
-    $target = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$PSScriptRoot\target.ps1`"", '-Out', "`"$events`""
-    if (-not (WaitFor { (Lines $events) -like 'hwnd:*' } 15000)) { throw 'test window did not open' }
-    $hwnd = [IntPtr][long](@(Lines $events) -like 'hwnd:*')[0].Substring(5)
+    OpenTarget
     $app = Start-Process $Exe -PassThru -ArgumentList '--log', "`"$log`""
     if (-not (WaitFor { (Lines $log) -contains 'ready' })) { throw 'wJump did not start (already running?)' }
-    [void][W.U]::SetForegroundWindow($hwnd)
-    [void](WaitFor { [W.U]::GetForegroundWindow() -eq $hwnd })
+    FocusTarget
 
     $l = LabelOf 'Alpha'; Hints; TypeLabel $l
     Check 'hint clicks a button' (Saw 'click:Alpha')
@@ -87,6 +97,12 @@ try {
     Check 'Esc cancels and no key leaks into the app' (@(Lines $events).Count -eq $clicks)
     Guard; Tap ([byte][char]'X')
     Check 'typing works normally afterwards' (WaitFor { @(Lines $events) -like 'text:?' } 1500)
+
+    $target.Kill(); [void]$target.WaitForExit(2000); Remove-Item -LiteralPath $events
+    OpenTarget '-Empty'; FocusTarget; Guard
+    Down $CTRL; Tap $SEMI; Up $CTRL
+    Check 'a window with nothing to click shows a message' ((WaitFor { (Lines $log) -like 'no hints: nothing*' }) -and (WaitFor { OverlayVisible } 500))
+    Check 'the message goes away by itself' (WaitFor { -not (OverlayVisible) } 2500)
 }
 finally {
     if ($app) { & $Exe --quit | Out-Null; Check '--quit stops the app' ($app.WaitForExit(2000)); if (-not $app.HasExited) { $app.Kill() } }

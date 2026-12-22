@@ -18,7 +18,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const MSG_SCANNED: u32 = WM_APP + 10;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(4);
+const WATCH_TIMER: usize = 1;
 const WATCH_MS: u32 = 100;
+const MESSAGE_TIMER: usize = 2;
+const MESSAGE_MS: u32 = 1200;
 
 struct Request {
     session: u32,
@@ -112,6 +115,7 @@ impl App {
             }
             keyboard::MSG_CANCEL => self.end(),
             keyboard::MSG_UNHOOK => self.keyboard.unhook_if_idle(),
+            WM_TIMER if msg.wParam.0 == MESSAGE_TIMER => self.hide_message(),
             WM_TIMER => self.watch(),
             _ => {}
         }
@@ -121,6 +125,7 @@ impl App {
         if self.session.is_some() {
             return self.end();
         }
+        self.hide_message();
         let target = unsafe { GetForegroundWindow() };
         if target.is_invalid() {
             return;
@@ -138,7 +143,7 @@ impl App {
             pending: Vec::new(),
         });
         let _ = self.requests.send(Request { session: self.next_id, target: target.0 as isize });
-        unsafe { SetTimer(Some(self.overlay.hwnd), 1, WATCH_MS, None) };
+        unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
     }
 
     fn scanned(&mut self) {
@@ -147,9 +152,14 @@ impl App {
             let elements = match result.elements {
                 Ok(e) if !e.is_empty() => e,
                 other => {
-                    let why = other.err().map_or("nothing clickable".into(), |e| e.to_string());
+                    let target = s.target;
+                    let (text, why) = match other {
+                        Ok(_) => ("Nothing to click here", "nothing clickable".into()),
+                        Err(e) => ("This window can't be read", e.to_string()),
+                    };
                     self.log(&format!("no hints: {why}"));
-                    return self.end();
+                    self.end();
+                    return self.message(target, text);
                 }
             };
             let scan_ms = s.started.elapsed().as_secs_f64() * 1000.0;
@@ -198,9 +208,29 @@ impl App {
         let Some(s) = &self.session else { return };
         let moved_on = unsafe { GetForegroundWindow() } != s.target;
         let stuck = s.mode.is_none() && s.started.elapsed() > SCAN_TIMEOUT;
-        if moved_on || stuck {
-            self.log(if stuck { "scan timed out" } else { "window changed" });
+        let target = s.target;
+        if moved_on {
+            self.log("window changed");
             self.end();
+        } else if stuck {
+            self.log("scan timed out");
+            self.end();
+            self.message(target, "This window is not responding");
+        }
+    }
+
+    /// Tells the user why there are no hints. Does not capture keys.
+    fn message(&mut self, target: HWND, text: &str) {
+        if let Err(e) = self.overlay.message(target, text) {
+            return self.log(&format!("message failed: {e}"));
+        }
+        unsafe { SetTimer(Some(self.overlay.hwnd), MESSAGE_TIMER, MESSAGE_MS, None) };
+    }
+
+    fn hide_message(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), MESSAGE_TIMER) };
+        if self.session.is_none() {
+            self.overlay.hide();
         }
     }
 
@@ -208,7 +238,7 @@ impl App {
         self.session = None;
         self.overlay.hide();
         self.keyboard.release();
-        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), 1) };
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), WATCH_TIMER) };
     }
 
     fn log(&mut self, line: &str) {
