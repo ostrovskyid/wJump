@@ -34,6 +34,7 @@ hotkey -> `scanner` (worker thread) -> `Vec<Element>` -> mode -> `Action`
 | `src/model.rs` | `Element`, `Rect`, `Action`, dedup. No Windows code |
 | `src/hints.rs` | labels, key handling, badge placement. No Windows code |
 | `src/scanner.rs` | finds elements through UI Automation |
+| `src/strategy.rs` | picks full scan or skip-hidden scan per browser window. No Windows code |
 | `src/keyboard.rs` | keyboard hook, installed only while hints are showing |
 | `src/overlay.rs` | the window that draws the badges |
 | `src/action.rs` | mouse input |
@@ -46,6 +47,8 @@ A new mode (search) belongs next to `hints.rs`: pure logic with unit tests.
 - **Speed:** element properties are read in one cached bulk query (`FindAllBuildCache`). Never
   read a live property per element; each one is a cross-process call. A property that is needed
   must be added to the cache request. Compare `--scan` before and after touching the scanner.
+- **Skip-hidden scan:** browser windows only. In tree lists (File Explorer) a visible item can sit
+  below a hidden parent and would be lost. After changing it, compare element counts, not just time.
 - **Focus:** the overlay must never take focus, or open menus close. That is why keys come from
   a hook instead of a focused window.
 - **Hook:** keep the callback tiny, it delays every keystroke on the system. It must also stay

@@ -7,6 +7,7 @@ mod keyboard;
 mod model;
 mod overlay;
 mod scanner;
+mod strategy;
 
 use std::time::Instant;
 use windows::core::Result;
@@ -63,7 +64,7 @@ fn main() -> Result<()> {
 /// Prints counts and timings only, never element names: those can be private.
 fn bench(hwnd: HWND, runs: usize) -> Result<()> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
-    let scanner = scanner::Scanner::new()?;
+    let mut scanner = scanner::Scanner::new()?;
     for run in 1..=runs {
         let start = Instant::now();
         let found = scanner.scan(hwnd)?;

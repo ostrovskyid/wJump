@@ -87,13 +87,13 @@ pub fn run(log: Option<&str>) -> Result<()> {
 }
 
 fn scan_worker(work: Receiver<Request>, done: Sender<Scanned>, ui_thread: u32) {
-    let scanner = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().and_then(|_| Scanner::new());
+    let mut scanner = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().and_then(|_| Scanner::new());
     while let Ok(mut req) = work.recv() {
         // Only the newest request matters.
         while let Ok(newer) = work.try_recv() {
             req = newer;
         }
-        let elements = match &scanner {
+        let elements = match &mut scanner {
             Ok(s) => s.scan(HWND(req.target as _)),
             Err(e) => Err(e.clone()),
         };

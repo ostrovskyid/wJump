@@ -7,7 +7,7 @@ A feature gets in only if it helps to find or click something. Speed comes befor
 ## Where we are
 
 Working prototype: `Ctrl+;` shows hints on the active window and its open menus; click,
-double-click, right-click. 7 unit tests and 11 end-to-end checks pass.
+double-click, right-click. 10 unit tests and 11 end-to-end checks pass.
 
 Measured on 2026-12-23 (`--scan`, release build, warm runs):
 
@@ -21,7 +21,7 @@ Measured on 2026-12-23 (`--scan`, release build, warm runs):
 The exe is 250 KB. It uses about 18 MB of memory while running.
 
 Known gaps:
-- Chrome and File Explorer are too slow to feel instant.
+- File Explorer, and the first scan of a long page, are too slow to feel instant.
 - Not tested: several monitors, mixed display scaling, elevated apps.
 
 ## 1. Reliable
@@ -41,13 +41,28 @@ Known gaps:
 
 ## 2. Fast
 
-- [ ] Log the scan in parts: UI Automation query, reading results, drawing
-- [ ] Find out why File Explorer needs ~190 ms (skipping cells did not measurably change it)
-- [ ] Find out why Chrome needs ~250 ms and try: fewer conditions, control view only,
-      searching the page separately from the browser frame
-- [ ] If the query itself is the limit, try scanning in the background when a window gets
-      focus and reusing the result only while it is still valid
-- [ ] Keep a before/after table of `--scan` numbers here
+- [x] Measure the parts: nearly all time is the app walking its own element tree. Reading the
+      results takes under 1 ms and drawing 2-7 ms
+- [x] Compare 9 query variants: the existing bulk query was already the best
+- [x] Long browser pages: skip branches that are scrolled out of view. Only used when a full scan
+      of that window took over 120 ms and skipping proved faster (`src/strategy.rs`)
+- [ ] First hint in an app after wJump starts is slower than the next ones (VS Code: 250 ms, then
+      90 ms). Try warming up when a window gets focus, if it costs nothing noticeable
+- [ ] File Explorer, ~190 ms: most of it is the folder sidebar, about 1 ms per folder. Skipping
+      does not work there, it loses visible folders whose parent is scrolled away
+
+Median scan time in ms, 1400x900 Chrome window, warm runs, same element count before and after:
+
+| Page | Before | After |
+|---|---|---|
+| Test page with 700 rows | 398 | 163 |
+| MDN CSS reference | 232 | 111 |
+| Wikipedia, long article | 185 | 145 |
+| Hacker News | 146 | 127 |
+| GitHub repository | 105 | 114 (noise, same method) |
+| Claude app | 65 | 64 |
+
+The first scan of a slow page still takes the "before" time.
 
 **Target:** hints visible within 100 ms in normal apps and 150 ms in a heavy Chrome page.
 
@@ -75,10 +90,16 @@ not slower than before.
 - [ ] Start with Windows (off by default)
 - [ ] Small settings file: hotkey, hint letters, font size
 
+## Later (wanted, after stage 5)
+
+- [ ] Scroll mode: `j`/`k` and half pages, in the scroll area picked with a hint
+- [ ] Drag: pick the start with one hint and the end with another
+- [ ] Closed menus: find and run menu items without opening the menu first
+- [ ] OCR: hints for visible text in apps that expose no elements; must not slow normal hints
+
 ## Not planned
 
-Only if a real need shows up: grid mode, scroll mode, drag, OCR, closed menus, Vim mode,
-scripting, per-app settings.
+Only if a real need shows up: grid mode, Vim mode, scripting, per-app settings.
 
 **Windows only for now** (decided 2026-12-23). No cross-platform layer until a second system is wanted.
 

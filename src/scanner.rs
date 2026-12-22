@@ -1,6 +1,9 @@
 //! Finds clickable elements through UI Automation, in one bulk cached query per window.
 
 use crate::model::{dedup, Element, Rect};
+use crate::strategy::{History, Method};
+use std::collections::HashMap;
+use std::time::Instant;
 use windows::core::{Interface, Result, BOOL, BSTR, HRESULT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -32,7 +35,15 @@ pub struct Scanner {
     uia: IUIAutomation,
     condition: IUIAutomationCondition,
     cache: IUIAutomationCacheRequest,
+    visible: IUIAutomationCondition,
+    /// Like `cache`, but the elements can be queried further.
+    walk_cache: IUIAutomationCacheRequest,
+    history: HashMap<isize, History>,
 }
+
+/// From this many visible children on, each child is bulk-queried instead of walked into.
+const MANY_CHILDREN: i32 = 9;
+const MAX_WALK_DEPTH: u32 = 40;
 
 impl Scanner {
     /// COM must already be initialised on this thread.
@@ -64,29 +75,35 @@ impl Scanner {
                 &VARIANT::from(BSTR::from("UIProperty")),
             )?;
             let condition = uia.CreateAndConditionFromNativeArray(&[
-                Some(visible),
+                Some(visible.clone()),
                 Some(enabled),
                 Some(uia.CreateNotCondition(&explorer_cell)?),
                 Some(clickable),
             ])?;
 
-            let cache = uia.CreateCacheRequest()?;
-            for p in [
-                UIA_BoundingRectanglePropertyId,
-                UIA_NamePropertyId,
-                UIA_ControlTypePropertyId,
-                UIA_IsInvokePatternAvailablePropertyId,
-            ] {
-                cache.AddProperty(p)?;
-            }
+            let new_cache = || -> Result<IUIAutomationCacheRequest> {
+                let cache = uia.CreateCacheRequest()?;
+                for p in [
+                    UIA_BoundingRectanglePropertyId,
+                    UIA_NamePropertyId,
+                    UIA_ControlTypePropertyId,
+                    UIA_IsInvokePatternAvailablePropertyId,
+                    UIA_IsEnabledPropertyId,
+                ] {
+                    cache.AddProperty(p)?;
+                }
+                Ok(cache)
+            };
+            let walk_cache = new_cache()?;
+            let cache = new_cache()?;
             // Only cached values are read, so skip creating a live reference per element.
             cache.SetAutomationElementMode(AutomationElementMode_None)?;
-            Ok(Self { uia, condition, cache })
+            Ok(Self { uia, condition, cache, visible, walk_cache, history: HashMap::new() })
         }
     }
 
     /// Scans `target` plus its open menus and owned popups.
-    pub fn scan(&self, target: HWND) -> Result<Vec<Element>> {
+    pub fn scan(&mut self, target: HWND) -> Result<Vec<Element>> {
         let mut found = Vec::new();
         for hwnd in popups_of(target) {
             // A popup can close mid-scan; that must not fail the whole scan.
@@ -106,31 +123,92 @@ impl Scanner {
         Ok(found)
     }
 
-    fn scan_window(&self, hwnd: HWND, out: &mut Vec<Element>) -> Result<()> {
+    fn scan_window(&mut self, hwnd: HWND, out: &mut Vec<Element>) -> Result<()> {
+        let window = window_rect(hwnd)?;
+        let root = unsafe { self.uia.ElementFromHandle(hwnd)? };
+        if !is_browser(hwnd) {
+            return self.query_all(&root, &window, out);
+        }
+        let history = self.history.get(&(hwnd.0 as isize)).copied().unwrap_or_default();
+        let method = history.choose();
+        let start = Instant::now();
+        match method {
+            Method::Full => self.query_all(&root, &window, out)?,
+            Method::SkipHidden => self.walk_visible(&root, &window, 0, out)?,
+        }
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        self.history.entry(hwnd.0 as isize).or_default().record(method, ms);
+        Ok(())
+    }
+
+    /// Everything clickable below `root`, in one cross-process call.
+    fn query_all(&self, root: &IUIAutomationElement, window: &Rect, out: &mut Vec<Element>) -> Result<()> {
         unsafe {
-            let window = window_rect(hwnd)?;
-            let root = self.uia.ElementFromHandle(hwnd)?;
             let all = root.FindAllBuildCache(TreeScope_Descendants, &self.condition, &self.cache)?;
             for i in 0..all.Length()? {
-                let e = all.GetElement(i)?;
-                let Ok(r) = e.CachedBoundingRectangle() else { continue };
-                let Some(rect) = to_rect(r).intersect(&window) else { continue };
-                if rect.width() < 4 || rect.height() < 4 {
-                    continue;
-                }
-                out.push(Element {
-                    rect,
-                    name: e.CachedName().map(|n| n.to_string()).unwrap_or_default(),
-                    kind: e.CachedControlType().map(|t| t.0).unwrap_or_default(),
-                    invokable: e
-                        .GetCachedPropertyValue(UIA_IsInvokePatternAvailablePropertyId)
-                        .and_then(|v| bool::try_from(&v))
-                        .unwrap_or(false),
-                });
+                out.extend(read(&all.GetElement(i)?, window));
             }
         }
         Ok(())
     }
+
+    /// Same result for browser pages, without entering branches that are scrolled out of view.
+    /// Not for tree lists: there a visible item can sit below a parent that is out of view.
+    fn walk_visible(
+        &self,
+        node: &IUIAutomationElement,
+        window: &Rect,
+        depth: u32,
+        out: &mut Vec<Element>,
+    ) -> Result<()> {
+        unsafe {
+            let children = node.FindAllBuildCache(TreeScope_Children, &self.visible, &self.walk_cache)?;
+            let count = children.Length()?;
+            for i in 0..count {
+                let child = children.GetElement(i)?;
+                let enabled = cached_bool(&child, UIA_IsEnabledPropertyId);
+                let element = read(&child, window).filter(|e| {
+                    enabled && (e.invokable || CLICKABLE.iter().any(|t| t.0 == e.kind))
+                });
+                let is_tree = child.CachedControlType()? == UIA_TreeControlTypeId;
+                out.extend(element);
+                if count >= MANY_CHILDREN || depth >= MAX_WALK_DEPTH || is_tree {
+                    self.query_all(&child, window, out)?;
+                } else {
+                    self.walk_visible(&child, window, depth + 1, out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Converts a cached element, or None if it has no usable area inside the window.
+fn read(e: &IUIAutomationElement, window: &Rect) -> Option<Element> {
+    unsafe {
+        let rect = to_rect(e.CachedBoundingRectangle().ok()?).intersect(window)?;
+        (rect.width() >= 4 && rect.height() >= 4).then(|| Element {
+            rect,
+            name: e.CachedName().map(|n| n.to_string()).unwrap_or_default(),
+            kind: e.CachedControlType().map(|t| t.0).unwrap_or_default(),
+            invokable: cached_bool(e, UIA_IsInvokePatternAvailablePropertyId),
+        })
+    }
+}
+
+fn cached_bool(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {
+    unsafe { e.GetCachedPropertyValue(property) }.and_then(|v| bool::try_from(&v)).unwrap_or(false)
+}
+
+/// Chromium (also Electron apps) and Firefox windows.
+fn is_browser(hwnd: HWND) -> bool {
+    matches!(class_name(hwnd).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass")
+}
+
+fn class_name(hwnd: HWND) -> String {
+    let mut class = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    String::from_utf16_lossy(&class[..n])
 }
 
 fn to_rect(r: RECT) -> Rect {
@@ -152,9 +230,7 @@ fn popups_of(target: HWND) -> Vec<HWND> {
     unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
         let s = &mut *(param.0 as *mut Search);
         if hwnd != s.target && IsWindowVisible(hwnd).as_bool() {
-            let mut class = [0u16; 16];
-            let n = GetClassNameW(hwnd, &mut class) as usize;
-            let is_menu = String::from_utf16_lossy(&class[..n]) == "#32768";
+            let is_menu = class_name(hwnd) == "#32768";
             let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| o == s.target);
             if is_menu || owned {
                 s.found.push(hwnd);
