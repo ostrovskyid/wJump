@@ -26,8 +26,8 @@ pub fn key(p: Press) -> Outcome {
         _ => 20,
     };
     match p.key {
-        Key::Letter('H') => Outcome::Move(-step, 0),
-        Key::Letter('L') => Outcome::Move(step, 0),
+        Key::Letter('H') | Key::Left => Outcome::Move(-step, 0),
+        Key::Letter('L') | Key::Right => Outcome::Move(step, 0),
         Key::Letter('K') | Key::Up => Outcome::Move(0, -step),
         Key::Letter('J') | Key::Down => Outcome::Move(0, step),
         _ if p.repeat => Outcome::Ignore,

@@ -55,7 +55,15 @@ impl Grid {
         if p.repeat && p.key != Key::Backspace {
             return Outcome::Ignore;
         }
-        match p.key {
+        // Arrows go to the part in the middle of that side.
+        let key = match p.key {
+            Key::Up => Key::Letter('W'),
+            Key::Left => Key::Letter('A'),
+            Key::Right => Key::Letter('D'),
+            Key::Down => Key::Letter('X'),
+            key => key,
+        };
+        match key {
             Key::Escape => Outcome::Cancel,
             Key::Space | Key::Enter => Outcome::Click(Action::Click.with(p.mods), self.area().center()),
             Key::Letter('M') => Outcome::Mouse(self.area().center()),

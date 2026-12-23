@@ -16,6 +16,8 @@ pub enum Key {
     Escape,
     Up,
     Down,
+    Left,
+    Right,
     Other,
 }
 
@@ -23,6 +25,12 @@ pub enum Key {
 pub struct Mods {
     pub ctrl: bool,
     pub shift: bool,
+}
+
+impl Key {
+    pub fn is_arrow(self) -> bool {
+        matches!(self, Key::Up | Key::Down | Key::Left | Key::Right)
+    }
 }
 
 impl Press {

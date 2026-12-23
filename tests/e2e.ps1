@@ -125,7 +125,7 @@ $clipboard = [Windows.Forms.Clipboard]::GetDataObject()
 # Only text can be put back reliably; with anything else on it the copy checks are left out.
 $canCopy = -not $clipboard -or -not $clipboard.GetFormats() -or [Windows.Forms.Clipboard]::ContainsText()
 $clipText = if ($canCopy) { Get-Clipboard -Raw }
-$second = $null
+$second = $null; $capsLock = [Console]::CapsLock
 $old = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$old)
 $target = $app = $null
 try {
@@ -153,6 +153,13 @@ try {
     $l = LabelOf 'Alpha'; $n = ShownCount; Hints; TypeLabel $l $SHIFT; WaitShown ($n + 1)
     Tap ([byte][char]'A')
     Check 'a right-click menu gets hints too' (Saw 'context:Second')
+    $n = ShownCount; Hints; TypeLabel $l $SHIFT; WaitShown ($n + 1)
+    Tap $DOWN; Start-Sleep -Milliseconds 60; Tap $ENTER
+    Check 'arrows go on in the opened menu' (Saw 'context:First')
+    # Held: the app gets the repeats and the release.
+    $n = Count 'context:Second'; $shown = ShownCount; Hints; TypeLabel $l $SHIFT; WaitShown ($shown + 1)
+    Down $DOWN; Start-Sleep -Milliseconds 100; Down $DOWN; Up $DOWN; Start-Sleep -Milliseconds 60; Tap $ENTER
+    Check 'also an arrow that is held' (WaitFor { (Count 'context:Second') -eq $n + 1 } 1500)
 
     Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`nmenu_hints = false"
     $l = LabelOf 'FileMenu'; $n = ShownCount; Hints; TypeLabel $l
@@ -247,6 +254,11 @@ try {
     Check 'Shift counts for arrows, and letters are letters again' (WaitFor { (LastText) -eq 'text:azh' } 1500)
     Hints; Down $CAPS; Up $CAPS
     Check 'a tap on CapsLock is Esc and closes the hints' ((WaitFor { -not (OverlayVisible) } 1000) -and -not [Console]::CapsLock)
+    $n = Count 'context:First'; $shown = ShownCount; $l = LabelOf 'Alpha'; Hints; TypeLabel $l $SHIFT; WaitShown ($shown + 1)
+    Down $CAPS; Tap ([byte][char]'J'); Up $CAPS; Start-Sleep -Milliseconds 60; Tap $ENTER
+    Check 'arrows of the layer do so too' (WaitFor { (Count 'context:First') -eq $n + 1 } 1500)
+    $n = Count 'click:Alpha'; $shown = ShownCount; Leader ''; Tap $DOWN; Start-Sleep -Milliseconds 60; Tap $ENTER; WaitShown $shown; TypeLabel $l
+    Check 'arrows and Enter choose in the leader list' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
     $n = Count 'click:Alpha'; Hints; Tap $SLASH; TypeText 'alph'; Caps 'J'; Tap $ENTER
     Check 'layer keys work in the search too' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
     Reload "taskbar = false`nocr_when_empty = false"
@@ -404,6 +416,7 @@ finally {
     if ($app) { & $Exe --quit | Out-Null; Check '--quit stops the app' ($app.WaitForExit(2000)); if (-not $app.HasExited) { $app.Kill() } }
     if ($target -and -not $target.HasExited) { $target.Kill() }
     [void][W.U]::SetCursorPos($old.X, $old.Y)
+    if ([Console]::CapsLock -ne $capsLock) { Tap $CAPS } # wJump is gone, so this is the usual CapsLock
     '--- wJump log'; Lines $log
     '--- events'; Lines $events
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Ignore

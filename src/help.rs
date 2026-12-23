@@ -55,6 +55,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
                 ("Tab", "Double-click, right-click, drag"),
                 ("/", "Search by name"),
                 ("Space", "Read the text on the screen"),
+                ("Arrows", "Close, and go on in the app"),
                 ("?", "This help"),
                 ("Esc", "Close"),
             ],

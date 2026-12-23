@@ -65,8 +65,14 @@ const STEP_MS: u32 = 40;
 const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 const FIND_MS: u32 = 100;
 
+/// How long a sequence waits for Shift and Ctrl to be let go of, and the pause before each look.
+const LET_GO_TIMEOUT: Duration = Duration::from_millis(500);
+const LET_GO_MS: u32 = 10;
+
 /// One of the user's own sequences, while it runs.
 struct Playing {
+    /// Set until the first step: the key that started it may still be held with Shift.
+    waiting: Option<Instant>,
     /// What is left to do.
     steps: VecDeque<Step>,
     /// The scan for the next item to click, and its window.
@@ -495,9 +501,18 @@ impl App {
         let mut session = session(window, &self.config);
         let last = self.last.as_ref().filter(|(w, _)| *w == target.0 as isize);
         session.repeat = last.map(|(_, done)| done.clone());
+        session.desktops = Desktops::read().count().min(9);
+        session.marks = self.existing_marks().into_iter().map(|(letter, _)| letter).collect();
         self.running = Some(Running { session, target, started: Instant::now(), badges: vec![], behind: vec![] });
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
         true
+    }
+
+    fn existing_marks(&self) -> Vec<(char, HWND)> {
+        let marks = self.marks.iter().map(|(&letter, &window)| (letter, HWND(window as _)));
+        let mut marks: Vec<_> = marks.filter(|m| desktop::exists(m.1)).collect();
+        marks.sort_by_key(|m| m.0);
+        marks
     }
 
     /// Asks the worker for targets; the session waits meanwhile.
@@ -725,6 +740,11 @@ impl App {
                 self.end();
                 self.play(index);
             }
+            Effect::HandOver(key) => {
+                self.end();
+                let result = self.keyboard.hand_over(key);
+                self.report("key", result);
+            }
             Effect::MoveMouse(x, y) => {
                 let (x, y) = (scale(target, x), scale(target, y));
                 self.report("mouse", action::move_by(x, y));
@@ -751,7 +771,7 @@ impl App {
     fn play(&mut self, index: usize) {
         let Some(sequence) = self.config.sequences.get(index) else { return };
         let steps = sequence.steps.iter().cloned().collect();
-        self.playing = Some(Playing { steps, scan: 0, target: HWND::default(), looking: None });
+        self.playing = Some(Playing { waiting: Some(Instant::now()), steps, scan: 0, target: HWND::default(), looking: None });
         self.log("sequence");
         self.next_step();
     }
@@ -763,6 +783,11 @@ impl App {
 
     fn next_step(&mut self) {
         let Some(p) = &mut self.playing else { return };
+        // Some buttons drop a click if a key goes up in the middle of it.
+        if p.waiting.is_some_and(|since| since.elapsed() < LET_GO_TIMEOUT) && action::is_modifier_held() {
+            return self.play_after(LET_GO_MS);
+        }
+        p.waiting = None;
         let Some(step) = p.steps.front().cloned() else { return self.stop_playing() };
         let mut pause = STEP_MS;
         let result = match step {
@@ -1007,16 +1032,21 @@ impl App {
                 }
                 if *group == Group::Desktops {
                     let all = Desktops::read();
-                    rows.extend((0..all.count().min(9)).map(|i| Row {
+                    rows.extend((0..s.desktops).map(|i| Row {
                         key: (i + 1).to_string(),
                         text: all.name(i),
-                        selected: i == all.current,
+                        selected: i == all.current && s.row.is_none(),
                         dim: false,
                     }));
+                }
+                rows.push(Row { key: "?".into(), text: "All keys".into(), ..Default::default() });
+                if let Some(row) = s.row.and_then(|r| rows.get_mut(r)) {
+                    row.selected = true;
+                }
+                if *group == Group::Desktops {
                     let text = "With Shift, a number takes this window along".into();
                     rows.push(Row { text, dim: true, ..Default::default() });
                 }
-                rows.push(Row { key: "?".into(), text: "All keys".into(), ..Default::default() });
                 self.overlay.list(target, rows).into_iter().collect()
             }
             Mode::Help(_) => {
@@ -1042,13 +1072,12 @@ impl App {
             }
             Mode::Mark { set } => {
                 let ask = if *set { "Type a letter for this window" } else { "Type the letter of a window" };
-                let mut marks: Vec<_> = self.marks.iter().filter(|m| desktop::exists(HWND(*m.1 as _))).collect();
-                marks.sort();
                 let mut rows = vec![Row { text: ask.into(), dim: true, ..Default::default() }];
-                rows.extend(marks.into_iter().map(|(letter, &window)| Row {
+                rows.extend(self.existing_marks().into_iter().map(|(letter, window)| Row {
                     key: letter.to_string(),
-                    text: desktop::title(HWND(window as _)).chars().take(60).collect(),
-                    ..Default::default()
+                    text: desktop::title(window).chars().take(60).collect(),
+                    selected: s.row.is_some_and(|r| s.marks.get(r) == Some(&letter)),
+                    dim: false,
                 }));
                 self.overlay.list(target, rows).into_iter().collect()
             }

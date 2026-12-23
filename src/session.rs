@@ -80,6 +80,8 @@ pub enum Effect {
     ToggleHold,
     /// Hide the hints and scan again, this time for text.
     ReadText,
+    /// Close everything and let the app have this key.
+    HandOver(Key),
 }
 
 impl Effect {
@@ -88,7 +90,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | ClickHereAndEnd | FixLayout | Play(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | ClickHereAndEnd | FixLayout | Play(_) | HandOver(_)
         )
     }
 }
@@ -104,6 +106,12 @@ pub struct Session {
     pub elements: Vec<Element>,
     pub menu: Vec<MenuItem>,
     pub mode: Mode,
+    /// The row chosen with arrows in the list after the leader key, or in the list of marks.
+    pub row: Option<usize>,
+    /// How many desktops there are.
+    pub desktops: usize,
+    /// The letters of marked windows.
+    pub marks: Vec<char>,
     keys: Keys,
     /// The keys of the user's own sequences.
     sequences: Vec<char>,
@@ -133,6 +141,9 @@ impl Session {
             elements: vec![],
             menu: vec![],
             mode: Mode::Scanning(vec![]),
+            row: None,
+            desktops: 0,
+            marks: vec![],
             keys: Keys::default(),
             sequences: vec![],
             action: Action::Click,
@@ -219,8 +230,56 @@ impl Session {
         }
     }
 
+    /// How many rows of the list that is showing can be chosen. The last one after the leader key is help.
+    fn rows(&self) -> usize {
+        match self.mode {
+            Mode::Leader(group) => {
+                let more = match group {
+                    Group::Main => self.sequences.len(),
+                    Group::Windows => 0,
+                    Group::Desktops => self.desktops,
+                };
+                self.keys.group(group).count() + more + 1
+            }
+            Mode::Mark { set: false } => self.marks.len(),
+            _ => 0,
+        }
+    }
+
+    /// Moves to another row, or does what the chosen one says.
+    fn choose(&mut self, press: Press) -> Option<Effect> {
+        let count = self.rows();
+        if count == 0 {
+            return None;
+        }
+        match press.key {
+            Key::Down => self.row = Some(self.row.map_or(0, |r| (r + 1) % count)),
+            Key::Up => self.row = Some(self.row.map_or(count - 1, |r| (r + count - 1) % count)),
+            _ => return self.run_row(self.row?, press),
+        }
+        Some(Effect::Redraw)
+    }
+
+    fn run_row(&mut self, row: usize, press: Press) -> Option<Effect> {
+        let Mode::Leader(group) = self.mode else { return self.marks.get(row).map(|&m| Effect::GoToMark(m)) };
+        let command = self.keys.group(group).nth(row).map(|(info, _)| info.command);
+        if press.key == Key::Right && !matches!(command, Some(Command::Windows | Command::Desktops | Command::Jump)) {
+            return None; // it only goes into other lists
+        }
+        if let Some(command) = command {
+            return Some(self.command(command));
+        }
+        let rest = row - self.keys.group(group).count();
+        Some(match group {
+            Group::Main if rest < self.sequences.len() => Effect::Play(rest),
+            Group::Desktops if rest < self.desktops => go_to_desktop(rest, press),
+            _ => self.show_mode(Mode::Help(Box::new(Mode::Leader(group)))),
+        })
+    }
+
     fn show_mode(&mut self, mode: Mode) -> Effect {
         self.mode = mode;
+        self.row = None;
         Effect::Redraw
     }
 
@@ -362,6 +421,10 @@ impl Session {
                 pending.push(press);
                 None
             }
+            // Whoever uses arrows is done with hints, and goes on in the menu that is open, for example.
+            Mode::Hints { .. } if press.key.is_arrow() => Some(Effect::HandOver(press.key)),
+            // The hints of a menu may appear just after the arrows were used.
+            Mode::Hints { purpose: Find::Opened, .. } if press.key == Key::Enter => Some(Effect::HandOver(press.key)),
             Mode::Hints { mode, purpose: Find::ScrollAreas } => match press.key {
                 Key::Letter(_) | Key::Backspace | Key::Escape => match mode.key(press) {
                     hints::Outcome::Run { index, .. } => Some(self.start_scroll(index)),
@@ -418,16 +481,16 @@ impl Session {
                 }
                 scroll::Outcome::Area(n) => (n < self.elements.len()).then(|| self.start_scroll(n)),
             },
+            Mode::Leader(_) | Mode::Mark { .. } if matches!(press.key, Key::Up | Key::Down) => self.choose(press),
             Mode::Leader(_) | Mode::Mark { .. } if press.repeat => None,
+            Mode::Leader(_) | Mode::Mark { .. } if matches!(press.key, Key::Enter | Key::Right) => self.choose(press),
             Mode::Leader(_) | Mode::Mark { .. } if press.key == Key::Escape => Some(Effect::End),
-            Mode::Leader(Group::Windows | Group::Desktops) if press.key == Key::Backspace => {
+            Mode::Leader(Group::Windows | Group::Desktops) if matches!(press.key, Key::Backspace | Key::Left) => {
                 Some(self.show_mode(Mode::Leader(Group::Main)))
             }
             Mode::Leader(group) => {
                 if let (Group::Desktops, Key::Digit(n)) = (*group, press.key) {
-                    let to = To::Number(n as usize - 1);
-                    let take = press.mods.shift;
-                    return Some(if take { Effect::TakeToDesktop(to) } else { Effect::GoToDesktop(to) });
+                    return Some(go_to_desktop(n as usize - 1, press));
                 }
                 let key = press.command_key()?;
                 if let Some(command) = self.keys.find(*group, key) {
@@ -503,6 +566,12 @@ impl Session {
     }
 }
 
+/// With Shift the window comes along.
+fn go_to_desktop(number: usize, press: Press) -> Effect {
+    let to = To::Number(number);
+    if press.mods.shift { Effect::TakeToDesktop(to) } else { Effect::GoToDesktop(to) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,6 +602,10 @@ mod tests {
 
     fn press(c: char) -> Press {
         let (key, text) = match c {
+            '↑' => (Key::Up, None),
+            '↓' => (Key::Down, None),
+            '←' => (Key::Left, None),
+            '→' => (Key::Right, None),
             '\t' => (Key::Tab, None),
             '\n' => (Key::Enter, None),
             '\x1b' => (Key::Escape, None),
@@ -549,6 +622,41 @@ mod tests {
 
     fn keys(s: &mut Session, text: &str) -> Vec<Effect> {
         text.chars().filter_map(|c| s.key(press(c), STEP)).collect()
+    }
+
+    #[test]
+    fn arrows_go_on_in_the_app() {
+        let (mut s, _) = showing(Find::Opened, found(&["Open", "Save"], &[]));
+        assert_eq!(keys(&mut s, "↓"), [HandOver(Key::Down)]);
+        assert_eq!(keys(&mut s, "\n"), [HandOver(Key::Enter)]);
+        let (mut s, _) = showing(Find::Clickable, found(&["Open", "Save"], &[]));
+        assert_eq!(keys(&mut s, "\n→"), [HandOver(Key::Right)]);
+        // They choose a match here.
+        assert_eq!(keys(&mut s, "/s↓"), [Redraw, Redraw, Redraw]);
+    }
+
+    #[test]
+    fn arrows_choose_in_the_leader_list() {
+        let new = || {
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default(), vec!['N']);
+            (s.desktops, s.marks) = (2, vec!['A', 'B']);
+            s
+        };
+        assert_eq!(keys(&mut new(), "\n→"), []); // nothing is chosen yet
+        assert_eq!(keys(&mut new(), "↓\n"), [Redraw, Scan(Find::Clickable)]);
+        assert_eq!(keys(&mut new(), "↓↓\n"), [Redraw, Redraw, Scan(Find::Inputs)]);
+        assert_eq!(keys(&mut new(), "↑↑\n").last(), Some(&Play(0)));
+        let mut s = new();
+        keys(&mut s, "↑\n");
+        assert!(matches!(s.mode, Mode::Help(_)));
+        // Right goes into a list, Left comes back.
+        let mut s = new();
+        keys(&mut s, "↑↑↑↑→");
+        assert!(matches!(s.mode, Mode::Leader(Group::Desktops)) && s.row.is_none());
+        keys(&mut s, "←");
+        assert!(matches!(s.mode, Mode::Leader(Group::Main)));
+        assert_eq!(keys(&mut new(), "d↑↑\n").last(), Some(&GoToDesktop(To::Number(1))));
+        assert_eq!(keys(&mut new(), "'↓↓\n").last(), Some(&GoToMark('B')));
     }
 
     fn waiting() -> Session {

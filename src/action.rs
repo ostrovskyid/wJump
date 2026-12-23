@@ -17,6 +17,8 @@ type Point = (i32, i32);
 
 /// Marks keys sent by wJump, so the CapsLock layer leaves them alone.
 pub const OURS: usize = 0x774A_756D;
+/// 10 ms apart. This is on the UI thread, so not for long.
+const CLIPBOARD_TRIES: u32 = 20;
 /// A key that no app uses.
 const UNUSED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
@@ -202,7 +204,15 @@ fn desktop_key(vk: VIRTUAL_KEY, times: usize) -> Result<()> {
 pub fn copy(owner: HWND, text: &str) -> Result<()> {
     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
-        OpenClipboard(Some(owner))?;
+        // Other programs have it open for a moment after every change.
+        let mut tries = 0;
+        while let Err(e) = OpenClipboard(Some(owner)) {
+            tries += 1;
+            if tries == CLIPBOARD_TRIES {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let done = (|| {
             EmptyClipboard()?;
             let memory = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2)?;
@@ -234,6 +244,10 @@ pub fn scroll(notches: i32, horizontal: bool) -> Result<()> {
 
 pub fn is_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
+}
+
+pub fn is_modifier_held() -> bool {
+    is_down(VK_SHIFT) || is_down(VK_CONTROL)
 }
 
 /// A held Shift or Ctrl was meant for wJump; the app must not see Shift+click.

@@ -140,9 +140,12 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Link addresses** are read only for `Find::Links`, with a cache request of their own.
 - **Layout fix:** types the text over the selection instead of pasting it. With pasting, a slow app would get
   the old clipboard, which can be a password.
-- **Sequences:** an item is clicked only if exactly one has the name. Never log a step.
+- **Sequences:** start once Shift and Ctrl are up: a key going up between mouse down and up cancels some clicks.
+  An item is clicked only if exactly one has the name. Never log a step.
 - **Keys we send** pass the hook for hints once those are gone, also while the user still holds that key. While
   hints show they must not: the CapsLock layer sends Esc and arrows to them.
+- **Arrows in hints** are given to the app (`hand_over`): the hints close, and a key that is still held goes on
+  repeating there. Its release must reach the app too, or the key stays down.
 - **Copying a selection** uses `Ctrl+Insert`; `Ctrl+C` would stop programs in a terminal.
 - **OCR:** hide the overlay first, or our own hints get read.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding

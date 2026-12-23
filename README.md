@@ -33,6 +33,10 @@ An item keeps its letters, also after a restart, so you can learn those you use 
 keeps a file with checksums of item names, `config.letters`, next to the settings; never the names.
 
 When a hint opens a menu, its items get hints by themselves. The same happens after a right-click.
+You can also just use the arrows: the hints close, and the arrows, `Enter` and `Esc` work in the menu
+as usual.
+
+In wJump's own lists the arrows choose and `Enter` runs. `Right` and `Left` go into *Windows* and *Desktops* and back.
 
 ### Help
 

@@ -1,7 +1,7 @@
 //! Low-level keyboard hook, installed only while hints are showing.
 //! It keeps focus in the target app, so open menus stay open.
 
-use crate::action::{is_down, OURS};
+use crate::action::{self, is_down, OURS};
 use crate::input::{Key, Mods, Press};
 use crate::layer_hook;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -56,6 +56,26 @@ impl Keyboard {
     pub fn release(&mut self) {
         CAPTURING.store(false, Relaxed);
         self.unhook_if_idle();
+    }
+
+    /// After `release`: gives a key we took to the app after all. If it is still held, the app gets
+    /// everything that follows from the key itself, such as its auto-repeat.
+    pub fn hand_over(&mut self, key: Key) -> Result<()> {
+        let vk = match key {
+            Key::Up => VK_UP,
+            Key::Down => VK_DOWN,
+            Key::Left => VK_LEFT,
+            Key::Right => VK_RIGHT,
+            Key::Enter => VK_RETURN,
+            _ => return Ok(()),
+        }
+        .0;
+        let sent = action::press(vk, false);
+        // Asked only now: it may go up while we send, and the hook still takes that.
+        let still_held = SWALLOWED[vk as usize].swap(false, Relaxed);
+        let sent = if still_held { sent } else { sent.and(action::press(vk, true)) };
+        self.unhook_if_idle();
+        sent
     }
 
     pub fn unhook_if_idle(&mut self) {
@@ -151,6 +171,8 @@ pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
         VK_SPACE => Key::Space,
         VK_UP => Key::Up,
         VK_DOWN => Key::Down,
+        VK_LEFT => Key::Left,
+        VK_RIGHT => Key::Right,
         // Letter key codes are the same in every layout, so Cyrillic etc. work too.
         VIRTUAL_KEY(v @ 0x41..=0x5A) => Key::Letter(v as u8 as char),
         VIRTUAL_KEY(v @ (0x31..=0x39 | 0x61..=0x69)) => Key::Digit(v as u8 & 0x0F),
