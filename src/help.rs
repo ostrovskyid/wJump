@@ -61,7 +61,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
         ),
         section(
             "Scroll",
-            &[("j k", "Down, up"), ("d u", "Page down, up"), ("h l", "Left, right"), ("g G", "Top, end")],
+            &[("j k", "Down, up"), ("d u", "Page down, up"), ("h l", "Left, right"), ("g G", "Top, end"), ("Tab 1-9", "Another area")],
         ),
         group("Leader".into(), Group::Main),
         group(format!("Leader, {}: windows", opens("key_windows")), Group::Windows),

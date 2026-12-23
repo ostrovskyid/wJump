@@ -132,6 +132,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.
   Always ask for them by their exact id, so an unknown Windows version fails cleanly. Never guess ids.
 - **Mouse button:** everything that ends mouse mode goes through `end`, so the button is never left down.
+- **Scrolling:** the wheel goes to whatever is under the mouse, so `scroll::aim` keeps off areas inside the
+  chosen one.
 - **Letters:** a label must stay valid in `leaves(size)`, so the size changes in large steps and only when it
   has to. Each kind of scan has a set of its own, or they would push each other out. Written to the file
   after the hints are gone, never while a click is waiting. `--dump` prints the same labels.

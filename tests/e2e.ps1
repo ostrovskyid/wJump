@@ -383,6 +383,15 @@ try {
     Check 'Space reads the text on demand' ((@(Lines $log) -like 'shown*')[-1] -like 'shown Text elements=1*')
     Tap $ESC
 
+    NewTarget '-TwoAreas'; Start-Sleep -Milliseconds 300
+    Hints -Scroll; Tap ([byte][char]'S'); Start-Sleep -Milliseconds 60; Tap ([byte][char]'J')
+    $one = WaitFor { (Lines $events) -like '*:-1' } 1500
+    Tap $TAB; Start-Sleep -Milliseconds 60; Tap ([byte][char]'J')
+    Check 'Tab goes on in the other scroll area' ($one -and (WaitFor { @((Lines $events) -like '*:-1' | Select-Object -Unique).Count -eq 2 } 1500))
+    foreach ($i in '1', '2') { Tap ([byte][char]$i); Start-Sleep -Milliseconds 60; Tap ([byte][char]'K') }
+    Check 'and a number goes to its area' (WaitFor { @((Lines $events) -like '*:1' | Select-Object -Unique).Count -eq 2 } 1500)
+    Tap $ESC
+
     if ($canCopy) {
         NewTarget '-Words'; Start-Sleep -Milliseconds 300; Set-Clipboard 'before'
         LeaderHints 'v'; Tap ([byte][char]'A'); Start-Sleep -Milliseconds 50; Tap ([byte][char]'D')

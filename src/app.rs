@@ -16,7 +16,7 @@ use crate::virtual_desktop::{self, Desktops};
 use crate::tabs::{Tabs, MSG_TABS};
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
-use crate::{action, desktop, files, grid, help, hints, layer_hook, menus, mouse, settings};
+use crate::{action, desktop, files, grid, help, hints, layer_hook, menus, mouse, scroll, settings};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
@@ -980,9 +980,18 @@ impl App {
                 items
             }
             Mode::Scroll(area) => {
-                let text = "Scroll:  J K  lines    D U  pages    G  top    Shift+G  end    Esc";
-                let mut items = vec![Item::Outline { rect: *area, color: c.outline_color, thick: true }];
-                items.extend(self.overlay.line(target, text));
+                let outline = |rect, thick| Item::Outline { rect, color: c.outline_color, thick };
+                let mut items = vec![];
+                let many = s.elements.len() > 1;
+                if many {
+                    let rects: Vec<_> = s.elements.iter().map(|e| e.rect).take(9).collect();
+                    items.extend(rects.iter().map(|&rect| outline(rect, false)));
+                    let numbers: Vec<_> = (1..=rects.len()).map(|n| n.to_string()).collect();
+                    let badges = self.overlay.layout(target, &rects, &numbers).into_iter().zip(numbers);
+                    items.extend(badges.map(|(rect, text)| Item::Badge { rect, text, typed: 0, fill: c.click_color }));
+                }
+                items.push(outline(s.scroll_area(*area), true));
+                items.extend(self.overlay.line(target, if many { scroll::HELP_MANY } else { scroll::HELP }));
                 items
             }
             Mode::Leader(group) => {

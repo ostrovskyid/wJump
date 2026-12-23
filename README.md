@@ -131,7 +131,8 @@ the file is plain text.
 ### Scrolling
 
 Press `Ctrl+Shift+;` to scroll: `J` `K` lines, `D` `U` pages, `H` `L` sideways, `G` top,
-`Shift+G` end, `Esc` to stop.
+`Shift+G` end, `Esc` to stop. If a window has several areas, they are numbered: press the number to go on
+in that one, or `Tab` and `Shift+Tab` for the next and the one before.
 
 ## Settings
 

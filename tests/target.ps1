@@ -1,5 +1,5 @@
 # Test window: appends every interaction it receives to $Out.
-param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [string]$Title = 'wJump test target')
+param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$TwoAreas, [string]$Title = 'wJump test target')
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Windows.Forms;
@@ -29,6 +29,8 @@ $button = [Windows.Forms.Button]@{ Text = 'Alpha'; Left = 20; Top = 80; Width = 
 $button.add_Click({ Note 'click:Alpha' })
 $button.add_MouseEnter({ Note 'hover:Alpha' })
 $button.add_MouseUp({ if ($_.Button -eq 'Middle') { Note 'middle:Alpha' } })
+$notes = [Windows.Forms.TextBox]@{ Left = 240; Top = 130; Width = 150; Height = 100; Multiline = $true; ScrollBars = 'Vertical'; ReadOnly = $true; TabStop = $false; Text = (1..60 -join "`r`n") }
+$notes.add_MouseWheel({ Note "notes:$([Math]::Sign($_.Delta))" })
 $context = [Windows.Forms.ContextMenuStrip]::new()
 foreach ($name in 'First', 'Second') { $context.Items.Add($name).add_Click({ Note "context:$($this.Text)" }) }
 $button.ContextMenuStrip = $context
@@ -52,7 +54,7 @@ if ($Painted) {
     $form.FormBorderStyle = 'None'
 } else {
     $form.MainMenuStrip = $menu
-    $form.Controls.AddRange(@($text, $button, $list, $menu))
+    $form.Controls.AddRange(@($text, $button, $list, $menu) + $(if ($TwoAreas) { $notes }))
 }
 $form.add_Load({
     if ($Empty -or $Painted -or $Words) { return }

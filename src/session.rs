@@ -20,8 +20,8 @@ pub enum Mode {
     /// Hints on clickable things, or on scroll areas to choose one.
     Hints { mode: HintMode, purpose: Find },
     Search(Search),
-    /// Scrolling this area.
-    Scroll(Rect),
+    /// Scrolling the element with this number, or the window if there is none.
+    Scroll(usize),
     /// The leader key was pressed; one of these commands is next.
     Leader(Group),
     /// Waiting for the letter of a window mark, to set it or to go there.
@@ -283,6 +283,10 @@ impl Session {
         };
         self.elements = found.elements;
         self.menu = found.menu;
+        if find == Find::ScrollAreas {
+            // They are numbered, so in the order of reading.
+            self.elements.sort_by_key(|e| (e.rect.top, e.rect.left));
+        }
         self.menu.append(&mut self.early);
         self.find = find;
         if std::mem::take(&mut self.repeating) {
@@ -330,9 +334,14 @@ impl Session {
     }
 
     fn start_scroll(&mut self, area: usize) -> Effect {
-        let rect = self.elements.get(area).map_or(self.window, |e| e.rect);
-        self.mode = Mode::Scroll(rect);
-        Effect::PutMouse(rect.center())
+        self.mode = Mode::Scroll(area);
+        let areas: Vec<_> = self.elements.iter().map(|e| e.rect).collect();
+        Effect::PutMouse(if areas.is_empty() { self.window.center() } else { scroll::aim(&areas, area) })
+    }
+
+    /// The area being scrolled.
+    pub fn scroll_area(&self, index: usize) -> Rect {
+        self.elements.get(index).map_or(self.window, |e| e.rect)
     }
 
     /// None if the key means nothing here.
@@ -397,11 +406,17 @@ impl Session {
                 search::Outcome::Cancel => Some(Effect::End),
                 search::Outcome::Run { index, action } => self.run(index, action),
             },
-            Mode::Scroll(_) => match scroll::key(press, step) {
+            &mut Mode::Scroll(area) => match scroll::key(press, step) {
                 scroll::Outcome::Ignore => None,
                 scroll::Outcome::Cancel => Some(Effect::End),
                 scroll::Outcome::Vertical(n) => Some(Effect::ScrollVertical(n)),
                 scroll::Outcome::Horizontal(n) => Some(Effect::ScrollHorizontal(n)),
+                scroll::Outcome::Other(_) if self.elements.len() < 2 => None,
+                scroll::Outcome::Other(by) => {
+                    let next = (area as isize + by).rem_euclid(self.elements.len() as isize);
+                    Some(self.start_scroll(next as usize))
+                }
+                scroll::Outcome::Area(n) => (n < self.elements.len()).then(|| self.start_scroll(n)),
             },
             Mode::Leader(_) | Mode::Mark { .. } if press.repeat => None,
             Mode::Leader(_) | Mode::Mark { .. } if press.key == Key::Escape => Some(Effect::End),
@@ -647,6 +662,13 @@ mod tests {
         assert_eq!(effects, [PlaceHints]);
         assert!(keys(&mut s, "\t\t\t/ ").is_empty(), "no drag, search or text here");
         assert_eq!(keys(&mut s, "sj"), [PutMouse((110, 10)), ScrollVertical(3)]);
+        // Another area without leaving.
+        assert_eq!(keys(&mut s, "\tj"), [PutMouse((10, 10)), ScrollVertical(3)]);
+        assert_eq!(keys(&mut s, "2139"), [PutMouse((110, 10)), PutMouse((10, 10))]);
+        let back = Press { mods: Mods { ctrl: false, shift: true }, ..press('\t') };
+        assert_eq!(s.key(back, STEP), Some(PutMouse((110, 10))));
+        let (mut s, _) = showing(Find::ScrollAreas, found(&["List"], &[]));
+        assert_eq!(keys(&mut s, "\t2"), []);
     }
 
     #[test]
