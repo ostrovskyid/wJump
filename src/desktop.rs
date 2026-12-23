@@ -1,31 +1,66 @@
 //! Which windows are on the screen, and what covers what.
 
-use crate::scanner::class_name;
+use crate::arrange::{self, Side};
+use crate::commands::Command;
+use crate::model::Rect;
+use crate::scanner::{class_name, window_rect};
+use crate::virtual_desktop::{self, Locator, To};
 use std::ffi::c_void;
-use windows::core::BOOL;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::core::{Result, BOOL, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWM_CLOAKED_SHELL,
+};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const MAX_OTHER_WINDOWS: usize = 6;
 
-/// Visible windows, topmost first.
-fn on_screen() -> Vec<HWND> {
+/// Windows that are not hidden, topmost first. Minimized ones are included.
+fn open_windows() -> Vec<HWND> {
+    windows_with(0)
+}
+
+/// `cloak` says why Windows hides them. The shell does it to windows on other desktops.
+fn windows_with(cloak: u32) -> Vec<HWND> {
+    struct Search {
+        cloak: u32,
+        found: Vec<HWND>,
+    }
     unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut c_void, 4);
-        if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && cloaked == 0 {
-            (*(param.0 as *mut Vec<HWND>)).push(hwnd);
+        let s = &mut *(param.0 as *mut Search);
+        if IsWindowVisible(hwnd).as_bool() && cloaked == s.cloak {
+            s.found.push(hwnd);
         }
         true.into()
     }
-    let mut found: Vec<HWND> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut found as *mut _ as isize)) };
+    let mut s = Search { cloak, found: Vec::new() };
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut s as *mut _ as isize)) };
+    s.found
+}
+
+fn on_screen() -> Vec<HWND> {
+    let mut found = open_windows();
+    found.retain(|&h| !unsafe { IsIconic(h) }.as_bool());
     found
+}
+
+/// True for application windows, false for invisible helpers and overlays.
+fn is_app_window(h: HWND) -> bool {
+    unsafe {
+        let style = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
+        let helper = [WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE];
+        GetWindowTextLengthW(h) > 0 && !helper.iter().any(|&x| style.contains(x)) && class_name(h) != "Progman"
+    }
 }
 
 pub fn taskbars() -> Vec<HWND> {
@@ -39,16 +74,228 @@ pub fn taskbars() -> Vec<HWND> {
 pub fn app_windows(target: HWND) -> Vec<HWND> {
     on_screen()
         .into_iter()
-        .filter(|&h| unsafe {
-            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
-            let helper = [WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE];
-            h != target
-                && GetWindowTextLengthW(h) > 0
-                && !helper.iter().any(|&x| style.contains(x))
-                && class_name(h) != "Progman"
-        })
+        .filter(|&h| h != target && is_app_window(h))
         .take(MAX_OTHER_WINDOWS)
         .collect()
+}
+
+/// An open application window.
+pub struct Window {
+    pub hwnd: HWND,
+    pub app: String,
+    pub title: String,
+}
+
+impl Window {
+    pub fn name(&self) -> String {
+        format!("{}   ({})", self.title, self.app)
+    }
+}
+
+/// All application windows besides `target`, the last used first. Never waits for an app.
+pub fn windows(target: HWND) -> Vec<Window> {
+    let named = |hwnd| Window { hwnd, app: app_name(hwnd), title: title(hwnd) };
+    open_windows().into_iter().filter(|&h| h != target && is_app_window(h)).map(named).collect()
+}
+
+/// Windows on other desktops, with the name of their desktop. Asks the shell, so not for the UI
+/// thread. COM must be initialised.
+pub fn windows_elsewhere() -> Vec<(Window, String)> {
+    let hidden = windows_with(DWM_CLOAKED_SHELL);
+    let Ok(place) = Locator::new() else { return vec![] };
+    if place.all.count() < 2 {
+        return vec![];
+    }
+    let found = hidden.into_iter().filter(|&h| is_app_window(h)).filter_map(|hwnd| {
+        let desktop = place.desktop_of(hwnd).filter(|&d| d != place.all.current)?;
+        Some((Window { hwnd, app: app_name(hwnd), title: title(hwnd) }, place.all.name(desktop)))
+    });
+    found.collect()
+}
+
+/// Moves a window to another virtual desktop and goes there with it.
+pub fn take_along(hwnd: HWND, to: To) -> Result<Option<&'static str>> {
+    if is_shell(hwnd) {
+        return Ok(Some("No window is active"));
+    }
+    match virtual_desktop::move_window(hwnd, to)? {
+        // It is still the topmost window, so it gets the focus there. Focusing it here would do
+        // nothing: it has the focus already.
+        None => virtual_desktop::go(to),
+        why => Ok(why),
+    }
+}
+
+fn is_shell(hwnd: HWND) -> bool {
+    hwnd == unsafe { GetShellWindow() } || matches!(class_name(hwnd).as_str(), "WorkerW" | "Shell_TrayWnd")
+}
+
+/// Windows keeps a copy of the title, so this never waits for the app.
+pub fn title(hwnd: HWND) -> String {
+    let mut text = [0u16; 200];
+    let n = unsafe { GetWindowTextW(hwnd, &mut text) } as usize;
+    String::from_utf16_lossy(&text[..n])
+}
+
+/// The program a window belongs to, as "chrome" for chrome.exe.
+pub fn app_name(hwnd: HWND) -> String {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut path = [0u16; 520];
+        let mut n = path.len() as u32;
+        let read = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(process);
+        if read.is_err() {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&path[..n as usize]).to_lowercase();
+        let file = path.rsplit('\\').next().unwrap_or_default();
+        file.strip_suffix(".exe").unwrap_or(file).to_string()
+    }
+}
+
+pub fn exists(hwnd: HWND) -> bool {
+    unsafe { IsWindow(Some(hwnd)) }.as_bool()
+}
+
+/// The window keys go to, or the desktop when there is none.
+pub fn active() -> HWND {
+    unsafe {
+        let active = GetForegroundWindow();
+        if active.is_invalid() { GetShellWindow() } else { active }
+    }
+}
+
+/// Brings a window to the front. No keys may be captured any more.
+pub fn focus(hwnd: HWND) -> Result<()> {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+        // Windows gives focus only to the program behind the latest input.
+        crate::action::touch_keyboard()?;
+        SetForegroundWindow(hwnd).ok()
+    }
+}
+
+/// Carries out a command about windows. Returns what to tell the user if it can't.
+pub fn command(target: HWND, command: Command) -> Result<Option<&'static str>> {
+    let side = match command {
+        Command::FocusLeft => Side::Left,
+        Command::FocusDown => Side::Down,
+        Command::FocusUp => Side::Up,
+        Command::FocusRight => Side::Right,
+        _ => return change(target, command),
+    };
+    let others: Vec<_> = on_screen()
+        .into_iter()
+        .filter(|&h| h != target && is_app_window(h))
+        .filter_map(|h| window_rect(h).ok().filter(|r| can_be_seen(h, r)).map(|r| (h, r)))
+        .collect();
+    let rects: Vec<_> = others.iter().map(|o| o.1).collect();
+    match arrange::neighbour(window_rect(target)?, &rects, side) {
+        Some(i) => focus(others[i].0).map(|_| None),
+        None => Ok(Some("No window on that side")),
+    }
+}
+
+/// False if other windows cover the middle and all four quarters.
+fn can_be_seen(hwnd: HWND, r: &Rect) -> bool {
+    let (w, h) = (r.width() / 4, r.height() / 4);
+    let (x, y) = r.center();
+    [(0, 0), (-w, -h), (w, -h), (-w, h), (w, h)].iter().any(|(dx, dy)| is_on_top(hwnd, (x + dx, y + dy)))
+}
+
+fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
+    unsafe {
+        // Changing the size waits for the app, and a hanging one would block us.
+        if IsHungAppWindow(target).as_bool() {
+            return Ok(Some("This window is not responding"));
+        }
+        if is_shell(target) {
+            return Ok(Some("No window is active"));
+        }
+        let style = WINDOW_STYLE(GetWindowLongPtrW(target, GWL_STYLE) as u32);
+        match command {
+            Command::Maximize if IsZoomed(target).as_bool() => _ = ShowWindowAsync(target, SW_RESTORE),
+            Command::Maximize if !style.contains(WS_MAXIMIZEBOX) => {
+                return Ok(Some("This window can't be maximized"));
+            }
+            Command::Maximize => _ = ShowWindowAsync(target, SW_MAXIMIZE),
+            Command::Minimize => _ = ShowWindowAsync(target, SW_MINIMIZE),
+            Command::Close => PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0))?,
+            _ => return arrange_window(target, command, style.contains(WS_THICKFRAME)),
+        }
+    }
+    Ok(None)
+}
+
+/// The usable part of the screen a window is on.
+pub fn screen_of(hwnd: HWND) -> Result<Rect> {
+    work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
+}
+
+fn work_area(screen: HMONITOR) -> Result<Rect> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(screen, &mut info).ok()? };
+    let r = info.rcWork;
+    Ok(Rect::new(r.left, r.top, r.right, r.bottom))
+}
+
+/// The usable parts of all screens.
+fn screens() -> Vec<Rect> {
+    unsafe extern "system" fn visit(screen: HMONITOR, _: HDC, _: *mut RECT, param: LPARAM) -> BOOL {
+        let found = &mut *(param.0 as *mut Vec<Rect>);
+        found.extend(work_area(screen));
+        true.into()
+    }
+    let mut found: Vec<Rect> = vec![];
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(visit), LPARAM(&mut found as *mut _ as isize)) };
+    found
+}
+
+/// Puts a window somewhere else on the screens.
+unsafe fn arrange_window(hwnd: HWND, command: Command, resizable: bool) -> Result<Option<&'static str>> {
+    let screen = screen_of(hwnd)?;
+    let part = arrange::part(command, screen);
+    if part.is_some() && !resizable {
+        return Ok(Some("This window has a fixed size"));
+    }
+    let next = arrange::next_screen(screen, &screens());
+    if command == Command::NextScreen && next.is_none() {
+        return Ok(Some("There is only one screen"));
+    }
+    let maximized = IsZoomed(hwnd).as_bool();
+    if maximized {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    let mut frame = RECT::default();
+    let out = &mut frame as *mut _ as *mut c_void;
+    DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out, size_of::<RECT>() as u32)?;
+    let visible = Rect::new(frame.left, frame.top, frame.right, frame.bottom);
+    let to = match (command, part, next) {
+        (_, Some(part), _) => part,
+        (Command::NextScreen, _, Some(next)) if resizable => arrange::transferred(visible, screen, next),
+        (Command::NextScreen, _, Some(next)) => arrange::centered(visible, next),
+        _ => arrange::centered(visible, screen),
+    };
+    let to = arrange::with_border(to, window_rect(hwnd)?, visible);
+    let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    if !resizable {
+        flags |= SWP_NOSIZE;
+    }
+    // An app may change its size when it arrives on a screen with another scaling, so say it twice.
+    for _ in 0..if command == Command::NextScreen { 2 } else { 1 } {
+        SetWindowPos(hwnd, None, to.left, to.top, to.width(), to.height(), flags)?;
+    }
+    if maximized && command == Command::NextScreen {
+        let _ = ShowWindowAsync(hwnd, SW_MAXIMIZE);
+    }
+    Ok(None)
 }
 
 /// True if a click at the point reaches this window, not one covering it (a full-screen app hides
@@ -61,7 +308,9 @@ pub fn is_on_top(hwnd: HWND, (x, y): (i32, i32)) -> bool {
 pub fn is_active(hwnd: HWND) -> bool {
     unsafe {
         let active = GetForegroundWindow();
-        active == hwnd || (!active.is_invalid() && GetAncestor(active, GA_ROOTOWNER) == hwnd)
+        active == hwnd
+            || (active.is_invalid() && hwnd == GetShellWindow())
+            || (!active.is_invalid() && GetAncestor(active, GA_ROOTOWNER) == hwnd)
     }
 }
 

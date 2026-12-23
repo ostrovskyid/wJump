@@ -3,6 +3,7 @@
 
 use crate::action::is_down;
 use crate::input::{Key, Mods, Press};
+use crate::layer_hook;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -21,7 +22,11 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 /// Ctrl may still be held from the hotkey; it only counts once it was released.
 static CTRL_ARMED: AtomicBool = AtomicBool::new(false);
+/// Pressed while capturing. The app never saw them go down, so it must not see them go up either.
 static SWALLOWED: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+/// Down since before capturing. Windows saw them go down, so it must see them go up: otherwise it
+/// takes the next press for auto-repeat, and a hotkey would work only once.
+static HELD: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 
 #[derive(Default)]
 pub struct Keyboard {
@@ -29,9 +34,16 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    pub fn capture(&mut self) -> Result<()> {
+    /// `hotkeys` are the keys that may still be held from starting this.
+    pub fn capture(&mut self, hotkeys: &[u16]) -> Result<()> {
         THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
         CTRL_ARMED.store(!is_down(VK_CONTROL), Relaxed);
+        // Their auto-repeat must not count as pressing them again. Noted before the hook is there,
+        // because Windows may call it for a key going up while it is still being installed.
+        // A key going up just before that is missed; `swallow` notices when it is pressed again.
+        HELD.iter().for_each(|k| k.store(false, Relaxed));
+        let held = |vk: u16| &HELD[vk as usize & 0xFF];
+        hotkeys.iter().for_each(|&vk| held(vk).store(is_down(VIRTUAL_KEY(vk)), Relaxed));
         if self.hook.is_none() {
             SWALLOWED.iter().for_each(|k| k.store(false, Relaxed));
             self.hook = Some(unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0)? });
@@ -67,14 +79,17 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
     if code == HC_ACTION as i32 {
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let up = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
-        if swallow(VIRTUAL_KEY(kb.vkCode as u16), up, kb.flags.contains(LLKHF_ALTDOWN)) {
+        let vk = VIRTUAL_KEY(kb.vkCode as u16);
+        // Windows updates this only after the hook, so it still tells about the time before this event.
+        let was_down = is_down(vk);
+        if !layer_hook::claims(kb) && swallow(vk, up, kb.flags.contains(LLKHF_ALTDOWN), was_down) {
             return LRESULT(1);
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool) -> bool {
+fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, was_down: bool) -> bool {
     match vk {
         VK_CONTROL | VK_LCONTROL | VK_RCONTROL => {
             if up {
@@ -88,7 +103,9 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool) -> bool {
         _ => {}
     }
     let Some(slot) = SWALLOWED.get(vk.0 as usize) else { return false };
+    let held = &HELD[vk.0 as usize];
     if up {
+        held.store(false, Relaxed);
         let ours = slot.swap(false, Relaxed);
         if ours && !CAPTURING.load(Relaxed) && !any_swallowed() {
             post(MSG_UNHOOK, 0, 0);
@@ -106,7 +123,7 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool) -> bool {
         post(MSG_CANCEL, 0, 0);
         return false;
     }
-    let repeat = slot.swap(true, Relaxed);
+    let repeat = (held.load(Relaxed) && was_down) || slot.swap(true, Relaxed);
     let ctrl = CTRL_ARMED.load(Relaxed) && is_down(VK_CONTROL);
     let flags = ctrl as isize | (is_down(VK_SHIFT) as isize) << 1 | (repeat as isize) << 2;
     post(MSG_KEY, vk.0 as usize, flags);
@@ -128,6 +145,9 @@ pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
         VK_DOWN => Key::Down,
         // Letter key codes are the same in every layout, so Cyrillic etc. work too.
         VIRTUAL_KEY(v @ 0x41..=0x5A) => Key::Letter(v as u8 as char),
+        VIRTUAL_KEY(v @ (0x31..=0x39 | 0x61..=0x69)) => Key::Digit(v as u8 & 0x0F),
+        VK_OEM_7 => Key::Quote,
+        VK_OEM_PERIOD => Key::Period,
         VK_OEM_2 | VK_DIVIDE => Key::Slash,
         _ if text == Some('/') => Key::Slash,
         _ => Key::Other,
@@ -151,5 +171,26 @@ fn typed_text(vk: VIRTUAL_KEY, shift: bool, target: HWND) -> Option<char> {
         let n = ToUnicodeEx(vk.0 as u32, scan, &state, &mut out, NO_SIDE_EFFECTS, Some(layout));
         let text = out.get(..usize::try_from(n).ok()?)?;
         char::decode_utf16(text.iter().copied()).next()?.ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_keys_taken_from_the_app_are_kept_from_going_up() {
+        const HOTKEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE9); // no keyboard has these two
+        const OTHER: VIRTUAL_KEY = VIRTUAL_KEY(0xEA);
+        CAPTURING.store(true, Relaxed);
+        HELD[HOTKEY.0 as usize].store(true, Relaxed);
+        assert!(swallow(HOTKEY, false, false, true), "its auto-repeat is taken");
+        assert!(!swallow(HOTKEY, true, false, true), "Windows must see the hotkey go up");
+        assert!(swallow(HOTKEY, false, false, false) && swallow(HOTKEY, true, false, false), "now it is ours");
+        assert!(swallow(OTHER, false, false, false) && swallow(OTHER, true, false, false));
+        // Going up was missed: the next press is a new one all the same.
+        HELD[HOTKEY.0 as usize].store(true, Relaxed);
+        assert!(swallow(HOTKEY, false, false, false) && swallow(HOTKEY, true, false, false));
+        CAPTURING.store(false, Relaxed);
     }
 }

@@ -1,12 +1,14 @@
 //! Click-through, never-focused window that draws badges, outlines and panels.
 //! Created once and reused.
 
+use crate::config::Config;
 use crate::hints::place_badges;
-use crate::model::Rect;
+use crate::model::{BarPlace, Rect};
+use crate::desktop;
 use crate::scanner::window_rect;
 use crate::tray;
 use std::cell::RefCell;
-use windows::core::{w, Result, PCWSTR};
+use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -16,20 +18,19 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const CLASS: PCWSTR = w!("wJumpOverlay");
 /// Pixels of this colour are fully transparent.
 const KEY: COLORREF = COLORREF(0x030201);
-const BORDER: u32 = 0x463C14;
-const PANEL: u32 = 0x1E2230;
-const PANEL_SELECTED: u32 = 0x3B4A78;
-const PANEL_TEXT: u32 = 0xE8ECF8;
-const PANEL_DIM: u32 = 0x9AA3BD;
 
 /// Something to draw, in screen coordinates. Colours are 0xRRGGBB.
 pub enum Item {
-    Badge { rect: Rect, text: String, typed: usize, fill: u32, ink: u32 },
+    Badge { rect: Rect, text: String, typed: usize, fill: u32 },
     Outline { rect: Rect, color: u32, thick: bool },
-    Panel { rect: Rect, rows: Vec<Row> },
+    /// `keys` is the width of the column for keys.
+    Panel { rect: Rect, rows: Vec<Row>, keys: i32 },
 }
 
+#[derive(Default)]
 pub struct Row {
+    /// Shown in a column of its own before the text.
+    pub key: String,
     pub text: String,
     pub selected: bool,
     pub dim: bool,
@@ -41,8 +42,9 @@ struct Scene {
     items: Vec<Item>,
     badge_font: HFONT,
     panel_font: HFONT,
-    /// What the fonts were made for: scaling and size.
-    font_key: (i32, i32),
+    /// The scaling the fonts were made for. 0 = none yet.
+    dpi: i32,
+    look: Config,
 }
 
 thread_local!(static SCENE: RefCell<Scene> = RefCell::default());
@@ -59,7 +61,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-fn scale(target: HWND, v: i32) -> i32 {
+pub fn scale(target: HWND, v: i32) -> i32 {
     v * unsafe { GetDpiForWindow(target) }.max(96) as i32 / 96
 }
 
@@ -88,28 +90,38 @@ impl Overlay {
                 Some(instance),
                 None,
             )?;
-            SetLayeredWindowAttributes(hwnd, KEY, 0, LWA_COLORKEY)?;
             Ok(Self { hwnd })
         }
     }
 
-    /// Where the label of each target goes.
-    pub fn layout(&self, target: HWND, targets: &[Rect], labels: &[String], font_size: i32) -> Vec<Rect> {
-        let Some(area) = targets.iter().copied().reduce(|a, b| a.union(&b)) else { return vec![] };
-        let sizes = self.measure(target, labels, font_size);
-        place_badges(targets, &sizes, area)
+    /// Uses the fonts, colours and sizes of these settings from now on.
+    pub fn set_look(&self, look: &Config) {
+        SCENE.with_borrow_mut(|s| {
+            s.look = look.clone();
+            s.dpi = 0;
+        });
     }
 
-    fn measure(&self, target: HWND, texts: &[String], font_size: i32) -> Vec<(i32, i32)> {
-        prepare_fonts(target, font_size);
+    /// Where the label of each target goes.
+    pub fn layout(&self, target: HWND, targets: &[Rect], labels: &[String]) -> Vec<Rect> {
+        let Some(area) = targets.iter().copied().reduce(|a, b| a.union(&b)) else { return vec![] };
+        let sizes = self.measure(target, labels);
+        let place = SCENE.with_borrow(|s| s.look.hint_place);
+        place_badges(targets, &sizes, area, place)
+    }
+
+    fn measure(&self, target: HWND, texts: &[String]) -> Vec<(i32, i32)> {
+        prepare_fonts(target);
         SCENE.with_borrow(|s| unsafe {
             let dc = GetDC(None);
             let old = SelectObject(dc, s.badge_font.into());
+            // Round corners would touch the letters without more room at the sides.
+            let sides = 6 + s.look.hint_corners / 2;
             let sizes = texts
                 .iter()
                 .map(|t| {
                     let size = text_size(dc, &wide(t));
-                    (size.cx + scale(target, 6), size.cy + scale(target, 2))
+                    (size.cx + scale(target, sides), size.cy + scale(target, 2))
                 })
                 .collect();
             SelectObject(dc, old);
@@ -119,8 +131,8 @@ impl Overlay {
     }
 
     /// Replaces everything on the overlay and shows it.
-    pub fn draw(&self, target: HWND, font_size: i32, items: Vec<Item>) -> Result<()> {
-        prepare_fonts(target, font_size);
+    pub fn draw(&self, target: HWND, items: Vec<Item>) -> Result<()> {
+        prepare_fonts(target);
         let rect = |i: &Item| match i {
             Item::Badge { rect, .. } | Item::Outline { rect, .. } | Item::Panel { rect, .. } => *rect,
         };
@@ -128,11 +140,14 @@ impl Overlay {
             self.hide();
             return Ok(());
         };
-        SCENE.with_borrow_mut(|s| {
+        let has_panel = items.iter().any(|i| matches!(i, Item::Panel { .. }));
+        let opacity = SCENE.with_borrow_mut(|s| {
             s.origin = (area.left, area.top);
             s.items = items;
+            if has_panel { s.look.bar_opacity } else { s.look.hint_opacity }
         });
         unsafe {
+            SetLayeredWindowAttributes(self.hwnd, KEY, (opacity * 255 / 100) as u8, LWA_COLORKEY | LWA_ALPHA)?;
             let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS;
             let (w, h) = (area.width(), area.height());
             SetWindowPos(self.hwnd, Some(HWND_TOPMOST), area.left, area.top, w, h, flags)?;
@@ -142,21 +157,80 @@ impl Overlay {
         Ok(())
     }
 
-    /// A panel with one line per row, centred near the bottom of the target window.
-    pub fn panel(&self, target: HWND, rows: Vec<Row>, width: i32) -> Result<Item> {
+    /// The search bar: one line per row.
+    pub fn bar(&self, target: HWND, rows: Vec<Row>) -> Result<Item> {
+        let width = SCENE.with_borrow(|s| s.look.bar_width);
+        self.panel(target, rows, scale(target, width), 0)
+    }
+
+    /// One line of text, as wide as it needs.
+    pub fn line(&self, target: HWND, text: &str) -> Result<Item> {
+        self.list(target, vec![Row { text: text.into(), ..Default::default() }])
+    }
+
+    /// Lines of text, as wide as they need.
+    pub fn list(&self, target: HWND, rows: Vec<Row>) -> Result<Item> {
+        prepare_fonts(target);
+        let (width, keys) = SCENE.with_borrow(|s| unsafe {
+            let dc = GetDC(None);
+            let old = SelectObject(dc, s.panel_font.into());
+            let gap = scale(target, 12);
+            let keys = rows.iter().filter(|r| !r.key.is_empty()).map(|r| text_size(dc, &wide(&r.key)).cx + gap);
+            let keys = keys.max().unwrap_or(0).max(scale(target, s.look.bar_font_size * 2));
+            let widths = rows.iter().map(|r| {
+                text_size(dc, &wide(&r.text)).cx + if r.key.is_empty() { 0 } else { keys }
+            });
+            let width = widths.max().unwrap_or(0);
+            SelectObject(dc, old);
+            ReleaseDC(None, dc);
+            (width, keys)
+        });
+        self.panel(target, rows, width + scale(target, 2 * (EDGE + INDENT) + 8), keys)
+    }
+
+    /// Lists side by side in the middle of the screen, all of the same height.
+    pub fn sheet(&self, target: HWND, columns: Vec<Vec<Row>>) -> Result<Vec<Item>> {
+        let mut items = columns.into_iter().map(|rows| self.list(target, rows)).collect::<Result<Vec<_>>>()?;
+        let sizes = items.iter().filter_map(|i| match i {
+            Item::Panel { rect, .. } => Some((rect.width(), rect.height())),
+            _ => None,
+        });
+        let (width, height) = sizes.fold((0, 0), |(w, h), size| (w + size.0, h.max(size.1)));
+        let screen = desktop::screen_of(target)?;
+        let mut left = (screen.center().0 - width / 2).max(screen.left);
+        let top = (screen.center().1 - height / 2).max(screen.top);
+        for item in &mut items {
+            if let Item::Panel { rect, .. } = item {
+                *rect = Rect::new(left, top, left + rect.width(), top + height);
+                left = rect.right;
+            }
+        }
+        Ok(items)
+    }
+
+    fn panel(&self, target: HWND, rows: Vec<Row>, width: i32, keys: i32) -> Result<Item> {
         let window = window_rect(target)?;
-        let w = scale(target, width).min(window.width().max(scale(target, 200)));
-        let h = scale(target, ROW_HEIGHT) * rows.len() as i32 + scale(target, 8);
-        let left = window.center().0 - w / 2;
-        let bottom = window.bottom - scale(target, 40);
-        Ok(Item::Panel { rect: Rect::new(left, bottom - h, left + w, bottom), rows })
+        let (place, row) = SCENE.with_borrow(|s| (s.look.bar_place, row_height(&s.look)));
+        // In a small window the panel may stick out, but it always stays on the screen.
+        let screen = desktop::screen_of(target)?;
+        let w = width.min(window.width().max(scale(target, 560))).min(screen.width());
+        let h = scale(target, row) * rows.len() as i32 + scale(target, 2 * EDGE);
+        let left = (window.center().0 - w / 2).min(screen.right - w).max(screen.left);
+        let gap = scale(target, 40);
+        let top = match place {
+            BarPlace::Top => window.top + gap,
+            // The first line stays in place while the list below it grows and shrinks.
+            BarPlace::Center => window.top + (window.height() / 3).min((window.height() - h) / 2).max(0),
+            BarPlace::Bottom => window.bottom - gap - h,
+        };
+        let top = top.min(screen.bottom - h).max(screen.top);
+        Ok(Item::Panel { rect: Rect::new(left, top, left + w, top + h), rows, keys })
     }
 
     /// Shows a short text on its own.
     pub fn message(&self, target: HWND, text: &str) -> Result<()> {
-        let row = Row { text: text.into(), selected: false, dim: false };
-        let panel = self.panel(target, vec![row], 360)?;
-        self.draw(target, 13, vec![panel])
+        let panel = self.line(target, text)?;
+        self.draw(target, vec![panel])
     }
 
     pub fn hide(&self) {
@@ -164,27 +238,34 @@ impl Overlay {
     }
 }
 
-const ROW_HEIGHT: i32 = 26;
+/// Space between the edge of a panel and its rows, and between a row and its text.
+const EDGE: i32 = 4;
+const INDENT: i32 = 8;
 
-fn prepare_fonts(target: HWND, size: i32) {
+fn row_height(look: &Config) -> i32 {
+    look.bar_font_size + 12
+}
+
+fn prepare_fonts(target: HWND) {
     let dpi = scale(target, 96);
     SCENE.with_borrow_mut(|s| {
-        if s.font_key == (dpi, size) {
+        if s.dpi == dpi {
             return;
         }
-        let font = |size: i32, weight: FONT_WEIGHT, name: PCWSTR| unsafe {
+        let font = |size: i32, weight: FONT_WEIGHT, name: &str| unsafe {
             CreateFontW(
                 -(size * dpi / 96), 0, 0, 0, weight.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, name,
+                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, &HSTRING::from(name),
             )
         };
         unsafe {
             let _ = DeleteObject(s.badge_font.into());
             let _ = DeleteObject(s.panel_font.into());
         }
-        s.badge_font = font(size, FW_BOLD, w!("Consolas"));
-        s.panel_font = font(14, FW_NORMAL, w!("Segoe UI"));
-        s.font_key = (dpi, size);
+        let weight = if s.look.hint_bold { FW_BOLD } else { FW_NORMAL };
+        s.badge_font = font(s.look.font_size, weight, &s.look.hint_font);
+        s.panel_font = font(s.look.bar_font_size, FW_NORMAL, &s.look.bar_font);
+        s.dpi = dpi;
     });
 }
 
@@ -238,13 +319,28 @@ unsafe fn frame(dc: HDC, mut rect: RECT, rgb: u32, width: i32) {
     let _ = DeleteObject(brush.into());
 }
 
+/// A filled box with a thin border and round corners.
+unsafe fn card(dc: HDC, r: &RECT, back: u32, border: u32, corners: i32) {
+    if corners == 0 {
+        fill(dc, r, color(back));
+        return frame(dc, *r, border, 1);
+    }
+    let (brush, pen) = (CreateSolidBrush(color(back)), CreatePen(PS_SOLID, 1, color(border)));
+    let (old_brush, old_pen) = (SelectObject(dc, brush.into()), SelectObject(dc, pen.into()));
+    let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, 2 * corners, 2 * corners);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    let _ = DeleteObject(brush.into());
+    let _ = DeleteObject(pen.into());
+}
+
 /// The halfway mix of two colours, used to dim letters already typed.
 fn blend(a: u32, b: u32) -> u32 {
     ((a >> 1) & 0x7F7F7F) + ((b >> 1) & 0x7F7F7F)
 }
 
 unsafe fn paint(dc: HDC, client: &RECT, s: &Scene) {
-    let dpi = s.font_key.0.max(96);
+    let (dpi, look) = (s.dpi.max(96), &s.look);
     let px = |v: i32| v * dpi / 96;
     let local = |r: &Rect| RECT {
         left: r.left - s.origin.0,
@@ -257,40 +353,49 @@ unsafe fn paint(dc: HDC, client: &RECT, s: &Scene) {
     let old = SelectObject(dc, s.badge_font.into());
     for item in &s.items {
         match item {
-            Item::Badge { rect, text, typed, fill: back, ink } => {
+            Item::Badge { rect, text, typed, fill: back } => {
                 let (r, text) = (local(rect), wide(text));
-                fill(dc, &r, color(*back));
-                frame(dc, r, BORDER, 1);
+                card(dc, &r, *back, look.border_color, px(look.hint_corners));
                 let size = text_size(dc, &text);
                 let x = r.left + (r.right - r.left - size.cx) / 2;
                 let y = r.top + (r.bottom - r.top - size.cy) / 2;
-                SetTextColor(dc, color(*ink));
+                SetTextColor(dc, color(look.text_color));
                 let _ = TextOutW(dc, x, y, &text);
                 if let Some(done) = text.get(..*typed).filter(|t| !t.is_empty()) {
-                    SetTextColor(dc, color(blend(*ink, *back)));
+                    SetTextColor(dc, color(blend(look.text_color, *back)));
                     let _ = TextOutW(dc, x, y, done);
                 }
             }
             Item::Outline { rect, color, thick } => {
                 frame(dc, local(rect), *color, if *thick { px(3) } else { px(1) });
             }
-            Item::Panel { rect, rows } => {
+            Item::Panel { rect, rows, keys } => {
                 let r = local(rect);
-                fill(dc, &r, color(PANEL));
-                frame(dc, r, PANEL_SELECTED, 1);
+                card(dc, &r, look.bar_color, look.bar_selected_color, px(look.bar_corners));
+                let height = px(row_height(look));
                 SelectObject(dc, s.panel_font.into());
                 for (i, row) in rows.iter().enumerate() {
-                    let top = r.top + px(4) + px(ROW_HEIGHT) * i as i32;
+                    let top = r.top + px(EDGE) + height * i as i32;
                     let mut line =
-                        RECT { left: r.left + px(4), top, right: r.right - px(4), bottom: top + px(ROW_HEIGHT) };
+                        RECT { left: r.left + px(EDGE), top, right: r.right - px(EDGE), bottom: top + height };
                     if row.selected {
-                        fill(dc, &line, color(PANEL_SELECTED));
+                        let back = look.bar_selected_color;
+                        card(dc, &line, back, back, px((look.bar_corners - EDGE).max(0)));
                     }
-                    line.left += px(8);
-                    line.right -= px(8);
-                    SetTextColor(dc, color(if row.dim { PANEL_DIM } else { PANEL_TEXT }));
-                    let format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-                    DrawTextW(dc, &mut wide(&row.text), &mut line, format);
+                    line.left += px(INDENT);
+                    line.right -= px(INDENT);
+                    SetTextColor(dc, color(if row.dim { blend(look.bar_text_color, look.bar_color) } else { look.bar_text_color }));
+                    if !row.key.is_empty() {
+                        SetTextColor(dc, color(look.outline_color));
+                        DrawTextW(dc, &mut wide(&row.key), &mut line, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                        SetTextColor(dc, color(look.bar_text_color));
+                        line.left += keys;
+                    }
+                    // Windows crashes on a text without any characters.
+                    if !row.text.is_empty() {
+                        let format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+                        DrawTextW(dc, &mut wide(&row.text), &mut line, format);
+                    }
                 }
                 SelectObject(dc, s.badge_font.into());
             }

@@ -1,11 +1,17 @@
 //! One use of wJump, from the hotkey to the click: what is showing, and what a key or a scan result
 //! leads to. Pure logic: it returns effects, and `app.rs` carries them out.
 
+use crate::commands::{Command, Group, Keys};
+use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Press};
-use crate::model::{Action, Element, Find, Found, MenuItem, Rect};
+use crate::model::{Action, Element, Find, Found, MenuItem, Rect, Run};
+use crate::mouse;
+use crate::repeat::Done;
 use crate::search::{self, Search};
 use crate::scroll;
+use crate::switcher::{self, Switcher};
+use crate::virtual_desktop::To;
 
 pub enum Mode {
     /// Waiting for a scan; keys typed meanwhile are kept.
@@ -15,6 +21,14 @@ pub enum Mode {
     Search(Search),
     /// Scrolling this area.
     Scroll(Rect),
+    /// The leader key was pressed; one of these commands is next.
+    Leader(Group),
+    /// Waiting for the letter of a window mark, to set it or to go there.
+    Mark { set: bool },
+    Mouse,
+    Switch(Switcher),
+    /// The cheat sheet, and what was showing before.
+    Help(Box<Mode>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -35,6 +49,27 @@ pub enum Effect {
     StartScroll((i32, i32)),
     ScrollVertical(i32),
     ScrollHorizontal(i32),
+    /// Look for things on the screen.
+    Scan(Find),
+    /// Show the open windows.
+    ListWindows,
+    /// A command about windows.
+    Window(Command),
+    FocusWindow(isize),
+    GoToDesktop(To),
+    /// Move the window there and follow it.
+    TakeToDesktop(To),
+    AddDesktop,
+    CloseDesktop,
+    SetMark(char),
+    GoToMark(char),
+    Copy(String),
+    SelectText((i32, i32), (i32, i32)),
+    MoveMouse(i32, i32),
+    /// Click where the mouse is, and stay in mouse mode.
+    ClickHere(Action),
+    ClickHereAndEnd,
+    ToggleHold,
     /// Hide the hints and scan again, this time for text.
     ReadText,
 }
@@ -42,7 +77,11 @@ pub enum Effect {
 impl Effect {
     fn is_final(&self) -> bool {
         use Effect::*;
-        matches!(self, End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_))
+        matches!(
+            self,
+            End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | Window(_) | FocusWindow(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | ClickHereAndEnd
+        )
     }
 }
 
@@ -54,11 +93,113 @@ pub struct Session {
     pub elements: Vec<Element>,
     pub menu: Vec<MenuItem>,
     pub mode: Mode,
+    keys: Keys,
+    /// What the next hints do.
+    action: Action,
+    /// Start with search instead of hints.
+    search_first: bool,
+    /// After a click, show hints again.
+    pub several: bool,
+    /// What `Command::Repeat` does, if this window has something to repeat.
+    pub repeat: Option<Done>,
+    /// The scan under way looks for the item to repeat.
+    repeating: bool,
+    /// The last scan shown.
+    find: Find,
+    /// What was just done, to be remembered.
+    pub done: Option<Done>,
 }
 
 impl Session {
     pub fn new(window: Rect) -> Self {
-        Self { scan: 0, window, elements: vec![], menu: vec![], mode: Mode::Scanning(vec![]) }
+        Self {
+            scan: 0,
+            window,
+            elements: vec![],
+            menu: vec![],
+            mode: Mode::Scanning(vec![]),
+            keys: Keys::default(),
+            action: Action::Click,
+            search_first: false,
+            several: false,
+            repeat: None,
+            repeating: false,
+            find: Find::Clickable,
+            done: None,
+        }
+    }
+
+    pub fn leader(window: Rect, keys: Keys) -> Self {
+        Self { keys, mode: Mode::Leader(Group::Main), ..Self::new(window) }
+    }
+
+    /// Carries out what was chosen after the leader key or in the palette.
+    pub fn command(&mut self, command: Command) -> Effect {
+        let mut scan = |action, find| {
+            self.action = action;
+            Effect::Scan(find)
+        };
+        match command {
+            Command::Hints => scan(Action::Click, Find::Clickable),
+            Command::Input => scan(Action::Click, Find::Inputs),
+            Command::Repeat => match self.repeat {
+                None => Effect::Fail("Nothing to repeat in this window"),
+                Some(Done::Menu(id)) => Effect::RunMenu(id),
+                Some(Done::Item { find, .. }) => {
+                    self.repeating = true;
+                    Effect::Scan(find)
+                }
+            },
+            Command::Copy => scan(Action::Copy, Find::Clickable),
+            Command::Hover => scan(Action::Hover, Find::Clickable),
+            Command::MiddleClick => scan(Action::MiddleClick, Find::Clickable),
+            Command::SelectText => scan(Action::Select, Find::Words),
+            Command::Scroll => Effect::Scan(Find::ScrollAreas),
+            Command::Switch => Effect::ListWindows,
+            Command::Palette => Effect::Scan(Find::Palette),
+            Command::Search => {
+                self.search_first = true;
+                Effect::Scan(Find::Clickable)
+            }
+            Command::Several => {
+                self.several = true;
+                Effect::Scan(Find::Clickable)
+            }
+            Command::Windows => self.show_mode(Mode::Leader(Group::Windows)),
+            Command::Desktops => self.show_mode(Mode::Leader(Group::Desktops)),
+            Command::DesktopLeft => Effect::GoToDesktop(To::Left),
+            Command::DesktopRight => Effect::GoToDesktop(To::Right),
+            Command::TakeLeft => Effect::TakeToDesktop(To::Left),
+            Command::TakeRight => Effect::TakeToDesktop(To::Right),
+            Command::AddDesktop => Effect::AddDesktop,
+            Command::CloseDesktop => Effect::CloseDesktop,
+            Command::Mark => self.show_mode(Mode::Mark { set: true }),
+            Command::Jump => self.show_mode(Mode::Mark { set: false }),
+            Command::Mouse => self.show_mode(Mode::Mouse),
+            _ => Effect::Window(command),
+        }
+    }
+
+    /// The hotkey of the switcher was pressed again.
+    pub fn switch_now(&mut self) -> Option<Effect> {
+        let Mode::Switch(switcher) = &self.mode else { return None };
+        let outcome = switcher.go();
+        self.switch(outcome)
+    }
+
+    fn switch(&mut self, outcome: switcher::Outcome) -> Option<Effect> {
+        match outcome {
+            switcher::Outcome::Ignore => None,
+            switcher::Outcome::Redraw => Some(Effect::Redraw),
+            switcher::Outcome::Cancel => Some(Effect::End),
+            switcher::Outcome::Go(window) => Some(Effect::FocusWindow(window)),
+            switcher::Outcome::Search => Some(Effect::Scan(Find::Palette)),
+        }
+    }
+
+    fn show_mode(&mut self, mode: Mode) -> Effect {
+        self.mode = mode;
+        Effect::Redraw
     }
 
     pub fn wait_for(&mut self, scan: u32) {
@@ -95,25 +236,44 @@ impl Session {
             (Some(f), _) => f,
             // Not knowing the scroll areas is fine, the middle of the window usually works.
             (None, Find::ScrollAreas) => Found::default(),
-            (None, Find::Text) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Opened) => return Effect::Fail("This window can't be read"),
+            (None, Find::Text | Find::Words) => return Effect::Fail("Windows can't read text here"),
+            (None, Find::Clickable | Find::Inputs | Find::Opened | Find::Palette) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
+        self.find = find;
+        if std::mem::take(&mut self.repeating) {
+            return self.do_again().unwrap_or(Effect::Fail("That item is no longer here"));
+        }
         match find {
+            Find::Inputs if self.elements.is_empty() => Effect::Fail("No text field here"),
+            Find::Inputs if self.elements.len() == 1 => self.run(0, self.action).unwrap_or(Effect::End),
             Find::ScrollAreas if self.elements.len() <= 1 => self.start_scroll(0),
-            Find::Text if self.elements.is_empty() => Effect::Fail("No text found here"),
+            Find::Palette => {
+                let search = Search::new(self.menu.iter().map(|m| m.path.clone()), Action::Click);
+                self.show_mode(Mode::Search(search.list_all()))
+            }
+            Find::Text | Find::Words if self.elements.is_empty() => Effect::Fail("No text found here"),
             Find::Clickable if self.elements.is_empty() && self.menu.is_empty() => {
                 Effect::Fail("Nothing to click here")
             }
             // Only a closed menu to offer: that needs search.
-            Find::Clickable if self.elements.is_empty() => self.start_search(Action::Click),
+            Find::Clickable if self.elements.is_empty() || self.search_first => {
+                self.start_search(self.action)
+            }
             _ => {
-                let mode = HintMode::new(self.elements.len(), letters);
+                let mode = HintMode::new(self.elements.len(), letters).start_with(self.action);
                 self.mode = Mode::Hints { mode, purpose: find };
                 Effect::PlaceHints
             }
         }
+    }
+
+    fn do_again(&mut self) -> Option<Effect> {
+        let last = self.repeat.take()?;
+        let index = last.locate(&self.elements, self.window)?;
+        let Done::Item { action, .. } = last else { return None };
+        self.run(index, action)
     }
 
     fn start_search(&mut self, action: Action) -> Effect {
@@ -131,7 +291,17 @@ impl Session {
 
     /// None if the key means nothing here.
     pub fn key(&mut self, press: Press, step: i32) -> Option<Effect> {
+        let typing = matches!(self.mode, Mode::Scanning(_) | Mode::Search(_) | Mode::Help(_));
+        if !typing && help::is_asked(&press) {
+            let before = std::mem::replace(&mut self.mode, Mode::Mouse);
+            return Some(self.show_mode(Mode::Help(Box::new(before))));
+        }
         match &mut self.mode {
+            Mode::Help(_) if press.repeat => None,
+            Mode::Help(before) => {
+                let before = std::mem::replace(&mut **before, Mode::Mouse);
+                Some(self.show_mode(before))
+            }
             Mode::Scanning(_) if press.key == Key::Escape => Some(Effect::End),
             Mode::Scanning(pending) => {
                 pending.push(press);
@@ -151,10 +321,18 @@ impl Session {
                 hints::Outcome::Redraw => Some(Effect::Redraw),
                 hints::Outcome::Cancel => Some(Effect::End),
                 hints::Outcome::Run { index, action } => self.run(index, action),
+                hints::Outcome::Drag { from, to } if mode.action() == Action::Select => {
+                    let (a, b) = (self.elements[from].rect, self.elements[to].rect);
+                    // The end may be picked first. Words of one line differ a little in height.
+                    let backwards = b.center().1 < a.top || (b.center().1 <= a.bottom && b.left < a.left);
+                    let (a, b) = if backwards { (b, a) } else { (a, b) };
+                    Some(Effect::SelectText((a.left, a.center().1), (b.right, b.center().1)))
+                }
                 hints::Outcome::Drag { from, to } => {
                     let at = |i: usize| self.elements[i].rect.center();
                     Some(Effect::Drag(at(from), at(to)))
                 }
+                hints::Outcome::Search | hints::Outcome::ReadText if mode.action() == Action::Select => None,
                 hints::Outcome::Search => {
                     let action = match mode.action() {
                         Action::Drag => Action::Click,
@@ -162,7 +340,10 @@ impl Session {
                     };
                     Some(self.start_search(action))
                 }
-                hints::Outcome::ReadText => Some(Effect::ReadText),
+                hints::Outcome::ReadText => {
+                    self.action = mode.action();
+                    Some(Effect::ReadText)
+                }
             },
             Mode::Search(search) => match search.key(press) {
                 search::Outcome::Ignore => None,
@@ -176,17 +357,63 @@ impl Session {
                 scroll::Outcome::Vertical(n) => Some(Effect::ScrollVertical(n)),
                 scroll::Outcome::Horizontal(n) => Some(Effect::ScrollHorizontal(n)),
             },
+            Mode::Leader(_) | Mode::Mark { .. } if press.repeat => None,
+            Mode::Leader(_) | Mode::Mark { .. } if press.key == Key::Escape => Some(Effect::End),
+            Mode::Leader(Group::Windows | Group::Desktops) if press.key == Key::Backspace => {
+                Some(self.show_mode(Mode::Leader(Group::Main)))
+            }
+            Mode::Leader(group) => {
+                if let (Group::Desktops, Key::Digit(n)) = (*group, press.key) {
+                    let to = To::Number(n as usize - 1);
+                    let take = press.mods.shift;
+                    return Some(if take { Effect::TakeToDesktop(to) } else { Effect::GoToDesktop(to) });
+                }
+                let command = self.keys.find(*group, press.command_key()?)?;
+                Some(self.command(command))
+            }
+            Mode::Mark { set } => match press.key {
+                Key::Letter(c) if *set => Some(Effect::SetMark(c)),
+                Key::Letter(c) => Some(Effect::GoToMark(c)),
+                _ => None,
+            },
+            Mode::Switch(switcher) => {
+                let outcome = switcher.key(press);
+                self.switch(outcome)
+            }
+            Mode::Mouse => match mouse::key(press) {
+                mouse::Outcome::Ignore => None,
+                mouse::Outcome::Cancel => Some(Effect::End),
+                mouse::Outcome::Move(x, y) => Some(Effect::MoveMouse(x, y)),
+                mouse::Outcome::Click(action) => Some(Effect::ClickHere(action)),
+                mouse::Outcome::ClickAndEnd => Some(Effect::ClickHereAndEnd),
+                mouse::Outcome::ToggleHold => Some(Effect::ToggleHold),
+            },
         }
     }
 
     /// The items are the elements on the screen, followed by the entries of closed menus.
-    fn run(&self, index: usize, action: Action) -> Option<Effect> {
+    fn run(&mut self, index: usize, action: Action) -> Option<Effect> {
         if let Some(e) = self.elements.get(index) {
-            let menu = action == Action::RightClick || (action == Action::Click && e.opens_menu);
+            self.done = Some(Done::item(e, action, self.find, self.window));
+            if action == Action::Copy {
+                let empty = e.name.trim().is_empty();
+                let nothing = Effect::Fail("This item has no text. Press Space to read the screen");
+                return Some(if empty { nothing } else { Effect::Copy(e.name.clone()) });
+            }
+            // With several clicks the whole window gets hints again anyway.
+            let opens = action == Action::RightClick || (action == Action::Click && e.opens_menu);
+            let menu = opens && !self.several;
             let effect = if menu { Effect::OpenMenu } else { Effect::Click };
             return Some(effect(action, e.rect.center()));
         }
-        self.menu.get(index - self.elements.len()).map(|m| Effect::RunMenu(m.command))
+        Some(match self.menu.get(index - self.elements.len())?.run {
+            Run::Menu(id) => {
+                self.done = Some(Done::Menu(id));
+                Effect::RunMenu(id)
+            }
+            Run::Window(window) => Effect::FocusWindow(window),
+            Run::Command(command) => self.command(command),
+        })
     }
 
     /// The name shown for an item in the search results.
@@ -218,7 +445,7 @@ mod tests {
         };
         Found {
             elements: names.iter().enumerate().map(element).collect(),
-            menu: menu.iter().map(|&(p, command)| MenuItem { path: p.into(), command }).collect(),
+            menu: menu.iter().map(|&(p, id)| MenuItem { path: p.into(), run: Run::Menu(id) }).collect(),
         }
     }
 
@@ -230,6 +457,9 @@ mod tests {
             '\x08' => (Key::Backspace, None),
             ' ' => (Key::Space, Some(' ')),
             '/' => (Key::Slash, Some('/')),
+            '.' => (Key::Period, Some('.')),
+            '1'..='9' => (Key::Digit(c as u8 - b'0'), Some(c)),
+            '\'' => (Key::Quote, Some('\'')),
             c => (Key::Letter(c.to_ascii_uppercase()), Some(c)),
         };
         Press { key, text, mods: Mods { ctrl: false, shift: c.is_ascii_uppercase() }, repeat: false }
@@ -365,6 +595,173 @@ mod tests {
         s.wait_for(2);
         assert_eq!(s.scanned(2, Find::Text, Some(found(&["Painted", "Words"], &[])), LETTERS, STEP), [PlaceHints]);
         assert_eq!(keys(&mut s, "s"), [Click(Action::Click, (110, 10))]);
+    }
+
+    fn after_leader(text: &str) -> (Session, Vec<Effect>) {
+        let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+        let effects = keys(&mut s, text);
+        (s, effects)
+    }
+
+    /// Types a command, answers its scan, then types the rest.
+    fn leader_then(command: &str, find: Find, f: Found, rest: &str) -> Vec<Effect> {
+        let (mut s, effects) = after_leader(command);
+        assert_eq!(effects.last(), Some(&Scan(find)));
+        s.wait_for(1);
+        s.scanned(1, find, Some(f), LETTERS, STEP);
+        keys(&mut s, rest)
+    }
+
+    #[test]
+    fn leader_commands_about_windows() {
+        assert_eq!(after_leader("wh").1, [Redraw, Window(Command::FocusLeft)]);
+        assert_eq!(after_leader("wH").1, [Redraw, Window(Command::SnapLeft)]);
+        assert_eq!(after_leader("wmc").1, [Redraw, Redraw, SetMark('C')]);
+        assert_eq!(after_leader("'c").1, [Redraw, GoToMark('C')]);
+        assert_eq!(after_leader("w\x08f").1, [Redraw, Redraw, Scan(Find::Clickable)]);
+        assert_eq!(after_leader("b").1, [ListWindows]);
+        assert_eq!(after_leader("z\x1b").1, [End], "an unknown key does nothing");
+    }
+
+    #[test]
+    fn leader_commands_about_desktops() {
+        assert_eq!(after_leader("dl").1, [Redraw, GoToDesktop(To::Right)]);
+        assert_eq!(after_leader("dH").1, [Redraw, TakeToDesktop(To::Left)]);
+        assert_eq!(after_leader("d3").1, [Redraw, GoToDesktop(To::Number(2))]);
+        assert_eq!(after_leader("dn").1, [Redraw, AddDesktop]);
+        assert!(after_leader("3").1.is_empty(), "numbers only count after the key for desktops");
+        let (mut s, _) = after_leader("d");
+        let mods = Mods { shift: true, ..Default::default() };
+        let press = Press { key: Key::Digit(1), text: None, mods, repeat: false };
+        assert_eq!(s.key(press, STEP), Some(TakeToDesktop(To::Number(0))));
+    }
+
+    #[test]
+    fn leader_commands_with_hints() {
+        let two = || found(&["One", "Two"], &[]);
+        assert_eq!(leader_then("f", Find::Clickable, two(), "s"), [Click(Action::Click, (110, 10))]);
+        assert_eq!(leader_then("y", Find::Clickable, two(), "s"), [Copy("Two".into())]);
+        assert_eq!(leader_then("h", Find::Clickable, two(), "S"), [Click(Action::Hover, (110, 10))]);
+        assert_eq!(leader_then("c", Find::Clickable, two(), "s"), [Click(Action::MiddleClick, (110, 10))]);
+        assert_eq!(leader_then("/", Find::Clickable, two(), "tw\n").last(), Some(&Click(Action::Click, (110, 10))));
+        assert_eq!(leader_then("s", Find::ScrollAreas, found(&["List"], &[]), "j"), [ScrollVertical(3)]);
+    }
+
+    #[test]
+    fn an_item_without_text_is_not_copied() {
+        assert!(matches!(leader_then("y", Find::Clickable, found(&["One", ""], &[]), "s")[..], [Fail(_)]));
+    }
+
+    #[test]
+    fn text_is_selected_between_two_words_in_any_order() {
+        let words = || found(&["a", "b", "c"], &[]);
+        let wanted = SelectText((0, 10), (220, 10));
+        assert_eq!(leader_then("v", Find::Words, words(), "ad"), [Redraw, wanted]);
+        let wanted = SelectText((0, 10), (220, 10));
+        assert_eq!(leader_then("v", Find::Words, words(), "da"), [Redraw, wanted]);
+        let one = SelectText((100, 10), (120, 10));
+        assert_eq!(leader_then("v", Find::Words, words(), "ss"), [Redraw, one]);
+        assert!(leader_then("v", Find::Words, words(), "/ ").is_empty());
+    }
+
+    #[test]
+    fn several_clicks_never_wait_for_a_menu() {
+        let more = found(&["One", "More..."], &[]);
+        assert_eq!(leader_then("r", Find::Clickable, more, "s"), [Click(Action::Click, (110, 10))]);
+    }
+
+    #[test]
+    fn the_palette_lists_everything_and_runs_it() {
+        let items = || Found {
+            elements: vec![],
+            menu: vec![
+                MenuItem { path: "Inbox".into(), run: Run::Window(5) },
+                MenuItem { path: "Snap to the left half".into(), run: Run::Command(Command::SnapLeft) },
+                MenuItem { path: "Scroll".into(), run: Run::Command(Command::Scroll) },
+            ],
+        };
+        assert_eq!(leader_then("p", Find::Palette, items(), "\n"), [FocusWindow(5)]);
+        assert_eq!(leader_then("p", Find::Palette, items(), "snap\n").last(), Some(&Window(Command::SnapLeft)));
+        assert_eq!(leader_then("p", Find::Palette, items(), "scr\n").last(), Some(&Scan(Find::ScrollAreas)));
+    }
+
+    #[test]
+    fn the_switcher_goes_to_a_window() {
+        let open = || {
+            let mut s = Session::new(Rect::new(0, 0, 1000, 600));
+            let window = |(id, c)| switcher::Window { id, letter: Some(c), name: String::new() };
+            s.mode = Mode::Switch(Switcher::new([(7, 'C'), (8, 'T')].map(window).into()));
+            s
+        };
+        assert_eq!(keys(&mut open(), "t"), [FocusWindow(8)]);
+        assert_eq!(keys(&mut open(), "/"), [Scan(Find::Palette)]);
+        assert_eq!(open().switch_now(), Some(FocusWindow(7)));
+        assert_eq!(clickable(&["One"], &[]).switch_now(), None);
+    }
+
+    #[test]
+    fn a_single_text_field_needs_no_hint() {
+        assert_eq!(leader_then("i", Find::Inputs, found(&["One", "Two"], &[]), "s"), [Click(Action::Click, (110, 10))]);
+        let scan = |names| {
+            let (mut s, _) = after_leader("i");
+            s.wait_for(1);
+            s.scanned(1, Find::Inputs, Some(found(names, &[])), LETTERS, STEP)
+        };
+        assert_eq!(scan(&["Address"]), [Click(Action::Click, (10, 10))]);
+        assert!(matches!(scan(&[])[..], [Fail(_)]));
+    }
+
+    #[test]
+    fn the_last_action_is_repeated_on_the_same_item() {
+        // Click "Two" and remember it, as the app does.
+        let mut s = clickable(&["One", "Two"], &[]);
+        assert_eq!(keys(&mut s, "S"), [OpenMenu(Action::RightClick, (110, 10))]);
+        let done = s.done.take();
+        let again = |names| {
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+            s.repeat = done.clone();
+            assert_eq!(keys(&mut s, "."), [Scan(Find::Clickable)]);
+            s.wait_for(1);
+            s.scanned(1, Find::Clickable, Some(found(names, &[])), LETTERS, STEP)
+        };
+        assert_eq!(again(&["New", "One", "Two"]), [OpenMenu(Action::RightClick, (210, 10))]);
+        assert!(matches!(again(&["One", "Three"])[..], [Fail(_)]), "never clicks something else");
+        assert!(matches!(after_leader(".").1[..], [Fail(_)]));
+    }
+
+    #[test]
+    fn a_menu_command_is_repeated_without_a_scan() {
+        let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+        s.repeat = Some(Done::Menu(42));
+        assert_eq!(keys(&mut s, "."), [RunMenu(42)]);
+    }
+
+    #[test]
+    fn help_goes_back_to_what_was_showing() {
+        let ask = Press {
+            key: Key::Slash,
+            text: Some('?'),
+            mods: Mods { shift: true, ..Default::default() },
+            repeat: false,
+        };
+        let mut s = clickable(&["One", "Two"], &[]);
+        assert_eq!(s.key(ask, STEP), Some(Redraw));
+        assert!(matches!(s.mode, Mode::Help(_)));
+        assert_eq!(s.key(Press { repeat: true, ..ask }, STEP), None, "holding the key must not close it");
+        assert_eq!(keys(&mut s, "\x1bs"), [Redraw, Click(Action::Click, (110, 10))]);
+        // While searching, "?" is something to search for.
+        let mut s = clickable(&["One", "Two"], &[]);
+        keys(&mut s, "/");
+        s.key(ask, STEP);
+        assert!(matches!(s.mode, Mode::Search(_)));
+    }
+
+    #[test]
+    fn mouse_mode_stays_until_escape() {
+        let (_, effects) = after_leader("mlvJ \x1b");
+        let wanted =
+            [Redraw, MoveMouse(20, 0), ToggleHold, MoveMouse(0, 120), ClickHere(Action::Click), End];
+        assert_eq!(effects, wanted);
     }
 
     #[test]

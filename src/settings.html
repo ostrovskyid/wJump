@@ -17,8 +17,21 @@ h2{font-size:14px;font-weight:600;margin:0 0 8px}
 .row+.row{border-top:1px solid var(--line)}
 .row>label,.row>.label{flex:1;min-width:0}
 small{display:block;color:var(--dim);font-size:12.5px}
-input[type=text],input[type=number],button{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 10px;height:34px}
+input[type=text],input[type=number],select,button{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 10px;height:34px}
 input[type=number]{width:76px}
+input.font,select{width:220px}
+textarea{font:13px/1.5 Consolas,monospace;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 10px;width:300px;resize:vertical}
+.tall{align-items:flex-start}
+.commands{display:grid;grid-template-columns:1fr 1fr;gap:10px 28px;padding:14px 16px}
+.commands label{display:flex;align-items:center;gap:12px}
+.commands input{width:44px;flex:none;text-align:center;font-family:Consolas,monospace;font-weight:600}
+@media(max-width:560px){.commands{grid-template-columns:1fr}}
+input[type=range]{width:180px;accent-color:var(--accent)}
+output{width:44px;text-align:right;font-variant-numeric:tabular-nums}
+#themes{display:flex;gap:8px;flex-wrap:wrap}
+#bar-preview{overflow:hidden;padding:4px;border:1px solid}
+#bar-preview p{margin:0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#hint-preview{min-height:92px}
 #letters{width:220px;font-family:Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
 button{cursor:pointer;background:var(--card)}
 button:hover{border-color:var(--dim)}
@@ -38,8 +51,8 @@ input[type=color]{appearance:none;width:44px;height:30px;padding:0;border:1px so
 input[type=color]::-webkit-color-swatch-wrapper{padding:3px}
 input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 .preview{display:flex;gap:28px;align-items:center;flex-wrap:wrap;padding:18px 16px}
-.preview span{position:relative;border:1px solid var(--line);border-radius:4px;padding:10px 16px 10px 40px;color:var(--dim)}
-.preview b{position:absolute;left:-1px;top:-1px;font-family:Consolas,monospace;border:1px solid #463c14;padding:0 3px;line-height:1.2}
+.preview span{position:relative;border:1px solid var(--line);border-radius:4px;padding:14px 32px;color:var(--dim)}
+.preview b{position:absolute;border:1px solid;line-height:1.2}
 footer{border-top:1px solid var(--line);background:var(--card);padding:12px 24px;display:flex;gap:8px;align-items:center}
 #status{flex:1;min-width:0;color:var(--dim);white-space:pre-line;max-height:72px;overflow:auto;user-select:text}
 #status.bad{color:var(--bad)}#status.good{color:var(--good)}
@@ -54,19 +67,50 @@ kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-botto
 <section><h2>Shortcuts</h2><div class="card">
   <div class="row"><div class="label" id="l-hotkey">Show hints<small>Click the button, then press the keys you want</small></div><button class="key" data-key="hotkey" aria-labelledby="l-hotkey"></button></div>
   <div class="row"><div class="label" id="l-scroll">Scroll with the keyboard</div><button class="clear" id="no-scroll">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll"></button></div>
+  <div class="row"><div class="label" id="l-switch">Switch windows<small>Press it twice for the previous window</small></div><button class="clear" id="no-switch">Turn off</button><button class="key" data-key="switch_hotkey" aria-labelledby="l-switch"></button></div>
+  <div class="row"><div class="label" id="l-leader">Leader key<small>Press it, then one of the keys below</small></div><button class="clear" id="no-leader">Turn off</button><button class="key" data-key="leader" aria-labelledby="l-leader"></button></div>
 </div></section>
+<section><h2>Theme</h2><div class="card"><div class="row"><div class="label">Start from a ready-made look<small>Changes only colors, corners and opacity below</small></div><div id="themes"></div></div></div></section>
 <section><h2>Hints</h2><div class="card">
-  <div class="preview" aria-hidden="true"><span><b data-c="click_color">S</b>Click</span><span><b data-c="double_color">A</b>Double</span><span><b data-c="right_color">D</b>Right</span><span><b data-c="drag_color">F</b>Drag</span></div>
+  <div class="preview" id="hint-preview" aria-hidden="true"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div>
   <div class="row"><label for="letters">Letters<small>The first ones are used most. At least 4, no repeats</small></label><input type="text" id="letters" maxlength="26" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><label for="hint_place">Position on the item</label><select id="hint_place"><option value="top-left">Top left</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="center">Center</option></select></div>
+  <div class="row"><label for="hint_font">Font</label><input type="text" class="font" id="hint_font" list="fonts" maxlength="31" spellcheck="false" autocomplete="off"></div>
   <div class="row"><label for="font_size">Size</label><input type="number" id="font_size" min="8" max="32"></div>
+  <div class="row"><label for="hint_bold">Bold</label><input type="checkbox" id="hint_bold"></div>
+  <div class="row"><label for="hint_corners">Round corners</label><input type="range" id="hint_corners" min="0" max="12"><output data-for="hint_corners" data-unit=""></output></div>
+  <div class="row"><label for="hint_opacity">Opacity</label><input type="range" id="hint_opacity" min="30" max="100"><output data-for="hint_opacity" data-unit="%"></output></div>
   <div class="row"><div class="label">Colors</div><div class="colors">
-    <label><input type="color" id="click_color">Click</label><label><input type="color" id="double_color">Double</label><label><input type="color" id="right_color">Right</label><label><input type="color" id="drag_color">Drag</label><label><input type="color" id="text_color">Text</label></div></div>
+    <label><input type="color" id="click_color">Click</label><label><input type="color" id="double_color">Double</label><label><input type="color" id="right_color">Right</label><label><input type="color" id="drag_color">Drag</label><label><input type="color" id="text_color">Text</label><label><input type="color" id="border_color">Border</label></div></div>
+</div></section>
+<section><h2>Search bar</h2><div class="card">
+  <div class="preview" aria-hidden="true"><div id="bar-preview"><p>Settings</p><p class="selected">Save as</p><p>Send</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div>
+  <div class="row"><label for="bar_place">Position in the window<small>Messages and the scroll bar appear here too</small></label><select id="bar_place"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select></div>
+  <div class="row"><label for="bar_width">Width</label><input type="number" id="bar_width" min="250" max="1200"></div>
+  <div class="row"><label for="bar_rows">Results shown</label><input type="number" id="bar_rows" min="1" max="20"></div>
+  <div class="row"><label for="bar_font">Font</label><input type="text" class="font" id="bar_font" list="fonts" maxlength="31" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><label for="bar_font_size">Size</label><input type="number" id="bar_font_size" min="10" max="32"></div>
+  <div class="row"><label for="bar_corners">Round corners</label><input type="range" id="bar_corners" min="0" max="20"><output data-for="bar_corners" data-unit=""></output></div>
+  <div class="row"><label for="bar_opacity">Opacity</label><input type="range" id="bar_opacity" min="30" max="100"><output data-for="bar_opacity" data-unit="%"></output></div>
+  <div class="row"><div class="label">Colors</div><div class="colors">
+    <label><input type="color" id="bar_color">Background</label><label><input type="color" id="bar_text_color">Text</label><label><input type="color" id="bar_selected_color">Selected</label><label><input type="color" id="outline_color">Match outline</label></div></div>
 </div></section>
 <section><h2>Where to look</h2><div class="card">
   <div class="row"><label for="taskbar">Taskbar</label><input type="checkbox" id="taskbar"></div>
   <div class="row"><label for="other_windows">Other visible windows<small>More hints, so labels get longer</small></label><input type="checkbox" id="other_windows"></div>
   <div class="row"><label for="menus_in_search">Closed menus, when searching<small>Works in apps with classic Windows menus</small></label><input type="checkbox" id="menus_in_search"></div>
   <div class="row"><label for="ocr_when_empty">Read text from the screen if an app shows nothing to click<small>Happens on this computer only</small></label><input type="checkbox" id="ocr_when_empty"></div>
+</div></section>
+<section><h2>Keys after the leader</h2><div class="card"><div class="commands" id="main-keys"></div></div></section>
+<section><h2>Window keys, after the leader and the key for Windows</h2><div class="card"><div class="commands" id="window-keys"></div></div></section>
+<section><h2>Desktop keys, after the leader and the key for Desktops</h2><div class="card"><div class="commands" id="desktop-keys"></div></div></section>
+<section><h2>CapsLock layer</h2><div class="card">
+  <div class="row"><label for="layer">Use CapsLock as an extra key<small>Hold it for the keys below, tap it for Esc. Insert + CapsLock is the usual CapsLock</small></label><input type="checkbox" id="layer"></div>
+  <div class="row tall"><label for="layer_keys">Keys<small>Key = what it does, such as q=ctrl+w. google looks up the selected text in your browser. Keys go by their place on a US keyboard, so they work in every layout</small></label><textarea id="layer_keys" rows="8" spellcheck="false"></textarea></div>
+</div></section>
+<section><h2>Apps</h2><div class="card">
+  <div class="row"><label for="off_in">Turn wJump off in these apps<small>Program names with commas between them, such as game.exe, mstsc.exe</small></label><input type="text" class="font" id="off_in" spellcheck="false" autocomplete="off"></div>
+  <div class="row tall"><label for="apps">Different settings in some apps<small>The program in brackets, then settings as in the exported file</small></label><textarea id="apps" rows="6" spellcheck="false" placeholder="[chrome.exe]&#10;font_size = 16&#10;hint_place = center"></textarea></div>
 </div></section>
 <section><h2>General</h2><div class="card">
   <div class="row"><label for="menu_hints">Show hints again when a menu opens<small>After a hint opens a menu, or after a right-click</small></label><input type="checkbox" id="menu_hints"></div>
@@ -82,40 +126,91 @@ kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-botto
   <tr><td><kbd>Esc</kbd></td><td>Cancel</td></tr>
 </table></div></section>
 </div></main>
+<datalist id="fonts"><option value="Consolas"><option value="Cascadia Mono"><option value="Cascadia Code"><option value="Courier New"><option value="Segoe UI"><option value="Segoe UI Semibold"><option value="Segoe UI Black"><option value="Arial"><option value="Bahnschrift"><option value="Calibri"><option value="Tahoma"><option value="Trebuchet MS"><option value="Verdana"></datalist>
 <footer><div id="status" role="status"></div>
   <button id="import">Import</button><button id="export">Export</button><button id="reset">Reset</button><button id="save" class="main" disabled>Save</button></footer>
 <script>
 const $ = id => document.getElementById(id);
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['hotkey','scroll_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','taskbar','other_windows','menus_in_search','ocr_when_empty','menu_hints','scroll_step','start_with_windows'];
+const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_place','outline_color','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','taskbar','other_windows','menus_in_search','ocr_when_empty','menu_hints','scroll_step','start_with_windows','off_in'];
 const keys = {};
+// The same list as in commands.rs. A capital means with Shift.
+const commands = {
+  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_select','Select and copy text'],['key_hover','Move the mouse to an item'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_windows','Windows'],['key_desktops','Desktops'],['key_jump','Go to a marked window']],
+  'window-keys': [['key_focus_left','Window on the left'],['key_focus_down','Window below'],['key_focus_up','Window above'],['key_focus_right','Window on the right'],['key_snap_left','Left half'],['key_snap_right','Right half'],['key_top_left','Top left quarter'],['key_top_right','Top right quarter'],['key_bottom_left','Bottom left quarter'],['key_bottom_right','Bottom right quarter'],['key_left_third','Left third'],['key_middle_third','Middle third'],['key_right_third','Right third'],['key_center','Center'],['key_next_screen','To the other screen'],['key_maximize','Maximize or restore'],['key_minimize','Minimize'],['key_close','Close'],['key_mark','Mark with a letter']],
+  'desktop-keys': [['key_desktop_left','Desktop on the left'],['key_desktop_right','Desktop on the right'],['key_take_left','Take the window to the left'],['key_take_right','Take the window to the right'],['key_add_desktop','New desktop'],['key_close_desktop','Close this desktop']],
+};
+for (const [box, list] of Object.entries(commands)) for (const [id, name] of list) {
+  const label = document.createElement('label'), input = document.createElement('input');
+  Object.assign(input, { type: 'text', id, maxLength: 1, autocomplete: 'off', spellcheck: false });
+  input.onfocus = () => input.select();
+  label.append(input, name); document.getElementById(box).append(label); order.push(id);
+}
 let saved = '', recording = null;
 
 const codes = {Semicolon:';',Equal:'=',Comma:',',Minus:'-',Period:'.',Slash:'/',Backquote:'`',BracketLeft:'[',Backslash:'\\',BracketRight:']',Quote:"'",Space:'space',Tab:'tab',Enter:'enter',Insert:'insert',Delete:'delete',Home:'home',End:'end',PageUp:'pageup',PageDown:'pagedown',ArrowLeft:'left',ArrowUp:'up',ArrowRight:'right',ArrowDown:'down',CapsLock:'capslock',Pause:'pause'};
 const keyName = code => codes[code] ?? (/^(Key|Digit)(.)$/.exec(code)?.[2] ?? /^F\d+$/.exec(code)?.[0] ?? '').toLowerCase();
 const pretty = k => !k || k === 'none' ? 'Off' : k.split('+').map(p => p.length > 1 ? p[0].toUpperCase() + p.slice(1) : p.toUpperCase()).join(' + ');
 
-const value = id => id in keys ? keys[id] : $(id).type === 'checkbox' ? $(id).checked : $(id).value.trim();
-const text = () => order.map(id => `${id} = ${value(id)}`).join('\n');
+const value = id => id in keys ? keys[id] : $(id).type === 'checkbox' ? $(id).checked : $(id).value.trim().replace(/\s+/g, ' ');
+const text = () => order.map(id => `${id} = ${value(id)}`).join('\n') + '\n' + $('apps').value.trim();
 
 function status(message, kind = '') { $('status').textContent = message; $('status').className = kind; }
+const size = (id, min, max, usual) => Math.min(max, Math.max(min, $(id).value || usual)) + 'px';
+const family = id => `"${$(id).value.replace(/["\\]/g, '')}", sans-serif`;
+function preview() {
+  const letters = $('letters').value.toUpperCase(), v = id => $(id).value;
+  document.querySelectorAll('#hint-preview b').forEach((b, i) => {
+    const [y, x] = v('hint_place') === 'center' ? ['', ''] : v('hint_place').split('-');
+    Object.assign(b.style, {
+      background: v(b.dataset.c), color: v('text_color'), borderColor: v('border_color'), opacity: v('hint_opacity') / 100,
+      font: `${$('hint_bold').checked ? 700 : 400} ${size('font_size', 8, 32, 13)} ${family('hint_font')}`,
+      borderRadius: v('hint_corners') + 'px', padding: `0 ${3 + v('hint_corners') / 4}px`,
+      top: y === 'top' ? '-1px' : y ? 'auto' : '50%', bottom: y === 'bottom' ? '-1px' : 'auto',
+      left: x === 'left' ? '-1px' : x ? 'auto' : '50%', right: x === 'right' ? '-1px' : 'auto',
+      transform: y ? '' : 'translate(-50%,-50%)',
+    });
+    b.textContent = letters[i] ?? '?';
+  });
+  const bar = $('bar-preview'), query = bar.querySelector('.query'), corners = v('bar_corners');
+  Object.assign(bar.style, {
+    width: `min(100%, ${size('bar_width', 250, 1200, 460)})`, background: v('bar_color'), color: v('bar_text_color'), borderColor: v('bar_selected_color'),
+    borderRadius: corners + 'px', opacity: v('bar_opacity') / 100, fontFamily: family('bar_font'), fontSize: size('bar_font_size', 10, 32, 14),
+    lineHeight: `calc(${size('bar_font_size', 10, 32, 14)} + 12px)`,
+  });
+  Object.assign(bar.querySelector('.selected').style, { background: v('bar_selected_color'), borderRadius: Math.max(0, corners - 4) + 'px' });
+  if (v('bar_place') === 'bottom') bar.append(query); else bar.prepend(query);
+}
 function refresh() {
   for (const b of document.querySelectorAll('.key')) if (b !== recording) b.textContent = pretty(keys[b.dataset.key]);
-  $('no-scroll').hidden = keys.scroll_hotkey === 'none';
-  const letters = $('letters').value.toUpperCase();
-  document.querySelectorAll('.preview b').forEach((b, i) => {
-    b.style.background = $(b.dataset.c).value; b.style.color = $('text_color').value;
-    b.style.fontSize = Math.min(32, Math.max(8, $('font_size').value || 13)) + 'px'; b.textContent = letters[i] ?? '?';
-  });
+  $('no-scroll').hidden = keys.scroll_hotkey === 'none'; $('no-leader').hidden = keys.leader === 'none'; $('no-switch').hidden = keys.switch_hotkey === 'none';
+  for (const o of document.querySelectorAll('output')) o.textContent = $(o.dataset.for).value + o.dataset.unit;
+  preview();
   const dirty = text() !== saved;
   $('save').disabled = !dirty; send('dirty', dirty ? '1' : '0');
 }
 function fill(config) {
-  for (const line of config.split('\n')) {
+  // From the first [app] on, everything is about single apps.
+  const at = config.search(/^\[/m), general = at < 0 ? config : config.slice(0, at);
+  $('apps').value = at < 0 ? '' : config.slice(at).trim();
+  for (const line of general.split('\n')) {
     const at = line.indexOf('='); if (at < 0 || line.startsWith('#')) continue;
     const id = line.slice(0, at).trim(), v = line.slice(at + 1).trim();
-    if (id.endsWith('hotkey')) keys[id] = v; else if ($(id)?.type === 'checkbox') $(id).checked = v === 'true'; else if ($(id)) $(id).value = v;
+    if (id.endsWith('hotkey') || id === 'leader') keys[id] = v; else if ($(id)?.type === 'checkbox') $(id).checked = v === 'true'; else if ($(id)) $(id).value = v;
   }
+}
+// click, double, right, drag, hint text, border, match outline, bar, bar text, selected, hint corners, bar corners
+const themes = {
+  Classic: ['#ffdd57','#86efac','#93c5fd','#fdba74','#141414','#463c14','#ffdd57','#1e2230','#e8ecf8','#3b4a78',0,0],
+  Dark: ['#2b3350','#1f5138','#1d4a75','#6b3a17','#f4f6fc','#7c8bb5','#8fa8ff','#1a1d27','#eef1fa','#3a4670',4,8],
+  Light: ['#ffffff','#d9f7e4','#dcebff','#ffe8d1','#1b1f2a','#6b7488','#2f5fd0','#ffffff','#1b1f2a','#d5e1ff',4,8],
+  Contrast: ['#ffff00','#00ff66','#66e0ff','#ffb000','#000000','#000000','#ffff00','#000000','#ffffff','#0040c0',0,0],
+};
+const themed = ['click_color','double_color','right_color','drag_color','text_color','border_color','outline_color','bar_color','bar_text_color','bar_selected_color','hint_corners','bar_corners'];
+for (const [name, values] of Object.entries(themes)) {
+  const b = document.createElement('button'); b.textContent = name;
+  b.onclick = () => { themed.forEach((id, i) => $(id).value = values[i]); $('hint_opacity').value = $('bar_opacity').value = 100; status(name + ' theme chosen. Save to use it', 'info'); refresh(); };
+  $('themes').append(b);
 }
 function stop() { if (!recording) return; recording.classList.remove('recording'); recording = null; send('pause', '0'); refresh(); }
 
@@ -132,6 +227,8 @@ addEventListener('keydown', e => {
   if (!mods.some(m => m !== 'shift') && !/^f\d+$/.test(key)) return status('Add Ctrl, Alt or Win, so normal typing still works', 'bad');
   keys[recording.dataset.key] = [...mods, key].join('+'); status(''); stop();
 }, true);
+$('no-switch').onclick = () => { keys.switch_hotkey = 'none'; refresh(); };
+$('no-leader').onclick = () => { keys.leader = 'none'; refresh(); };
 $('no-scroll').onclick = () => { keys.scroll_hotkey = 'none'; refresh(); };
 document.addEventListener('input', () => { status(''); refresh(); });
 $('save').onclick = () => send('save', text());

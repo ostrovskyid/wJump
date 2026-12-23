@@ -2,24 +2,34 @@
 
 mod action;
 mod app;
+mod arrange;
+mod commands;
 mod config;
 mod desktop;
 mod files;
+mod google;
+mod help;
 mod hints;
 mod input;
 mod keyboard;
+mod layer;
+mod layer_hook;
 mod menus;
 mod model;
+mod mouse;
 mod ocr;
 mod opened;
 mod overlay;
+mod repeat;
 mod scanner;
 mod scroll;
 mod search;
 mod session;
 mod settings;
 mod strategy;
+mod switcher;
 mod tray;
+mod virtual_desktop;
 mod worker;
 
 use std::path::PathBuf;
@@ -44,6 +54,7 @@ const USAGE: &str = "wJump - click anything with the keyboard
 
   wjump --scan HWND [N]    time N scans of a window and print a summary
   wjump --dump HWND        list hint, name, type and position of every element found
+  wjump --inputs HWND      time a search for text fields and list their positions
   wjump --menus HWND       list the entries of closed classic menus
   wjump --ocr HWND         list the text read from a window";
 
@@ -79,14 +90,23 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["--inputs", hwnd] => {
+            init_com()?;
+            let scanner = scanner::Scanner::new()?;
+            let start = Instant::now();
+            let found = scanner.text_fields(window(hwnd))?;
+            println!("ms={:.1} fields={}", start.elapsed().as_secs_f64() * 1000.0, found.len());
+            found.iter().for_each(|e| println!("{}\t{:?}", e.kind, e.rect));
+            Ok(())
+        }
         ["--menus", hwnd] => {
-            menus::read(window(hwnd)).iter().for_each(|m| println!("{}\t{}", m.command, m.path));
+            menus::read(window(hwnd)).iter().for_each(|m| println!("{:?}\t{}", m.run, m.path));
             Ok(())
         }
         ["--ocr", hwnd] => {
             init_com()?;
             let start = Instant::now();
-            for e in ocr::read(scanner::window_rect(window(hwnd))?)? {
+            for e in ocr::read(scanner::window_rect(window(hwnd))?, false)? {
                 println!("{}\t{:?}", e.name, e.rect);
             }
             eprintln!("{:.0} ms", start.elapsed().as_secs_f64() * 1000.0);

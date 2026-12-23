@@ -9,6 +9,10 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint msg, System.IntPtr w, System.IntPtr l);
+[DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, int[] r);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
@@ -17,7 +21,7 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) "wjump-e2e-$PID"
 $events = "$dir\events.txt"; $log = "$dir\wjump.log"; $config = "$dir\config.ini"
 # Only the test window, so labels match what --dump prints.
 Set-Content $config "taskbar = false`nother_windows = false`nocr_when_empty = false"
-$CTRL = 0x11; $SHIFT = 0x10; $ESC = 0x1B; $TAB = 9; $SEMI = 0xBA; $SLASH = 0xBF; $SPACE = 0x20; $ENTER = 13; $DOWN = 0x28
+$CAPS = 0x14; $CTRL = 0x11; $SHIFT = 0x10; $ESC = 0x1B; $TAB = 9; $SEMI = 0xBA; $SLASH = 0xBF; $SPACE = 0x20; $ENTER = 13; $DOWN = 0x28
 $script:failed = 0
 
 function Lines($path) { if (Test-Path $path) { @(Get-Content -LiteralPath $path) } else { @() } }
@@ -78,11 +82,44 @@ function OpenTarget([string[]]$extra) {
     $script:hwnd = [IntPtr][long](@(Lines $events) -like 'hwnd:*')[0].Substring(5)
 }
 function FocusTarget {
+    # Windows gives focus only to the program behind the latest input; 0xE8 is a key no app uses.
+    Tap 0xE8
     [void][W.U]::SetForegroundWindow($hwnd)
     [void](WaitFor { [W.U]::GetForegroundWindow() -eq $hwnd })
 }
 function OverlayVisible { [W.U]::IsWindowVisible([W.U]::FindWindow('wJumpOverlay', [NullString]::Value)) }
 
+# Types a command after the leader key. Capitals are typed with Shift.
+function Leader($keys) {
+    Guard
+    Down $CTRL; Tap $SPACE; Up $CTRL; Start-Sleep -Milliseconds 80
+    foreach ($c in $keys.ToCharArray()) {
+        $vk = switch ($c) { "'" { 0xDE } '/' { $SLASH } '.' { 0xBE } default { [int][char]::ToUpper($c) } }
+        if ([char]::IsUpper($c)) { Down $SHIFT; Tap $vk; Start-Sleep -Milliseconds 40; Up $SHIFT } else { Tap $vk }
+    }
+}
+# A key while CapsLock is held.
+function Caps($c, $mod) {
+    Guard
+    if ($mod) { Down $mod }
+    Down $CAPS; Tap ([byte][char]$c); Up $CAPS
+    if ($mod) { Start-Sleep -Milliseconds 40; Up $mod }
+    Start-Sleep -Milliseconds 40
+}
+function LastText { "$(@((Lines $events) -like 'text:*')[-1])" }
+function LeaderPalette($name) { LeaderHints 'p'; TypeText $name; Tap $ENTER }
+function LeaderHints($keys) { $n = ShownCount; Leader $keys; WaitShown $n }
+function Active { [W.U]::GetForegroundWindow() }
+function Left($h) { $r = [int[]]::new(4); [void][W.U]::GetWindowRect($h, $r); $r[0] }
+function Count($event) { @((Lines $events) -eq $event).Count }
+
+Add-Type -AssemblyName System.Windows.Forms
+if ([W.U]::GetForegroundWindow() -eq 0) { throw 'No window is active. Is the screen locked?' }
+$clipboard = [Windows.Forms.Clipboard]::GetDataObject()
+# Only text can be put back reliably; with anything else on it the copy checks are left out.
+$canCopy = -not $clipboard -or -not $clipboard.GetFormats() -or [Windows.Forms.Clipboard]::ContainsText()
+$clipText = if ($canCopy) { Get-Clipboard -Raw }
+$second = $null
 $old = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$old)
 $target = $app = $null
 try {
@@ -147,6 +184,116 @@ try {
     $more = [int][regex]::Match((@(Lines $log) -like 'shown Clickable*')[-1], 'elements=(\d+)').Groups[1].Value
     Check "changed settings apply at once, taskbar gets hints ($plain -> $more)" ($more -gt $plain)
 
+    Reload "taskbar = false`nocr_when_empty = false"
+    $l = LabelOf 'Alpha'; $n = Count 'click:Alpha'
+    LeaderHints 'f'; TypeLabel $l
+    Check 'leader, f clicks with a hint' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+    LeaderHints '.'
+    Check 'leader, . repeats the last click' (WaitFor { (Count 'click:Alpha') -eq $n + 2 } 1500)
+    LeaderHints 'i'; Start-Sleep -Milliseconds 100; TypeText 'qq'
+    Check 'leader, i goes to the text field' (WaitFor { @((Lines $events) -like 'text:*qq*').Count -gt 0 } 1500)
+    $n = (Count 'click:Alpha') - 1
+    LeaderHints 'r'; $shown = ShownCount; TypeLabel $l; WaitShown $shown; TypeLabel $l; WaitShown ($shown + 1); Tap $ESC
+    Check 'leader, r clicks one item after another' (WaitFor { (Count 'click:Alpha') -eq $n + 3 } 1500)
+    Hints; Down $SHIFT; Tap $SLASH; Start-Sleep -Milliseconds 40; Up $SHIFT; Start-Sleep -Milliseconds 200; $help = OverlayVisible; Tap $ESC; $still = OverlayVisible; TypeLabel $l
+    Check '? shows help, and any key goes back to the hints' ($help -and $still -and (WaitFor { (Count 'click:Alpha') -eq $n + 4 } 1500))
+
+    # M, N and X do nothing in the usual layer, so another program with CapsLock keys can't pass this.
+    LeaderHints 'i'; Start-Sleep -Milliseconds 100; Guard; TypeText 'w'
+    Reload "taskbar = false`nocr_when_empty = false`nlayer = on`nlayer_keys = h=left m=z n=end x=ctrl+a j=down"
+    Caps 'X' $SHIFT; TypeText 'ab'
+    Check 'CapsLock + key sends a combination, without the Shift that is held' (WaitFor { (LastText) -eq 'text:ab' } 1500)
+    Caps 'H'; Caps 'M'
+    Check 'CapsLock + key sends another key' (WaitFor { (LastText) -eq 'text:azb' } 1500)
+    Caps 'N'; Caps 'H' $SHIFT; TypeText 'h'
+    Check 'Shift counts for arrows, and letters are letters again' (WaitFor { (LastText) -eq 'text:azh' } 1500)
+    Hints; Down $CAPS; Up $CAPS
+    Check 'a tap on CapsLock is Esc and closes the hints' ((WaitFor { -not (OverlayVisible) } 1000) -and -not [Console]::CapsLock)
+    $n = Count 'click:Alpha'; Hints; Tap $SLASH; TypeText 'alph'; Caps 'J'; Tap $ENTER
+    Check 'layer keys work in the search too' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+    Reload "taskbar = false`nocr_when_empty = false"
+    LeaderHints 'i'; Start-Sleep -Milliseconds 100; Caps 'M'; TypeText 'k'; [void](WaitFor { (LastText) -like '*k*' } 1500)
+    Check 'the layer can be turned off' ((LastText) -like '*k*' -and ((LastText) -replace '[^z]').Length -eq 1)
+    LeaderHints 'c'; TypeLabel $l
+    Check 'leader, c middle-clicks' (Saw 'middle:Alpha')
+    [void][W.U]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 100; $n = Count 'hover:Alpha'; $clicks = Count 'click:Alpha'
+    LeaderHints 'h'; TypeLabel $l
+    Check 'leader, h only moves the mouse there' ((WaitFor { (Count 'hover:Alpha') -gt $n } 1500) -and (Count 'click:Alpha') -eq $clicks)
+    $a = [Drawing.Point]::Empty; $b = $a; [void][W.U]::GetCursorPos([ref]$a)
+    Leader 'ml'; Start-Sleep -Milliseconds 100; [void][W.U]::GetCursorPos([ref]$b)
+    Tap $SPACE; $clicked = WaitFor { (Count 'click:Alpha') -eq $clicks + 1 } 1500; Tap $ESC
+    Check 'mouse mode moves and clicks' ($clicked -and $b.X -gt $a.X -and $b.Y -eq $a.Y)
+    if ($canCopy) {
+        Set-Clipboard 'before'; LeaderHints 'y'; TypeLabel $l
+        Check 'leader, y copies the text of an item' (WaitFor { (Get-Clipboard -Raw) -eq 'Alpha' } 1500)
+    } else { 'SKIP  copying, because the clipboard holds something that is not text' }
+
+    $first = $hwnd; $firstLeft = Left $hwnd
+    $second = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$PSScriptRoot\target.ps1`"", '-Out', "`"$dir\second.txt`"", '-Title', '"Quokka window"'
+    if (-not (WaitFor { (Lines "$dir\second.txt") -like 'hwnd:*' } 15000)) { throw 'second window did not open' }
+    $other = [IntPtr][long](@(Lines "$dir\second.txt") -like 'hwnd:*')[0].Substring(5)
+    FocusTarget; Leader 'wmz'; Start-Sleep -Milliseconds 100
+    Leader 'wH'
+    Check 'window snaps to the left half' (WaitFor { (Left $hwnd) -lt $firstLeft -and (Left $hwnd) -lt 20 } 1500)
+    Leader 'wc'
+    Check 'window goes to the center' (WaitFor { (Left $hwnd) -gt 20 } 1500)
+    Leader 'wb'
+    $r = [int[]]::new(4)
+    Check 'window goes to the bottom left quarter' (WaitFor { [void][W.U]::GetWindowRect($hwnd, $r); $r[0] -lt 20 -and $r[1] -gt 200 } 1500)
+    Leader 'wH'; [void](WaitFor { [void][W.U]::GetWindowRect($hwnd, $r); $r[1] -lt 20 } 1500)
+    LeaderPalette 'quokka'
+    Check 'the palette goes to a window by name' (WaitFor { (Active) -eq $other } 1500)
+    $hwnd = $other; Leader 'wL'
+    Check 'window snaps to the right half' (WaitFor { (Left $other) -gt (Left $first) + 300 } 1500)
+    Start-Sleep -Milliseconds 300; Leader 'wh'
+    Check 'leader, w, h goes to the window on the left' (WaitFor { (Active) -eq $first } 1500)
+    $hwnd = $first; Leader 'wl'
+    Check 'leader, w, l goes to the window on the right' (WaitFor { (Active) -eq $other } 1500)
+    $hwnd = $other; Leader "'z"
+    Check 'a mark brings its window back' (WaitFor { (Active) -eq $first } 1500)
+    $hwnd = $first; Leader 'wK'
+    $big = WaitFor { [W.U]::IsZoomed($first) } 1500; Start-Sleep -Milliseconds 300; Leader 'wK'
+    Check 'window maximizes and restores' ($big -and (WaitFor { -not [W.U]::IsZoomed($first) } 1500))
+    LeaderPalette 'quokka'; [void](WaitFor { (Active) -eq $other } 1500); $hwnd = $other; Leader 'wJ'
+    $small = WaitFor { [W.U]::IsIconic($other) } 1500; $hwnd = $first; FocusTarget; LeaderPalette 'quokka'
+    Check 'window minimizes, and the palette restores it' ($small -and (WaitFor { (Active) -eq $other -and -not [W.U]::IsIconic($other) } 1500))
+    # Ctrl stays down for both, as fingers do it.
+    function Switch2 { Guard; Down $CTRL; Tap 0xDE; Start-Sleep -Milliseconds 80; Tap 0xDE; Up $CTRL }
+    $hwnd = $other; Switch2
+    $back = WaitFor { (Active) -eq $first } 1500; $hwnd = $first; Switch2
+    Check 'the switcher hotkey pressed twice goes back and forth' ($back -and (WaitFor { (Active) -eq $other } 1500))
+    $hwnd = $other; Guard; Down $CTRL; Tap 0xDE; Up $CTRL; Start-Sleep -Milliseconds 100; Tap ([byte][char]'Z')
+    Check 'a letter in the switcher goes to its window' (WaitFor { (Active) -eq $first } 1500)
+    $hwnd = $first; Leader 'b'; Start-Sleep -Milliseconds 100; Tap $ENTER; [void](WaitFor { (Active) -eq $other } 1500)
+    $hwnd = $other; Leader 'wx'
+    Check 'window closes' (WaitFor { -not [W.U]::IsWindow($other) } 1500)
+    $hwnd = $first; FocusTarget
+
+    # Only between desktops that are there already, and back to the one it started on.
+    $vd = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops'
+    function Current { [guid]::new([byte[]](Get-ItemPropertyValue $vd CurrentVirtualDesktop)).ToString() }
+    $ids = [byte[]](Get-ItemProperty $vd -ErrorAction SilentlyContinue).VirtualDesktopIDs
+    if ($ids.Count -ge 32) {
+        $start = Current; $last = [guid]::new([byte[]]$ids[-16..-1]).ToString()
+        $go, $return = if ($start -eq $last) { 'h', 'l' } else { 'l', 'h' }
+        Leader "d$($go.ToUpper())"
+        Check 'leader, d takes the window to another desktop' (WaitFor { (Current) -ne $start -and (Active) -eq $first } 2500)
+        Leader "d$($return.ToUpper())"
+        Check 'and brings it back' (WaitFor { (Current) -eq $start -and (Active) -eq $first } 2500)
+        Leader "d$go"
+        $away = WaitFor { (Current) -ne $start } 2500; Start-Sleep -Milliseconds 500
+        $hwnd = Active; Leader "d$return"
+        Check 'leader, d goes to another desktop and back' ($away -and (WaitFor { (Current) -eq $start } 2500))
+        Start-Sleep -Milliseconds 500; $hwnd = $first; FocusTarget
+    } else { 'SKIP  desktops, because there is only one' }
+
+    Reload "taskbar = false`noff_in = pwsh.exe"
+    $n = ShownCount; Guard; Down $CTRL; Tap $SEMI; Up $CTRL; Start-Sleep -Milliseconds 500
+    Check 'no hints in an app where wJump is off' ((ShownCount) -eq $n)
+    Reload "taskbar = false"
+    Hints; Tap $ESC
+    Check 'and hints again when it is allowed' ((ShownCount) -eq $n + 1)
+
     function NewTarget($kind) { $target.Kill(); [void]$target.WaitForExit(2000); Remove-Item -LiteralPath $events; OpenTarget $kind; FocusTarget; Guard }
     Reload "taskbar = false`nocr_when_empty = false"
     NewTarget '-Empty'
@@ -161,8 +308,16 @@ try {
     $n = ShownCount; Hints; Tap $SPACE; WaitShown ($n + 1)
     Check 'Space reads the text on demand' ((@(Lines $log) -like 'shown*')[-1] -like 'shown Text elements=1*')
     Tap $ESC
+
+    if ($canCopy) {
+        NewTarget '-Words'; Start-Sleep -Milliseconds 300; Set-Clipboard 'before'
+        LeaderHints 'v'; Tap ([byte][char]'A'); Start-Sleep -Milliseconds 50; Tap ([byte][char]'D')
+        Check 'leader, v selects from word to word and copies' (WaitFor { "$(Get-Clipboard -Raw)".Trim() -eq 'second third' } 2500)
+    }
 }
 finally {
+    if ($second -and -not $second.HasExited) { $second.Kill() }
+    if ($clipText) { Set-Clipboard $clipText } elseif ($canCopy) { [Windows.Forms.Clipboard]::Clear() }
     if ($app) { & $Exe --quit | Out-Null; Check '--quit stops the app' ($app.WaitForExit(2000)); if (-not $app.HasExited) { $app.Kill() } }
     if ($target -and -not $target.HasExited) { $target.Kill() }
     [void][W.U]::SetCursorPos($old.X, $old.Y)

@@ -31,13 +31,82 @@ Press `Ctrl+;`, then type the letters shown on the item you want.
 
 When a hint opens a menu, its items get hints by themselves. The same happens after a right-click.
 
+### Help
+
+Press `?` while hints or any panel are showing, or `Ctrl+Space` and then `?`: every key on one screen,
+as you have set them. Any key goes back to what you were doing.
+
+### CapsLock layer
+
+Off until you turn it on in the settings. Hold CapsLock and press:
+
+| Key | Does |
+|---|---|
+| `h` `j` `k` `l` or `a` `s` `w` `d` | Arrows. Add Shift to select, Ctrl to go by words |
+| `1` to `=` | `F1` to `F12` |
+| `Space`, `Backspace` | Enter, delete a word |
+| `q`, `e` | Close the tab, close the window |
+| `c`, right `Shift` | Context menu |
+| `g` | Google the selected text. It is sent to Google in your browser; the clipboard is put back |
+
+A tap on CapsLock is `Esc`, and `Insert` + CapsLock is the usual CapsLock. All keys can be changed,
+for example `q=ctrl+w`. Keys go by their place on a US keyboard, so they are the same in every layout.
+It does not work in apps that run as administrator, unless wJump does too.
+
+### Switching windows
+
+Press `Ctrl+'` for a list of open windows, the last used first. Each has a letter: press it to go
+there. A window keeps its letter while it is open, and a mark you set becomes its letter. Press
+`Ctrl+'` twice for the previous window. `Up`, `Down` and `Enter` work too, and `/` searches by name.
+
+### Leader key
+
+Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be changed.
+
+| Key | Effect |
+|---|---|
+| `f` `/` `s` | hints, search, scroll |
+| `i` | go to the text field; hints if there are several |
+| `.` | repeat the last action on the same item |
+| `b` | switch windows, same as `Ctrl+'` |
+| `p` | find an open window or a wJump action by name |
+| `r` | click several items, one after another, until `Esc` |
+| `y`, hint | copy the text of an item |
+| `v`, two hints | select from one word to another and copy |
+| `h`, hint / `c`, hint | move the mouse there / middle-click |
+| `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button |
+| `w`, then `h` `j` `k` `l` | go to the window on that side |
+| `w`, then `H` `L` `K` `J` | left half, right half, maximize or restore, minimize |
+| `w`, then `y` `u` `b` `n` | quarters: top left, top right, bottom left, bottom right |
+| `w`, then `a` `s` `d` | left, middle, right third |
+| `w`, then `c` / `o` | center / move to the other screen |
+| `w`, then `x` / `m` + letter | close the window / mark it |
+| `d`, then `h` `l` or `1`-`9` | go to another virtual desktop |
+| `d`, then `H` `L` or `Shift` + number | take the window along to that desktop |
+| `d`, then `n` / `x` | new desktop / close this one, keeping its windows |
+| `'` + letter | go to a marked window |
+
+`p` also finds windows on other desktops. Taking a window along needs Windows 11 24H2 or later.
+
+### Scrolling
+
 Press `Ctrl+Shift+;` to scroll: `J` `K` lines, `D` `U` pages, `H` `L` sideways, `G` top,
 `Shift+G` end, `Esc` to stop.
 
 ## Settings
 
 Click the wJump icon next to the clock, or start wJump a second time. You can change the hotkeys,
-hint letters, size, colors and where to look, and export or import everything as a file.
+hint letters, the look of the hints and the search bar (themes, colors, fonts, position, corners,
+opacity) and where to look, and export or import everything as a file.
+
+wJump can be turned off in chosen apps, and an app can have its own settings:
+
+```
+off_in = game, mstsc
+
+[chrome]
+font_size = 16
+```
 
 Settings are kept in `%APPDATA%\wJump\config.ini`, plain `name = value` lines. Wrong values are
 reported and replaced by defaults. The window needs Microsoft Edge WebView2, which is part of
@@ -62,7 +131,7 @@ git push origin v0.1.0
 ```
 
 Tests: `cargo test`, `node tests/settings.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
-mouse for about half a minute).
+mouse for about a minute).
 
 Apps running as administrator can only be clicked if wJump runs as administrator too.
 

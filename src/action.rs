@@ -1,12 +1,24 @@
 //! Real mouse input: clicks, drags and scrolling.
 
+use crate::config::Hotkey;
 use crate::model::Action;
 use std::time::Duration;
 use windows::core::{Error, Result};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND, POINT};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SetCursorPos, SM_SWAPBUTTON, WHEEL_DELTA};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetSystemMetrics, SetCursorPos, SM_SWAPBUTTON, WHEEL_DELTA,
+};
 
 type Point = (i32, i32);
+
+/// Marks keys sent by wJump, so the CapsLock layer leaves them alone.
+pub const OURS: usize = 0x774A_756D;
+/// A key that no app uses.
+const UNUSED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 /// Down and up events of the main or the other button. Windows applies the "swap mouse buttons"
 /// setting to injected clicks too, so it has to be undone here.
@@ -19,22 +31,88 @@ fn button(main: bool) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
     }
 }
 
-pub fn click(action: Action, (x, y): Point) -> Result<()> {
-    let (down, up) = button(action != Action::RightClick);
+pub fn click(action: Action, at: Point) -> Result<()> {
+    move_to(at)?;
+    if action == Action::Hover { Ok(()) } else { click_here(action) }
+}
+
+pub fn click_here(action: Action) -> Result<()> {
+    let (down, up) = match action {
+        Action::MiddleClick => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        _ => button(action != Action::RightClick),
+    };
     let times = if action == Action::DoubleClick { 2 } else { 1 };
     let mut inputs = release_modifiers();
     for _ in 0..times {
         inputs.push(mouse(down, 0));
         inputs.push(mouse(up, 0));
     }
-    unsafe { SetCursorPos(x, y)? };
+    send(&inputs)
+}
+
+/// Presses the main button and keeps it down, or lets go of it.
+pub fn hold(on: bool) -> Result<()> {
+    let (down, up) = button(true);
+    let mut inputs = if on { release_modifiers() } else { vec![] };
+    inputs.push(mouse(if on { down } else { up }, 0));
     send(&inputs)
 }
 
 /// Drags on its own thread: apps only notice a drag that takes some time.
 pub fn drag(from: Point, to: Point) {
-    const STEPS: i32 = 12;
+    std::thread::spawn(move || drag_now(from, to));
+}
+
+/// Selects text by dragging over it, then copies it.
+pub fn select(from: Point, to: Point) {
     std::thread::spawn(move || -> Result<()> {
+        drag_now(from, to)?;
+        std::thread::sleep(Duration::from_millis(60));
+        copy_selection()
+    });
+}
+
+pub fn copy_selection() -> Result<()> {
+    // Not Ctrl+C: if nothing is selected in a terminal, that would stop the running program.
+    combination(Hotkey { ctrl: true, alt: false, shift: false, win: false, vk: VK_INSERT.0 })
+}
+
+/// One key down or up. What is held with it counts.
+pub fn press(vk: u16, up: bool) -> Result<()> {
+    send(&[key(VIRTUAL_KEY(vk), up)])
+}
+
+/// Exactly these keys: others that are held are let go of meanwhile.
+pub fn combination(k: Hotkey) -> Result<()> {
+    const ALL: [VIRTUAL_KEY; 8] =
+        [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
+    let held: Vec<_> = ALL.into_iter().filter(|&vk| is_down(vk)).collect();
+    let wanted = [(k.ctrl, VK_LCONTROL), (k.alt, VK_LMENU), (k.shift, VK_LSHIFT), (k.win, VK_LWIN)];
+    let wanted: Vec<_> = wanted.into_iter().filter(|w| w.0).map(|w| w.1).collect();
+    // Alt or Win going up without another key in between would open a menu.
+    let unused = [key(UNUSED, false), key(UNUSED, true)];
+    let mut keys = vec![];
+    if !held.is_empty() {
+        keys.extend(unused);
+    }
+    keys.extend(held.iter().map(|&vk| key(vk, true)));
+    keys.extend(wanted.iter().map(|&vk| key(vk, false)));
+    keys.extend([key(VIRTUAL_KEY(k.vk), false), key(VIRTUAL_KEY(k.vk), true)]);
+    keys.extend(wanted.iter().rev().map(|&vk| key(vk, true)));
+    keys.extend(held.iter().map(|&vk| key(vk, false)));
+    if !held.is_empty() {
+        keys.extend(unused);
+    }
+    send(&keys)
+}
+
+pub fn toggle_capslock() -> Result<()> {
+    send(&[key(VK_CAPITAL, false), key(VK_CAPITAL, true)])
+}
+
+fn drag_now(from: Point, to: Point) -> Result<()> {
+    const STEPS: i32 = 12;
+    {
         let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
         let (down, up) = button(true);
         unsafe { SetCursorPos(from.0, from.1)? };
@@ -51,11 +129,77 @@ pub fn drag(from: Point, to: Point) {
         }
         pause(60);
         send(&[mouse(up, 0)])
-    });
+    }
 }
 
 pub fn move_to((x, y): Point) -> Result<()> {
-    unsafe { SetCursorPos(x, y) }
+    unsafe { SetCursorPos(x, y)? };
+    // Some apps only notice real movement.
+    send(&[mouse(MOUSEEVENTF_MOVE, 0)])
+}
+
+pub fn move_by(x: i32, y: i32) -> Result<()> {
+    let mut at = POINT::default();
+    unsafe { GetCursorPos(&mut at)? };
+    move_to((at.x + x, at.y + y))
+}
+
+/// Sends a key that no app uses.
+pub fn touch_keyboard() -> Result<()> {
+    send(&[key(UNUSED, false), key(UNUSED, true)])
+}
+
+/// Goes some desktops to the right, or to the left if negative.
+pub fn switch_desktop(steps: i32) -> Result<()> {
+    let arrow = if steps < 0 { VK_LEFT } else { VK_RIGHT };
+    desktop_key(arrow, steps.unsigned_abs() as usize)
+}
+
+pub fn add_desktop() -> Result<()> {
+    desktop_key(VK_D, 1)
+}
+
+/// Its windows go to the desktop next to it.
+pub fn close_desktop() -> Result<()> {
+    desktop_key(VK_F4, 1)
+}
+
+/// Windows' own shortcuts for desktops all start with Win+Ctrl.
+fn desktop_key(vk: VIRTUAL_KEY, times: usize) -> Result<()> {
+    if times == 0 {
+        return Ok(());
+    }
+    let mut keys = release_modifiers();
+    keys.extend([key(VK_LWIN, false), key(VK_LCONTROL, false)]);
+    for _ in 0..times {
+        keys.extend([key(vk, false), key(vk, true)]);
+    }
+    keys.extend([key(VK_LCONTROL, true), key(VK_LWIN, true)]);
+    send(&keys)
+}
+
+/// Puts text on the clipboard. Windows wants a window as its owner.
+pub fn copy(owner: HWND, text: &str) -> Result<()> {
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        OpenClipboard(Some(owner))?;
+        let done = (|| {
+            EmptyClipboard()?;
+            let memory = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2)?;
+            let to = GlobalLock(memory).cast::<u16>();
+            if to.is_null() {
+                return Err(Error::from_thread());
+            }
+            to.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            let _ = GlobalUnlock(memory);
+            // From here on the memory belongs to Windows, unless this fails.
+            SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(memory.0)))
+                .inspect_err(|_| _ = GlobalFree(Some(memory)))?;
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        done
+    }
 }
 
 /// Scrolls whatever is under the cursor. Positive is down / right.
@@ -75,7 +219,7 @@ pub fn is_down(vk: VIRTUAL_KEY) -> bool {
 /// A held Shift or Ctrl was meant for wJump; the app must not see Shift+click.
 fn release_modifiers() -> Vec<INPUT> {
     let keys = [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL];
-    keys.into_iter().filter(|&vk| is_down(vk)).map(key_up).collect()
+    keys.into_iter().filter(|&vk| is_down(vk)).map(|vk| key(vk, true)).collect()
 }
 
 fn send(inputs: &[INPUT]) -> Result<()> {
@@ -87,12 +231,17 @@ fn send(inputs: &[INPUT]) -> Result<()> {
     }
 }
 
-fn key_up(vk: VIRTUAL_KEY) -> INPUT {
-    let mut flags = KEYEVENTF_KEYUP;
-    if vk == VK_RCONTROL {
+fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    let mut flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+    // Not Insert: with this flag Ctrl+Insert didn't copy from a plain Windows text box.
+    if matches!(vk, VK_RCONTROL | VK_RMENU | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_LWIN | VK_RWIN | VK_APPS)
+        || matches!(vk, VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_DELETE)
+    {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
-    let ki = KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() };
+    // Some apps look at the place of the key instead of its code.
+    let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16;
+    let ki = KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() };
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
 }
 

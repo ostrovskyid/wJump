@@ -40,6 +40,7 @@ pub struct Scanner {
     walk_cache: IUIAutomationCacheRequest,
     history: HashMap<isize, History>,
     scrollable: IUIAutomationCondition,
+    typable: IUIAutomationCondition,
 }
 
 /// From this many visible children on, each child is bulk-queried instead of walked into.
@@ -75,6 +76,24 @@ impl Scanner {
                 UIA_ClassNamePropertyId,
                 &VARIANT::from(BSTR::from("UIProperty")),
             )?;
+            let is = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
+            let read_only = uia.CreateAndCondition(
+                &is(UIA_IsValuePatternAvailablePropertyId, true.into())?,
+                &is(UIA_ValueIsReadOnlyPropertyId, true.into())?,
+            )?;
+            // Editors such as Notepad and Word are documents. So are web pages, but those are read-only.
+            let field = uia.CreateOrCondition(
+                &is(UIA_ControlTypePropertyId, UIA_EditControlTypeId.0.into())?,
+                &is(UIA_ControlTypePropertyId, UIA_DocumentControlTypeId.0.into())?,
+            )?;
+            let typable = uia.CreateAndConditionFromNativeArray(&[
+                Some(field),
+                Some(visible.clone()),
+                Some(enabled.clone()),
+                Some(is(UIA_IsKeyboardFocusablePropertyId, true.into())?),
+                Some(uia.CreateNotCondition(&read_only)?),
+                Some(uia.CreateNotCondition(&explorer_cell)?),
+            ])?;
             let condition = uia.CreateAndConditionFromNativeArray(&[
                 Some(visible.clone()),
                 Some(enabled),
@@ -107,7 +126,7 @@ impl Scanner {
                     &VARIANT::from(true),
                 )?,
             )?;
-            Ok(Self { uia, condition, cache, visible, walk_cache, history: HashMap::new(), scrollable })
+            Ok(Self { uia, condition, cache, visible, walk_cache, history: HashMap::new(), scrollable, typable })
         }
     }
 
@@ -144,6 +163,31 @@ impl Scanner {
             }
         }
         Ok(dedup(found))
+    }
+
+    /// Where text can be typed, in `target` and what it has open.
+    pub fn text_fields(&self, target: HWND) -> Result<Vec<Element>> {
+        let mut found = Vec::new();
+        for hwnd in popups_of(target) {
+            let _ = self.fields_of(hwnd, &mut found);
+        }
+        self.fields_of(target, &mut found)?;
+        Ok(dedup(found))
+    }
+
+    fn fields_of(&self, hwnd: HWND, out: &mut Vec<Element>) -> Result<()> {
+        let window = window_rect(hwnd)?;
+        let browser = is_browser(hwnd);
+        unsafe {
+            let root = self.uia.ElementFromHandle(hwnd)?;
+            let all = root.FindAllBuildCache(TreeScope_Subtree, &self.typable, &self.cache)?;
+            for i in 0..all.Length()? {
+                let field = read(&all.GetElement(i)?, &window);
+                // Some browsers don't say that a page is read-only.
+                out.extend(field.filter(|e| !browser || e.kind == UIA_EditControlTypeId.0));
+            }
+        }
+        Ok(())
     }
 
     fn scan_window(&mut self, hwnd: HWND, out: &mut Vec<Element>) -> Result<()> {

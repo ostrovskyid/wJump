@@ -4,7 +4,11 @@
 pub enum Key {
     /// A letter key by position, A-Z, whatever the keyboard layout.
     Letter(char),
+    /// 1 to 9.
+    Digit(u8),
     Slash,
+    Quote,
+    Period,
     Space,
     Enter,
     Backspace,
@@ -19,6 +23,20 @@ pub enum Key {
 pub struct Mods {
     pub ctrl: bool,
     pub shift: bool,
+}
+
+impl Press {
+    /// The key as the leader sees it: lowercase, or uppercase with Shift.
+    pub fn command_key(&self) -> Option<char> {
+        match self.key {
+            Key::Letter(c) if self.mods.shift => Some(c),
+            Key::Letter(c) => Some(c.to_ascii_lowercase()),
+            Key::Slash => Some('/'),
+            Key::Quote => Some('\''),
+            Key::Period => Some('.'),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

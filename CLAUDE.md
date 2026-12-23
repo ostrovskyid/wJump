@@ -9,6 +9,7 @@ without asking. **Windows only for now**: no cross-platform abstractions. Work t
 
 ```powershell
 cargo test                        # unit tests (pure logic)
+cargo test -- --ignored           # moves a window of its own between two real virtual desktops
 cargo clippy --all-targets        # keep it free of warnings
 cargo build --release             # target\release\wjump.exe
 node tests/settings.mjs           # real settings window, own config; no keyboard or mouse needed
@@ -17,6 +18,7 @@ target\release\wjump.exe --settings       # settings window (--config FILE for a
 target\release\wjump.exe --log FILE       # run with a log (timings, actions)
 target\release\wjump.exe --scan HWND 5    # time 5 scans of a window
 target\release\wjump.exe --dump HWND      # list hint, name, type, position
+target\release\wjump.exe --inputs HWND    # text fields, with timing
 target\release\wjump.exe --menus HWND     # entries of closed classic menus
 target\release\wjump.exe --ocr HWND       # text read from a window, with timing
 target\release\wjump.exe --quit
@@ -25,7 +27,7 @@ target\release\wjump.exe --quit
 - If `cargo` is not found, the shell predates the install: add `%USERPROFILE%\.cargo\bin` to PATH.
 - Run `--quit` before a release build and before the e2e test: a running exe is locked, and
   only one instance is allowed.
-- The e2e test takes over keyboard and mouse for about half a minute. Tell the user before running
+- The e2e test takes over keyboard and mouse for about a minute. Tell the user before running
   it. It can't run while the screen is locked (there is no foreground window then).
 - Tests must pass `--config`, so they never touch the user's settings or the autostart entry.
 - The release exe is a windowed program. PowerShell only waits for it and captures its output
@@ -45,7 +47,15 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/scanner.rs` | finds elements through UI Automation |
 | `src/strategy.rs` | picks full scan or skip-hidden scan per browser window. No Windows code |
 | `src/opened.rs` | which items appeared after a click that opened a menu. No Windows code |
+| `src/commands.rs` | what can follow the leader key: one table for leader, palette and settings. No Windows code |
+| `src/repeat.rs` | the last action, and finding its item again. No Windows code |
+| `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
+| `src/switcher.rs` | list of open windows and their letters. No Windows code |
+| `src/arrange.rs`, `src/mouse.rs` | window geometry; keys of mouse mode. No Windows code |
 | `src/keyboard.rs` | keyboard hook, installed only while hints are showing |
+| `src/layer.rs` | the CapsLock layer: what keys do while it is held. No Windows code |
+| `src/layer_hook.rs` | its keyboard hook, on its own thread, only while the layer is on |
+| `src/google.rs` | looks up the selected text and puts the clipboard back |
 | `src/overlay.rs` | the window that draws the badges |
 | `src/input.rs` | what a key press is. No Windows code |
 | `src/search.rs`, `src/scroll.rs` | the search and scroll modes. No Windows code |
@@ -53,16 +63,18 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/files.rs` | where settings are stored, start with Windows |
 | `src/settings.rs`, `src/settings.html` | settings window (WebView2) |
 | `src/worker.rs` | background threads; merges the active window, taskbar and other windows |
-| `src/desktop.rs` | which windows exist, what covers what, elevated apps |
+| `src/desktop.rs` | which windows exist, what covers what, focus and snap, elevated apps |
+| `src/virtual_desktop.rs` | Windows' virtual desktops: list, go, move a window |
 | `src/menus.rs`, `src/ocr.rs` | closed classic menus, text on the screen |
 | `src/tray.rs` | tray icon and its menu |
-| `src/action.rs` | mouse input: click, drag, wheel |
+| `src/action.rs` | mouse input, selecting text, clipboard |
 | `src/session.rs` | what keys and scan results lead to, for a whole session. No Windows code |
 | `src/app.rs` | message loop; carries out what `session.rs` decides |
 | `build.rs`, `assets/` | icon and version details in the exe |
 
 A new mode belongs next to `hints.rs`: pure logic with unit tests. A new setting goes into
-`config.rs`, and into both the form and the `order` list in `settings.html`.
+`config.rs`, and into both the form and the `order` list in `settings.html`. If it changes the look,
+also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 
 ## Rules that are easy to break
 
@@ -77,6 +89,9 @@ A new mode belongs next to `hints.rs`: pure logic with unit tests. A new setting
   installed until swallowed keys are released, otherwise they leak into the app.
 - **UI thread:** scans never run on it; an app can hang for seconds. Stale results are dropped
   by session id.
+- **CapsLock layer:** its hook sees every key, so never lock `LAYER` while sending keys and never do slow
+  work in it. Keys we send carry `OURS`, or the layer would act on them. The hook for hints asks
+  `layer_hook::claims` first, because it may get a key before the layer does.
 - **Keyboard layouts:** hint letters are matched by virtual key code so they work with Cyrillic
   and other layouts.
 - **Clicks:** held Shift/Ctrl is released before clicking, otherwise the app sees Shift+click.
@@ -85,9 +100,24 @@ A new mode belongs next to `hints.rs`: pure logic with unit tests. A new setting
 - **Covered windows:** the taskbar counts as visible behind a full-screen app. Elements outside the
   active window must pass `desktop::is_on_top`.
 - **Privacy:** element names can be private. Never write them to the log; only `--dump` prints them.
+- **Hotkeys and the hook:** the key of a hotkey went down before the hook was there, so its release must
+  reach Windows (`HELD`), or the hotkey works only once.
+- **Empty text:** never pass an empty text to `DrawTextW`, it crashes.
 - **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others.
 - **Opened menus:** nothing is shown and no keys are captured until the menu is found, so a click
   that opens nothing never swallows typing.
+- **Leader commands:** a new one goes into `COMMANDS` in `commands.rs` and the list in `settings.html`
+  (a test compares them).
+- **Per-app rules:** `App.base` is the file, `App.config` is what applies in the current app. Hotkeys
+  come from `base`. Windows tells us about the active app only while `off_in` is used.
+- **Window switcher:** the list is built on the UI thread, so it may only use calls that never wait
+  for an app (`GetWindowText` from another process reads a stored copy). Never add a scan to it.
+- **Repeat:** always finds the item again by name and type. Never click a remembered position: after
+  the first click something else can be there.
+- **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.
+  Always ask for them by their exact id, so an unknown Windows version fails cleanly. Never guess ids.
+- **Mouse button:** everything that ends mouse mode goes through `end`, so the button is never left down.
+- **Copying a selection** uses `Ctrl+Insert`; `Ctrl+C` would stop programs in a terminal.
 - **OCR:** hide the overlay first, or our own hints get read.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding
   another.

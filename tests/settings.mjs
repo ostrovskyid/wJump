@@ -104,12 +104,17 @@ try {
   check('a hotkey without Ctrl, Alt or Win is refused', (await status()).startsWith('Add Ctrl'));
   await press('KeyJ', 'J', 74, 1 | 2);
   check('a hotkey can be recorded', await js(`keys.hotkey`) === 'ctrl+alt+j', await js('keys.hotkey'));
+  await js(`[...document.querySelectorAll('#themes button')].find(b => b.textContent === 'Dark').click()`);
+  await set('hint_place', 'center'); await set('bar_place', 'top'); await set('hint_font', 'Verdana'); await set('bar_opacity', 80);
+  check('the preview follows the form', await js(`(() => { const b = document.querySelector('#hint-preview b'), bar = document.getElementById('bar-preview'); return b.style.fontFamily.includes('Verdana') && b.style.top === '50%' && bar.style.opacity === '0.8' && bar.firstElementChild.className === 'query' })()`));
   await set('font_size', 20); await set('taskbar', false); await set('click_color', '#ff8800');
+  await set('key_hints', 'g'); await set('off_in', 'Game.exe, mstsc'); await set('layer_keys', 'h=left\n  x=ctrl+w'); await set('apps', '[chrome.exe]\nfont_size = 16');
   const before = loads();
   await js(`document.getElementById('save').click()`);
   check('Save says so', await until(async () => await status() === 'Saved'), await status());
   const text = readFileSync(config, 'utf8');
-  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
+  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'layer = false', 'layer_keys = h=left x=ctrl+w', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL', 'bar_color = #1a1d27', 'hint_corners = 4', 'hint_place = center', 'bar_place = top', 'hint_font = Verdana', 'bar_opacity = 80', 'leader = ctrl+space', "switch_hotkey = ctrl+'", 'key_hints = g', 'key_repeat = .', 'key_center = c', 'key_take_left = H', 'key_snap_left = H', 'off_in = game, mstsc', '[chrome]'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
+  check('app rules stay apart from the general settings', await js(`document.getElementById('apps').value`) === '[chrome]\nfont_size = 16' && await js(`document.getElementById('font_size').value`) === '20', await js(`document.getElementById('apps').value`));
   check('the running app takes them over', await until(() => loads() > before));
 
   await set('letters', 'AA');

@@ -1,13 +1,13 @@
 # wJump plan
 
-**Goal:** click anything on a Windows screen from the keyboard. Small, instant, and nothing extra.
+**Goal:** use a Windows PC with only the keyboard. Small, instant, and nothing extra.
 
-A feature gets in only if it helps to find or click something. Speed comes before features.
+A feature gets in only if it replaces reaching for the mouse. Speed comes before features.
 
 ## Where we are
 
-All stages are written. 46 unit tests, 15 checks of the settings window and the 23 checks of
-`tests/e2e.ps1` with real keys and clicks pass.
+All stages are written. 97 unit tests, 17 checks of the settings window and the checks of
+`tests/e2e.ps1` with real keys and clicks pass (2026-12-23).
 
 Items still marked "(written)" have not been tried on a real desktop yet.
 
@@ -93,6 +93,7 @@ not slower than before.
 - [ ] (written) Start with Windows (off by default)
 - [x] Settings file with checked values; changes apply without a restart
 - [x] Settings window with import and export
+- [x] Look of the hints and the search bar: themes, colors, fonts, size, position, corners, opacity
 
 ## 6. More ways to act
 
@@ -102,9 +103,82 @@ not slower than before.
       new items get them
 - [x] OCR: automatic when a window has nothing to click, or on demand with `Space`
 
+## 7. Leader key and windows
+
+- [x] Leader key, `Ctrl+Space` by default, then one or two letters for an action
+- [x] A panel lists the keys that can follow
+- [ ] (written) The leader and the action keys can be changed in the settings
+- [x] Focus the window to the left, below, above or right: `w`, then `h` `j` `k` `l`
+- [x] Snap, maximize, minimize and close windows
+- [x] Window switcher, `Ctrl+'`: a letter per window that stays the same; twice for the previous one
+- [x] Window marks: tag a window with a letter, jump back with `'` and that letter
+
+**Done when** switching and arranging windows needs no mouse and no `Alt+Tab` hunting.
+
+## 8. Command palette
+
+- [x] Leader, `p`: find open windows, wJump actions and entries of closed classic menus by name
+
+**Done when** any open window is reached by typing 2-4 letters of its name.
+
+## 9. More to do with hints
+
+- [x] Copy an item's text: leader, `y`, hint
+- [x] Hover and middle-click
+- [x] Click several items in a row without pressing the hotkey again
+- [x] Select and copy text: leader, `v`, hint of the first word, hint of the last word
+
+**Done when** text can be copied out of an app without the mouse.
+
+## 10. Mouse mode
+
+- [x] Leader, `m`: move the pointer with `h` `j` `k` `l`, in small and large steps; click and drag
+
+**Done when** a map or drawing, where nothing can get a hint, can be used.
+
+## 11. Per-app rules
+
+- [x] Turn wJump off in chosen apps, so its hotkeys reach the app (games, remote desktops)
+- [ ] (written) Give an app its own values for some settings
+
+## 12. Everyday gaps
+
+- [x] Go to a text field: leader, `i`; hints only if there are several
+- [x] Repeat the last action on the same item: leader, `.`
+- [x] Quarters, thirds, center
+- [ ] (written) Move to the other screen
+
+**Done when** filling in a form or clicking "Next" again and again needs no hints.
+
+## 13. Virtual desktops
+
+- [x] Go to the desktop on the left or right, or by number: leader, `d`
+- [x] Take the active window along (the move itself is tested on a real second desktop)
+- [ ] (written) Make a new desktop, close the current one
+- [ ] (written) The palette finds windows on other desktops
+
+**Done when** desktops are used without `Win+Tab`.
+
+## 14. Help
+
+- [x] `?` shows every key on one screen, as they are set; any key goes back
+
+## 15. CapsLock layer
+
+Replaces an AutoHotkey script. Off by default.
+
+- [x] Hold CapsLock: arrows, F1-F12, Enter, Ctrl+W and more; tap it for Esc
+- [x] Every key can be changed in the settings
+- [x] Google the selected text, and put the clipboard back
+- [ ] (written) Insert + CapsLock is the usual CapsLock
+
+**For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
+installed only while wJump is waiting for keys.
+
 ## Not planned
 
-Only if a real need shows up: grid mode, Vim mode, scripting, per-app settings.
+Only if a real need shows up: custom key sequences that send shortcuts, scripting, macros, launching
+apps, searching files, clipboard history, Vim editing in every app, tab search (skipped 2026-12-23).
 
 **Windows only for now** (decided 2026-12-23). No cross-platform layer until a second system is wanted.
 

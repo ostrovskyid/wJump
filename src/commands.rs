@@ -1,0 +1,199 @@
+//! What can follow the leader key. One table feeds the leader, its panel, the command palette and
+//! the settings. No Windows code.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Hints,
+    Input,
+    Repeat,
+    Search,
+    Palette,
+    Switch,
+    Scroll,
+    Several,
+    Copy,
+    SelectText,
+    Hover,
+    MiddleClick,
+    Mouse,
+    Windows,
+    Jump,
+    FocusLeft,
+    FocusDown,
+    FocusUp,
+    FocusRight,
+    SnapLeft,
+    SnapRight,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    LeftThird,
+    MiddleThird,
+    RightThird,
+    Center,
+    NextScreen,
+    Maximize,
+    Minimize,
+    Close,
+    Mark,
+    Desktops,
+    DesktopLeft,
+    DesktopRight,
+    TakeLeft,
+    TakeRight,
+    AddDesktop,
+    CloseDesktop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// Right after the leader key.
+    Main,
+    /// After the key for `Command::Windows`.
+    Windows,
+    /// After the key for `Command::Desktops`. The keys 1 to 9 go to a desktop, too.
+    Desktops,
+}
+
+pub struct Info {
+    pub command: Command,
+    pub group: Group,
+    /// Its name in the settings file.
+    pub setting: &'static str,
+    pub label: &'static str,
+    /// Lowercase for the plain key, uppercase with Shift.
+    pub key: char,
+}
+
+const fn info(command: Command, group: Group, setting: &'static str, key: char, label: &'static str) -> Info {
+    Info { command, group, setting, label, key }
+}
+
+/// `settings.html` has the same list, for its form.
+pub const COMMANDS: &[Info] = &[
+    info(Command::Hints, Group::Main, "key_hints", 'f', "Click with a hint"),
+    info(Command::Input, Group::Main, "key_input", 'i', "Go to a text field"),
+    info(Command::Repeat, Group::Main, "key_repeat", '.', "Repeat the last action"),
+    info(Command::Search, Group::Main, "key_search", '/', "Search this window"),
+    info(Command::Palette, Group::Main, "key_palette", 'p', "Find a window or action"),
+    info(Command::Switch, Group::Main, "key_switch", 'b', "Switch to another window"),
+    info(Command::Scroll, Group::Main, "key_scroll", 's', "Scroll"),
+    info(Command::Several, Group::Main, "key_several", 'r', "Click several, one after another"),
+    info(Command::Copy, Group::Main, "key_copy", 'y', "Copy the text of an item"),
+    info(Command::SelectText, Group::Main, "key_select", 'v', "Select and copy text"),
+    info(Command::Hover, Group::Main, "key_hover", 'h', "Move the mouse to an item"),
+    info(Command::MiddleClick, Group::Main, "key_middle", 'c', "Middle-click"),
+    info(Command::Mouse, Group::Main, "key_mouse", 'm', "Move the mouse with keys"),
+    info(Command::Windows, Group::Main, "key_windows", 'w', "Windows..."),
+    info(Command::Desktops, Group::Main, "key_desktops", 'd', "Desktops..."),
+    info(Command::Jump, Group::Main, "key_jump", '\'', "Go to a marked window"),
+    info(Command::FocusLeft, Group::Windows, "key_focus_left", 'h', "Go to the window on the left"),
+    info(Command::FocusDown, Group::Windows, "key_focus_down", 'j', "Go to the window below"),
+    info(Command::FocusUp, Group::Windows, "key_focus_up", 'k', "Go to the window above"),
+    info(Command::FocusRight, Group::Windows, "key_focus_right", 'l', "Go to the window on the right"),
+    info(Command::SnapLeft, Group::Windows, "key_snap_left", 'H', "Snap to the left half"),
+    info(Command::SnapRight, Group::Windows, "key_snap_right", 'L', "Snap to the right half"),
+    info(Command::TopLeft, Group::Windows, "key_top_left", 'y', "Top left quarter"),
+    info(Command::TopRight, Group::Windows, "key_top_right", 'u', "Top right quarter"),
+    info(Command::BottomLeft, Group::Windows, "key_bottom_left", 'b', "Bottom left quarter"),
+    info(Command::BottomRight, Group::Windows, "key_bottom_right", 'n', "Bottom right quarter"),
+    info(Command::LeftThird, Group::Windows, "key_left_third", 'a', "Left third"),
+    info(Command::MiddleThird, Group::Windows, "key_middle_third", 's', "Middle third"),
+    info(Command::RightThird, Group::Windows, "key_right_third", 'd', "Right third"),
+    info(Command::Center, Group::Windows, "key_center", 'c', "Center"),
+    info(Command::NextScreen, Group::Windows, "key_next_screen", 'o', "Move to the other screen"),
+    info(Command::Maximize, Group::Windows, "key_maximize", 'K', "Maximize or restore"),
+    info(Command::Minimize, Group::Windows, "key_minimize", 'J', "Minimize"),
+    info(Command::Close, Group::Windows, "key_close", 'x', "Close the window"),
+    info(Command::Mark, Group::Windows, "key_mark", 'm', "Mark this window with a letter"),
+    info(Command::DesktopLeft, Group::Desktops, "key_desktop_left", 'h', "Go to the desktop on the left"),
+    info(Command::DesktopRight, Group::Desktops, "key_desktop_right", 'l', "Go to the desktop on the right"),
+    info(Command::TakeLeft, Group::Desktops, "key_take_left", 'H', "Take this window to the left"),
+    info(Command::TakeRight, Group::Desktops, "key_take_right", 'L', "Take this window to the right"),
+    info(Command::AddDesktop, Group::Desktops, "key_add_desktop", 'n', "New desktop"),
+    info(Command::CloseDesktop, Group::Desktops, "key_close_desktop", 'x', "Close this desktop, keep its windows"),
+];
+
+/// The keys in use, in the order of `COMMANDS`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keys(Vec<char>);
+
+impl Default for Keys {
+    fn default() -> Self {
+        Self(COMMANDS.iter().map(|i| i.key).collect())
+    }
+}
+
+impl Keys {
+    pub fn iter(&self) -> impl Iterator<Item = (&'static Info, char)> + '_ {
+        COMMANDS.iter().zip(self.0.iter().copied())
+    }
+
+    pub fn group(&self, group: Group) -> impl Iterator<Item = (&'static Info, char)> + '_ {
+        self.iter().filter(move |(i, _)| i.group == group)
+    }
+
+    pub fn find(&self, group: Group, key: char) -> Option<Command> {
+        self.group(group).find(|&(_, k)| k == key).map(|(i, _)| i.command)
+    }
+
+    /// None if there is no such setting.
+    pub fn set(&mut self, setting: &str, text: &str) -> Option<Result<(), String>> {
+        let at = COMMANDS.iter().position(|i| i.setting == setting)?;
+        let mut chars = text.chars();
+        Some(match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_alphabetic() || matches!(c, '\'' | '/' | '.') => {
+                self.0[at] = c;
+                Ok(())
+            }
+            _ => Err(format!("\"{text}\" should be one letter, ' / or a period. A capital means with Shift")),
+        })
+    }
+
+    /// Two commands that can't be told apart, if any.
+    pub fn clash(&self) -> Option<(&'static Info, &'static Info)> {
+        let all: Vec<_> = self.iter().collect();
+        all.iter().enumerate().find_map(|(n, (a, k))| {
+            let same = all[n + 1..].iter().find(|(b, other)| k == other && a.group == b.group);
+            same.map(|(b, _)| (*a, *b))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_keys_are_all_different() {
+        assert!(Keys::default().clash().is_none());
+    }
+
+    #[test]
+    fn shift_makes_another_key() {
+        let keys = Keys::default();
+        assert_eq!(keys.find(Group::Windows, 'h'), Some(Command::FocusLeft));
+        assert_eq!(keys.find(Group::Windows, 'H'), Some(Command::SnapLeft));
+        assert_eq!(keys.find(Group::Main, 'H'), None);
+    }
+
+    #[test]
+    fn keys_can_be_changed_and_clashes_are_found() {
+        let mut keys = Keys::default();
+        assert_eq!(keys.set("key_hints", "g"), Some(Ok(())));
+        assert_eq!((keys.find(Group::Main, 'g'), keys.find(Group::Main, 'f')), (Some(Command::Hints), None));
+        assert!(matches!(keys.set("key_hints", "gg"), Some(Err(_))));
+        assert_eq!(keys.set("nonsense", "g"), None);
+        keys.set("key_hints", "p");
+        assert!(keys.clash().is_some());
+    }
+
+    #[test]
+    fn the_settings_page_knows_every_command() {
+        let page = include_str!("settings.html");
+        for i in COMMANDS {
+            assert!(page.contains(&format!("'{}'", i.setting)), "{} is missing in settings.html", i.setting);
+        }
+    }
+}

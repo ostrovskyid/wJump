@@ -1,6 +1,9 @@
 //! Settings and their file format: `name = value` lines. Pure logic, no Windows calls.
 //! The settings window, the config file and import/export all use this one format.
 
+use crate::commands::Keys;
+use crate::layer;
+use crate::model::{BarPlace, Place};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +20,9 @@ pub struct Hotkey {
 pub struct Config {
     pub hotkey: Hotkey,
     pub scroll_hotkey: Option<Hotkey>,
+    pub leader: Option<Hotkey>,
+    pub switch_hotkey: Option<Hotkey>,
+    pub keys: Keys,
     pub letters: String,
     pub font_size: i32,
     pub click_color: u32,
@@ -24,6 +30,23 @@ pub struct Config {
     pub right_color: u32,
     pub drag_color: u32,
     pub text_color: u32,
+    pub border_color: u32,
+    pub hint_font: String,
+    pub hint_bold: bool,
+    pub hint_corners: i32,
+    pub hint_opacity: i32,
+    pub hint_place: Place,
+    pub outline_color: u32,
+    pub bar_place: BarPlace,
+    pub bar_width: i32,
+    pub bar_rows: i32,
+    pub bar_font: String,
+    pub bar_font_size: i32,
+    pub bar_color: u32,
+    pub bar_text_color: u32,
+    pub bar_selected_color: u32,
+    pub bar_corners: i32,
+    pub bar_opacity: i32,
     pub taskbar: bool,
     pub other_windows: bool,
     pub menus_in_search: bool,
@@ -31,9 +54,39 @@ pub struct Config {
     pub menu_hints: bool,
     pub scroll_step: i32,
     pub start_with_windows: bool,
+    /// What keys do while CapsLock is held.
+    pub layer: bool,
+    pub layer_keys: layer::Map,
+    /// Apps where wJump is off, such as "chrome" for chrome.exe.
+    pub off_in: Vec<String>,
+    pub apps: Vec<AppRules>,
+}
+
+/// Settings that differ in one app. They were checked when read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppRules {
+    app: String,
+    lines: Vec<(String, String)>,
+}
+
+/// These work outside of any app.
+const NOT_PER_APP: &[&str] = &[
+    "hotkey", "scroll_hotkey", "leader", "switch_hotkey", "start_with_windows", "off_in", "layer", "layer_keys",
+];
+
+/// "Chrome.exe" -> "chrome"
+fn parse_app(v: &str) -> Result<String, String> {
+    let name = v.trim().to_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    if name.is_empty() || name.contains(['\\', '/', '[', ']', '=']) {
+        return Err(format!("\"{v}\" should be a program name like chrome.exe"));
+    }
+    Ok(name.into())
 }
 
 const VK_SEMICOLON: u16 = 0xBA;
+const VK_SPACE: u16 = 0x20;
+const VK_QUOTE: u16 = 0xDE;
 
 impl Default for Config {
     fn default() -> Self {
@@ -41,6 +94,9 @@ impl Default for Config {
         Self {
             hotkey: key(false),
             scroll_hotkey: Some(key(true)),
+            leader: Some(Hotkey { vk: VK_SPACE, ..key(false) }),
+            switch_hotkey: Some(Hotkey { vk: VK_QUOTE, ..key(false) }),
+            keys: Keys::default(),
             letters: "SADFJKLEWCMPGH".into(),
             font_size: 13,
             click_color: 0xFFDD57,
@@ -48,6 +104,23 @@ impl Default for Config {
             right_color: 0x93C5FD,
             drag_color: 0xFDBA74,
             text_color: 0x141414,
+            border_color: 0x463C14,
+            hint_font: "Consolas".into(),
+            hint_bold: true,
+            hint_corners: 0,
+            hint_opacity: 100,
+            hint_place: Place::TopLeft,
+            outline_color: 0xFFDD57,
+            bar_place: BarPlace::Bottom,
+            bar_width: 460,
+            bar_rows: 8,
+            bar_font: "Segoe UI".into(),
+            bar_font_size: 14,
+            bar_color: 0x1E2230,
+            bar_text_color: 0xE8ECF8,
+            bar_selected_color: 0x3B4A78,
+            bar_corners: 0,
+            bar_opacity: 100,
             taskbar: true,
             other_windows: false,
             menus_in_search: true,
@@ -55,19 +128,45 @@ impl Default for Config {
             menu_hints: true,
             scroll_step: 3,
             start_with_windows: false,
+            layer: false,
+            layer_keys: layer::Map::default(),
+            off_in: vec![],
+            apps: vec![],
         }
     }
 }
 
 const NAMED_KEYS: &[(&str, u16)] = &[
     (";", VK_SEMICOLON), ("=", 0xBB), (",", 0xBC), ("-", 0xBD), (".", 0xBE), ("/", 0xBF), ("`", 0xC0),
-    ("[", 0xDB), ("\\", 0xDC), ("]", 0xDD), ("'", 0xDE), ("space", 0x20), ("tab", 0x09), ("enter", 0x0D),
+    ("[", 0xDB), ("\\", 0xDC), ("]", 0xDD), ("'", VK_QUOTE), ("space", 0x20), ("tab", 0x09), ("enter", 0x0D),
     ("insert", 0x2D), ("delete", 0x2E), ("home", 0x24), ("end", 0x23), ("pageup", 0x21), ("pagedown", 0x22),
     ("left", 0x25), ("up", 0x26), ("right", 0x27), ("down", 0x28), ("capslock", 0x14), ("pause", 0x13),
+    ("backspace", 0x08), ("esc", 0x1B), ("menu", 0x5D),
 ];
 
+const PLACES: &[(&str, Place)] = &[
+    ("top-left", Place::TopLeft),
+    ("top-right", Place::TopRight),
+    ("bottom-left", Place::BottomLeft),
+    ("bottom-right", Place::BottomRight),
+    ("center", Place::Center),
+];
+const BAR_PLACES: &[(&str, BarPlace)] =
+    &[("top", BarPlace::Top), ("center", BarPlace::Center), ("bottom", BarPlace::Bottom)];
+
 impl Hotkey {
+    /// A combination that can start something, so not one that is needed for typing.
     pub fn parse(text: &str) -> Result<Self, String> {
+        let k = Self::parse_any(text)?;
+        let is_function_key = (0x70..=0x87).contains(&k.vk);
+        if !(k.ctrl || k.alt || k.win || is_function_key) {
+            return Err(format!("\"{text}\" needs Ctrl, Alt or Win, or it would block normal typing"));
+        }
+        Ok(k)
+    }
+
+    /// Any key, with or without others.
+    pub fn parse_any(text: &str) -> Result<Self, String> {
         let mut k = Hotkey { ctrl: false, alt: false, shift: false, win: false, vk: 0 };
         for part in text.to_lowercase().split('+').map(str::trim) {
             match part {
@@ -81,10 +180,6 @@ impl Hotkey {
         }
         if k.vk == 0 {
             return Err(format!("\"{text}\" has no key besides Ctrl, Alt, Shift or Win"));
-        }
-        let is_function_key = (0x70..=0x87).contains(&k.vk);
-        if !(k.ctrl || k.alt || k.win || is_function_key) {
-            return Err(format!("\"{text}\" needs Ctrl, Alt or Win, or it would block normal typing"));
         }
         Ok(k)
     }
@@ -124,6 +219,25 @@ fn parse_bool(v: &str) -> Result<bool, String> {
     }
 }
 
+fn parse_choice<T: Copy>(v: &str, choices: &[(&str, T)]) -> Result<T, String> {
+    choices.iter().find(|c| c.0 == v.to_lowercase()).map(|c| c.1).ok_or_else(|| {
+        let names: Vec<_> = choices.iter().map(|c| c.0).collect();
+        format!("\"{v}\" should be one of: {}", names.join(", "))
+    })
+}
+
+fn choice_name<T: PartialEq>(value: T, choices: &[(&'static str, T)]) -> &'static str {
+    choices.iter().find(|c| c.1 == value).map_or("", |c| c.0)
+}
+
+/// Windows takes font names of up to 31 characters. An unknown font is replaced by a similar one.
+fn parse_font(v: &str) -> Result<String, String> {
+    if v.is_empty() || v.encode_utf16().count() > 31 {
+        return Err("should be a font name of 1 to 31 characters".into());
+    }
+    Ok(v.into())
+}
+
 fn parse_color(v: &str) -> Result<u32, String> {
     v.strip_prefix('#')
         .filter(|h| h.len() == 6)
@@ -155,31 +269,93 @@ impl Config {
     pub fn parse(text: &str) -> (Self, Vec<String>) {
         let mut c = Self::default();
         let mut problems = Vec::new();
+        // The app whose rules are being read, and a copy to try them on.
+        let mut section: Option<(AppRules, Self)> = None;
         for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(app) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                c.apps.extend(section.take().map(|s| s.0));
+                match parse_app(app) {
+                    Ok(app) => section = Some((AppRules { app, lines: vec![] }, c.clone())),
+                    Err(why) => {
+                        problems.push(why);
+                        section = Some((AppRules { app: String::new(), lines: vec![] }, c.clone()));
+                    }
+                }
                 continue;
             }
             let Some((name, value)) = line.split_once('=') else {
                 problems.push(format!("\"{line}\" is not a \"name = value\" line"));
                 continue;
             };
-            let name = name.trim();
-            if let Err(why) = c.set(name, value.trim()) {
+            let (name, value) = (name.trim(), value.trim());
+            if let Some((rules, trial)) = &mut section {
+                let result = match name {
+                    _ if NOT_PER_APP.contains(&name) => Err("can't differ between apps".into()),
+                    _ => trial.set(name, value),
+                };
+                match result {
+                    Ok(()) => rules.lines.push((name.into(), value.into())),
+                    Err(why) => problems.push(format!("[{}] {name}: {why}", rules.app)),
+                }
+                continue;
+            }
+            if let Err(why) = c.set(name, value) {
                 problems.push(format!("{name}: {why}"));
             }
         }
+        c.apps.extend(section.map(|s| s.0));
+        c.apps.retain(|a| !a.app.is_empty());
         if c.scroll_hotkey == Some(c.hotkey) {
             problems.push("scroll_hotkey: is the same as hotkey".into());
             c.scroll_hotkey = None;
         }
+        if c.leader.is_some() && (c.leader == Some(c.hotkey) || c.leader == c.scroll_hotkey) {
+            problems.push("leader: is the same as another hotkey".into());
+            c.leader = None;
+        }
+        let others = [Some(c.hotkey), c.scroll_hotkey, c.leader];
+        if c.switch_hotkey.is_some() && others.contains(&c.switch_hotkey) {
+            problems.push("switch_hotkey: is the same as another hotkey".into());
+            c.switch_hotkey = None;
+        }
+        if let Some((a, b)) = c.keys.clash() {
+            problems.push(format!("\"{}\" and \"{}\" have the same key", a.label, b.label));
+            c.keys = Keys::default();
+        }
         (c, problems)
     }
 
+    /// The settings to use in an app.
+    pub fn for_app(&self, app: &str) -> Self {
+        let mut c = self.clone();
+        for (name, value) in self.apps.iter().filter(|a| a.app == app).flat_map(|a| &a.lines) {
+            let _ = c.set(name, value);
+        }
+        if c.keys.clash().is_some() {
+            c.keys = self.keys.clone();
+        }
+        c
+    }
+
     fn set(&mut self, name: &str, v: &str) -> Result<(), String> {
+        if let Some(result) = self.keys.set(name, v) {
+            return result;
+        }
         match name {
             "hotkey" => self.hotkey = Hotkey::parse(v)?,
             "scroll_hotkey" if v.is_empty() || v == "none" => self.scroll_hotkey = None,
             "scroll_hotkey" => self.scroll_hotkey = Some(Hotkey::parse(v)?),
+            "leader" if v.is_empty() || v == "none" => self.leader = None,
+            "leader" => self.leader = Some(Hotkey::parse(v)?),
+            "switch_hotkey" if v.is_empty() || v == "none" => self.switch_hotkey = None,
+            "switch_hotkey" => self.switch_hotkey = Some(Hotkey::parse(v)?),
+            "off_in" => {
+                let names = v.split(',').filter(|n| !n.trim().is_empty());
+                self.off_in = names.map(parse_app).collect::<Result<_, _>>()?;
+            }
             "letters" => self.letters = parse_letters(v)?,
             "font_size" => self.font_size = parse_number(v, 8, 32)?,
             "click_color" => self.click_color = parse_color(v)?,
@@ -187,12 +363,31 @@ impl Config {
             "right_color" => self.right_color = parse_color(v)?,
             "drag_color" => self.drag_color = parse_color(v)?,
             "text_color" => self.text_color = parse_color(v)?,
+            "border_color" => self.border_color = parse_color(v)?,
+            "hint_font" => self.hint_font = parse_font(v)?,
+            "hint_bold" => self.hint_bold = parse_bool(v)?,
+            "hint_corners" => self.hint_corners = parse_number(v, 0, 12)?,
+            "hint_opacity" => self.hint_opacity = parse_number(v, 30, 100)?,
+            "hint_place" => self.hint_place = parse_choice(v, PLACES)?,
+            "outline_color" => self.outline_color = parse_color(v)?,
+            "bar_place" => self.bar_place = parse_choice(v, BAR_PLACES)?,
+            "bar_width" => self.bar_width = parse_number(v, 250, 1200)?,
+            "bar_rows" => self.bar_rows = parse_number(v, 1, 20)?,
+            "bar_font" => self.bar_font = parse_font(v)?,
+            "bar_font_size" => self.bar_font_size = parse_number(v, 10, 32)?,
+            "bar_color" => self.bar_color = parse_color(v)?,
+            "bar_text_color" => self.bar_text_color = parse_color(v)?,
+            "bar_selected_color" => self.bar_selected_color = parse_color(v)?,
+            "bar_corners" => self.bar_corners = parse_number(v, 0, 20)?,
+            "bar_opacity" => self.bar_opacity = parse_number(v, 30, 100)?,
             "taskbar" => self.taskbar = parse_bool(v)?,
             "other_windows" => self.other_windows = parse_bool(v)?,
             "menus_in_search" => self.menus_in_search = parse_bool(v)?,
             "ocr_when_empty" => self.ocr_when_empty = parse_bool(v)?,
             "menu_hints" => self.menu_hints = parse_bool(v)?,
             "scroll_step" => self.scroll_step = parse_number(v, 1, 20)?,
+            "layer" => self.layer = parse_bool(v)?,
+            "layer_keys" => self.layer_keys = layer::Map::parse(v)?,
             "start_with_windows" => self.start_with_windows = parse_bool(v)?,
             _ => return Err("unknown setting".into()),
         }
@@ -204,15 +399,41 @@ impl std::fmt::Display for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let scroll = self.scroll_hotkey.map_or("none".into(), |k| k.to_string());
         writeln!(f, "# wJump settings\n")?;
-        writeln!(f, "hotkey = {}\nscroll_hotkey = {scroll}\n", self.hotkey)?;
+        let leader = self.leader.map_or("none".into(), |k| k.to_string());
+        writeln!(f, "hotkey = {}\nscroll_hotkey = {scroll}\nleader = {leader}", self.hotkey)?;
+        let switch = self.switch_hotkey.map_or("none".into(), |k| k.to_string());
+        writeln!(f, "switch_hotkey = {switch}\n")?;
+        for (info, key) in self.keys.iter() {
+            writeln!(f, "{} = {key}", info.setting)?;
+        }
+        writeln!(f)?;
         writeln!(f, "letters = {}\nfont_size = {}", self.letters, self.font_size)?;
         writeln!(f, "click_color = #{:06X}\ndouble_color = #{:06X}", self.click_color, self.double_color)?;
         writeln!(f, "right_color = #{:06X}\ndrag_color = #{:06X}", self.right_color, self.drag_color)?;
-        writeln!(f, "text_color = #{:06X}\n", self.text_color)?;
+        writeln!(f, "text_color = #{:06X}\nborder_color = #{:06X}", self.text_color, self.border_color)?;
+        writeln!(f, "hint_font = {}\nhint_bold = {}", self.hint_font, self.hint_bold)?;
+        writeln!(f, "hint_corners = {}\nhint_opacity = {}", self.hint_corners, self.hint_opacity)?;
+        writeln!(f, "hint_place = {}", choice_name(self.hint_place, PLACES))?;
+        writeln!(f, "outline_color = #{:06X}\n", self.outline_color)?;
+        writeln!(f, "bar_place = {}", choice_name(self.bar_place, BAR_PLACES))?;
+        writeln!(f, "bar_width = {}\nbar_rows = {}", self.bar_width, self.bar_rows)?;
+        writeln!(f, "bar_font = {}\nbar_font_size = {}", self.bar_font, self.bar_font_size)?;
+        writeln!(f, "bar_color = #{:06X}\nbar_text_color = #{:06X}", self.bar_color, self.bar_text_color)?;
+        writeln!(f, "bar_selected_color = #{:06X}", self.bar_selected_color)?;
+        writeln!(f, "bar_corners = {}\nbar_opacity = {}\n", self.bar_corners, self.bar_opacity)?;
         writeln!(f, "taskbar = {}\nother_windows = {}", self.taskbar, self.other_windows)?;
         writeln!(f, "menus_in_search = {}\nocr_when_empty = {}", self.menus_in_search, self.ocr_when_empty)?;
         writeln!(f, "menu_hints = {}\n", self.menu_hints)?;
-        writeln!(f, "scroll_step = {}\nstart_with_windows = {}", self.scroll_step, self.start_with_windows)
+        writeln!(f, "scroll_step = {}\nstart_with_windows = {}", self.scroll_step, self.start_with_windows)?;
+        writeln!(f, "layer = {}\nlayer_keys = {}", self.layer, self.layer_keys)?;
+        writeln!(f, "off_in = {}", self.off_in.join(", "))?;
+        for rules in &self.apps {
+            writeln!(f, "\n[{}]", rules.app)?;
+            for (name, value) in &rules.lines {
+                writeln!(f, "{name} = {value}")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -234,6 +455,60 @@ mod tests {
         assert_eq!((c.hotkey.vk, c.hotkey.win, c.scroll_hotkey), (0x7B, true, None));
         assert_eq!((c.letters.as_str(), c.font_size, c.click_color, c.taskbar), ("ASDFG", 20, 0x00FF7F, false));
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+    }
+
+    #[test]
+    fn the_look_survives_a_round_trip() {
+        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nbar_corners = 9";
+        let (c, problems) = Config::parse(text);
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!((c.hint_font.as_str(), c.hint_bold, c.hint_corners), ("Segoe UI Black", false, 6));
+        assert_eq!((c.hint_place, c.bar_place), (Place::BottomRight, BarPlace::Top));
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        let bad = "hint_place = left\nbar_place = 3\nhint_opacity = 5\nbar_font =\nbar_width = 9000";
+        let (c, problems) = Config::parse(bad);
+        assert_eq!((c, problems.len()), (Config::default(), 5));
+    }
+
+    #[test]
+    fn an_app_can_have_its_own_settings() {
+        let text = "font_size = 15\noff_in = Game.exe, mstsc\n[Chrome.exe]\nletters = asdf\nfont_size = 20\n[code]\nkey_hints = g";
+        let (c, problems) = Config::parse(text);
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(c.off_in, ["game", "mstsc"]);
+        assert_eq!((c.font_size, c.letters.len()), (15, 14), "the rules must not change other apps");
+        let chrome = c.for_app("chrome");
+        assert_eq!((chrome.font_size, chrome.letters.as_str()), (20, "ASDF"));
+        assert_ne!(c.for_app("code").keys, c.keys);
+        assert_eq!(c.for_app("other"), c);
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+    }
+
+    #[test]
+    fn the_layer_can_be_set() {
+        let (c, problems) = Config::parse("layer = on\nlayer_keys = ==f12 h=left g=google");
+        assert_eq!((c.layer, c.layer_keys.to_string().as_str()), (true, "==f12 h=left g=google"));
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        let (c, problems) = Config::parse("layer_keys = h=nope\n[chrome]\nlayer = on");
+        assert_eq!((c.layer_keys, problems.len()), (layer::Map::default(), 2));
+    }
+
+    #[test]
+    fn bad_app_rules_are_reported() {
+        let bad = "[chrome]\nhotkey = alt+j\nfont_size = 900\n[a/b]\nfont_size = 20\n[]\noff_in = x";
+        let (c, problems) = Config::parse(bad);
+        assert_eq!(problems.len(), 5, "{problems:?}");
+        assert_eq!((c.for_app("chrome").font_size, c.hotkey), (13, Config::default().hotkey));
+    }
+
+    #[test]
+    fn keys_after_the_leader_can_be_changed_but_not_doubled() {
+        let (c, problems) = Config::parse("leader = alt+space\nkey_hints = g\nkey_snap_left = z");
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        let (c, problems) = Config::parse("key_hints = p\nleader = ctrl+;");
+        assert_eq!((c.keys, c.leader, problems.len()), (Keys::default(), None, 2));
     }
 
     #[test]

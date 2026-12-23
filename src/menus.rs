@@ -1,7 +1,7 @@
 //! Reads classic Windows menus without opening them. Modern apps draw their own menus and
 //! create the entries only when opened, so there is nothing to read for those.
 
-use crate::model::MenuItem;
+use crate::model::{MenuItem, Run};
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -50,7 +50,7 @@ unsafe fn walk(menu: HMENU, parent: &str, depth: usize, found: &mut Vec<MenuItem
                 walk(info.hSubMenu, &path, depth + 1, found);
             }
         } else if info.wID != 0 {
-            found.push(MenuItem { path, command: info.wID });
+            found.push(MenuItem { path, run: Run::Menu(info.wID) });
         }
     }
 }

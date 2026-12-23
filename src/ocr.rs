@@ -8,7 +8,8 @@ use windows::Storage::Streams::DataWriter;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
 
-pub fn read(area: Rect) -> Result<Vec<Element>> {
+/// Phrases, or every word on its own.
+pub fn read(area: Rect, single_words: bool) -> Result<Vec<Element>> {
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
     let limit = OcrEngine::MaxImageDimension()? as i32;
     let area = Rect::new(
@@ -34,7 +35,11 @@ pub fn read(area: Rect) -> Result<Vec<Element>> {
             let (x, y) = (area.left + r.X as i32, area.top + r.Y as i32);
             words.push((Rect::new(x, y, x + r.Width as i32, y + r.Height as i32), word.Text()?.to_string()));
         }
-        found.extend(group(words));
+        if single_words {
+            words.into_iter().for_each(|w| found.extend(group(vec![w])));
+        } else {
+            found.extend(group(words));
+        }
     }
     Ok(found)
 }

@@ -1,7 +1,7 @@
 //! Hint labels and the hint-mode state machine. Pure logic, no Windows calls.
 
 use crate::input::{Key, Press};
-use crate::model::{Action, Rect};
+use crate::model::{Action, Place, Rect};
 
 /// `n` prefix-free labels, so a completed label is never the start of another one.
 /// Letters that come first in `alphabet` are used most.
@@ -39,6 +39,10 @@ pub struct HintMode {
 impl HintMode {
     pub fn new(count: usize, alphabet: &str) -> Self {
         Self { labels: labels(count, alphabet), typed: String::new(), action: Action::Click, drag_from: None }
+    }
+    pub fn start_with(mut self, action: Action) -> Self {
+        self.action = action;
+        self
     }
     pub fn labels(&self) -> &[String] {
         &self.labels
@@ -90,11 +94,12 @@ impl HintMode {
     }
 
     fn pick(&mut self, index: usize, p: Press) -> Outcome {
-        if self.action != Action::Drag {
+        if !self.action.takes_two() {
             return Outcome::Run { index, action: self.action.with(p.mods) };
         }
         match self.drag_from {
-            Some(from) if from == index => Outcome::Ignore,
+            // One word can be selected by itself, but nothing can be dragged onto itself.
+            Some(from) if from == index && self.action == Action::Drag => Outcome::Ignore,
             Some(from) => Outcome::Drag { from, to: index },
             None => {
                 self.drag_from = Some(index);
@@ -106,7 +111,7 @@ impl HintMode {
 }
 
 /// Puts a badge of the given size on each target, nudging it when it would cover another badge.
-pub fn place_badges(targets: &[Rect], sizes: &[(i32, i32)], bounds: Rect) -> Vec<Rect> {
+pub fn place_badges(targets: &[Rect], sizes: &[(i32, i32)], bounds: Rect, place: Place) -> Vec<Rect> {
     let mut placed: Vec<Rect> = Vec::with_capacity(targets.len());
     for (t, &(w, h)) in targets.iter().zip(sizes) {
         let at = |x: i32, y: i32| {
@@ -114,7 +119,15 @@ pub fn place_badges(targets: &[Rect], sizes: &[(i32, i32)], bounds: Rect) -> Vec
             let y = y.min(bounds.bottom - h).max(bounds.top);
             Rect::new(x, y, x + w, y + h)
         };
+        let wanted = match place {
+            Place::TopLeft => at(t.left, t.top),
+            Place::TopRight => at(t.right - w, t.top),
+            Place::BottomLeft => at(t.left, t.bottom - h),
+            Place::BottomRight => at(t.right - w, t.bottom - h),
+            Place::Center => at(t.center().0 - w / 2, t.center().1 - h / 2),
+        };
         let candidates = [
+            wanted,
             at(t.left, t.top),
             at(t.left, t.bottom - h),
             at(t.right - w, t.top),
@@ -145,6 +158,19 @@ mod tests {
             out = m.key(press(Key::Letter(c), if i + 1 == label.len() { last } else { NONE }));
         }
         out
+    }
+
+    #[test]
+    fn badges_sit_where_the_settings_say() {
+        let target = [Rect::new(100, 100, 200, 140)];
+        let bounds = Rect::new(0, 0, 500, 500);
+        let at = |place| {
+            let b = place_badges(&target, &[(20, 10)], bounds, place)[0];
+            (b.left, b.top)
+        };
+        assert_eq!(at(Place::TopLeft), (100, 100));
+        assert_eq!(at(Place::BottomRight), (180, 130));
+        assert_eq!(at(Place::Center), (140, 115));
     }
 
     #[test]
@@ -211,7 +237,7 @@ mod tests {
     fn badges_avoid_each_other_and_stay_in_bounds() {
         let bounds = Rect::new(0, 0, 200, 100);
         let targets = [Rect::new(0, 0, 80, 40), Rect::new(0, 0, 80, 40), Rect::new(195, 95, 200, 100)];
-        let b = place_badges(&targets, &[(20, 15); 3], bounds);
+        let b = place_badges(&targets, &[(20, 15); 3], bounds, Place::TopLeft);
         assert!(b[0].intersect(&b[1]).is_none());
         assert_eq!(b[2], Rect::new(180, 85, 200, 100));
     }

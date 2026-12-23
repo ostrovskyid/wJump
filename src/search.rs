@@ -18,6 +18,8 @@ pub struct Search {
     matches: Vec<usize>,
     selected: usize,
     action: Action,
+    /// List everything until something is typed.
+    list_all: bool,
 }
 
 /// Lower is better; None means no match.
@@ -40,7 +42,15 @@ fn rank(name: &str, query: &str) -> Option<u8> {
 impl Search {
     pub fn new(names: impl Iterator<Item = String>, action: Action) -> Self {
         let names = names.map(|n| n.to_lowercase()).collect();
-        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action }
+        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action, list_all: false }
+    }
+    pub fn list_all(mut self) -> Self {
+        self.list_all = true;
+        self.refresh();
+        self
+    }
+    pub fn lists_all(&self) -> bool {
+        self.list_all
     }
     pub fn query(&self) -> &str {
         &self.query
@@ -58,6 +68,9 @@ impl Search {
         let query = self.query.trim().to_lowercase();
         self.matches.clear();
         if query.is_empty() {
+            if self.list_all {
+                self.matches.extend(0..self.names.len());
+            }
             return;
         }
         let mut ranked: Vec<_> = self
@@ -125,6 +138,16 @@ mod tests {
         assert_eq!(search(&names, "save").matches(), [3, 2, 1, 0]);
         assert!(search(&names, "zzz").matches().is_empty());
         assert!(search(&names, "").matches().is_empty());
+    }
+
+    #[test]
+    fn everything_is_listed_when_asked_for() {
+        let mut s = search(&["Save", "Open"], "").list_all();
+        assert_eq!(s.matches(), [0, 1]);
+        s.key(press(Key::Other, Some('o')));
+        assert_eq!(s.matches(), [1]);
+        s.key(press(Key::Backspace, None));
+        assert_eq!(s.matches(), [0, 1]);
     }
 
     #[test]

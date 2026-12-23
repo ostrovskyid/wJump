@@ -1,5 +1,6 @@
 //! Data shared by scanners, modes and actions. No Windows types here.
 
+use crate::commands::Command;
 use crate::input::Mods;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,7 +12,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+    pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
         Self { left, top, right, bottom }
     }
     pub fn width(&self) -> i32 {
@@ -62,12 +63,39 @@ pub struct Element {
     pub opens_menu: bool,
 }
 
-/// An entry of a menu that is not open. It has no place on the screen, only a command.
+/// Something that can be found by name but has no place on the screen.
 #[derive(Clone, Debug)]
 pub struct MenuItem {
     /// For example "File > Save as".
     pub path: String,
-    pub command: u32,
+    pub run: Run,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    /// An entry of a classic menu that is not open.
+    Menu(u32),
+    /// Go to this window.
+    Window(isize),
+    Command(Command),
+}
+
+/// Where a hint sits on its item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Center,
+}
+
+/// Where the search bar sits in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarPlace {
+    Top,
+    Center,
+    Bottom,
 }
 
 /// What a scan looks for.
@@ -76,6 +104,12 @@ pub enum Find {
     Clickable,
     ScrollAreas,
     Text,
+    /// Every word on the screen, on its own.
+    Words,
+    /// Where text can be typed.
+    Inputs,
+    /// Open windows, wJump's own commands and closed menus, by name.
+    Palette,
     /// The items of a menu that a click just opened.
     Opened,
 }
@@ -92,13 +126,20 @@ pub enum Action {
     DoubleClick,
     RightClick,
     Drag,
+    MiddleClick,
+    /// Only move the mouse there.
+    Hover,
+    /// Copy the name of the item.
+    Copy,
+    /// Select from one word to another, and copy.
+    Select,
 }
 
 impl Action {
     /// Ctrl or Shift on the last key overrides the chosen action.
     pub fn with(self, mods: Mods) -> Action {
         match self {
-            Action::Drag => Action::Drag,
+            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy | Action::Select => self,
             _ if mods.ctrl => Action::DoubleClick,
             _ if mods.shift => Action::RightClick,
             _ => self,
@@ -109,8 +150,13 @@ impl Action {
             Action::Click => Action::DoubleClick,
             Action::DoubleClick => Action::RightClick,
             Action::RightClick => Action::Drag,
-            Action::Drag => Action::Click,
+            Action::Select => Action::Select, // its hints are words, not things to click
+            _ => Action::Click,
         }
+    }
+    /// Needs a start and an end.
+    pub fn takes_two(self) -> bool {
+        matches!(self, Action::Drag | Action::Select)
     }
 }
 

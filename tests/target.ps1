@@ -1,5 +1,5 @@
 # Test window: appends every interaction it receives to $Out.
-param([string]$Out, [switch]$Empty, [switch]$Painted)
+param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [string]$Title = 'wJump test target')
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Windows.Forms;
@@ -15,7 +15,7 @@ public class CommandLog : IMessageFilter {
 }
 '@
 function Note($text) { Add-Content -LiteralPath $Out -Value $text }
-$form = [Windows.Forms.Form]@{ Text = 'wJump test target'; Width = 420; Height = 320; StartPosition = 'CenterScreen'; TopMost = $true }
+$form = [Windows.Forms.Form]@{ Text = $Title; Width = 420; Height = 320; StartPosition = 'CenterScreen'; TopMost = $true }
 $menu = [Windows.Forms.MenuStrip]::new()
 $file = [Windows.Forms.ToolStripMenuItem]::new('FileMenu')
 $open = [Windows.Forms.ToolStripMenuItem]::new('OpenItem')
@@ -27,6 +27,8 @@ $text = [Windows.Forms.TextBox]@{ Left = 20; Top = 40; Width = 200; AccessibleNa
 $text.add_TextChanged({ Note "text:$($text.Text)" })
 $button = [Windows.Forms.Button]@{ Text = 'Alpha'; Left = 20; Top = 80; Width = 120; Height = 30 }
 $button.add_Click({ Note 'click:Alpha' })
+$button.add_MouseEnter({ Note 'hover:Alpha' })
+$button.add_MouseUp({ if ($_.Button -eq 'Middle') { Note 'middle:Alpha' } })
 $context = [Windows.Forms.ContextMenuStrip]::new()
 foreach ($name in 'First', 'Second') { $context.Items.Add($name).add_Click({ Note "context:$($this.Text)" }) }
 $button.ContextMenuStrip = $context
@@ -42,6 +44,10 @@ if ($Painted) {
     $font = [Drawing.Font]::new('Segoe UI', 22)
     $form.add_Paint({ $_.Graphics.DrawString('Painted words', $font, [Drawing.Brushes]::Black, 60, 120) })
     $form.add_MouseDown({ Note "painted:$($_.X -gt 60 -and $_.Y -gt 100 -and $_.Y -lt 260)" })
+} elseif ($Words) {
+    $form.FormBorderStyle = 'None'
+    $form.BackColor = 'White'
+    $form.Controls.Add([Windows.Forms.TextBox]@{ Text = 'first second third fourth'; Left = 20; Top = 100; Width = 380; BorderStyle = 'None'; Font = [Drawing.Font]::new('Segoe UI', 20) })
 } elseif ($Empty) {
     $form.FormBorderStyle = 'None'
 } else {
@@ -49,7 +55,7 @@ if ($Painted) {
     $form.Controls.AddRange(@($text, $button, $list, $menu))
 }
 $form.add_Load({
-    if ($Empty -or $Painted) { return }
+    if ($Empty -or $Painted -or $Words) { return }
     $bar = [CommandLog]::CreateMenu(); $sub = [CommandLog]::CreateMenu()
     [void][CommandLog]::AppendMenu($sub, 0, [UIntPtr]::new(4242), "&Hidden command`tCtrl+H")
     [void][CommandLog]::AppendMenu($bar, 0x10, [UIntPtr]::new([uint64]$sub.ToInt64()), '&Classic')

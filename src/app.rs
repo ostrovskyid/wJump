@@ -1,22 +1,28 @@
 //! The resident process: hotkey -> scan in the background -> a mode -> an action.
 
+use crate::commands::Group;
 use crate::config::{Config, Hotkey};
 use crate::keyboard::{self, Keyboard};
-use crate::model::{Action, Element, Find, Rect};
-use crate::overlay::{Item, Overlay, Row};
+use crate::model::{Action, BarPlace, Element, Find, Rect};
+use crate::overlay::{scale, Item, Overlay, Row};
 use crate::scanner::window_rect;
 use crate::session::{Effect, Mode, Session};
+use crate::repeat::Done;
+use crate::switcher::{self, Switcher};
+use crate::virtual_desktop::{self, Desktops};
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
-use crate::{action, desktop, files, menus, settings};
+use crate::{action, desktop, files, help, layer_hook, menus, mouse, settings};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 use windows::core::{w, Result, HSTRING};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -24,9 +30,16 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const MSG_RELOAD: u32 = WM_APP + 30;
 /// Sent by the settings window while it records a hotkey: wparam 1 = let go of ours, 0 = take back.
 pub const MSG_PAUSE: u32 = WM_APP + 31;
+/// Another window became active. Only watched while wJump is off in some apps.
+const MSG_ACTIVE: u32 = WM_APP + 32;
 
 const HOTKEY_HINTS: i32 = 1;
 const HOTKEY_SCROLL: i32 = 2;
+const HOTKEY_LEADER: i32 = 3;
+const HOTKEY_SWITCH: i32 = 4;
+/// Bits of a key message, see `keyboard::MSG_KEY`.
+const CTRL: isize = 1;
+const REPEAT: isize = 4;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
 const WATCH_TIMER: usize = 1;
 const WATCH_MS: u32 = 100;
@@ -34,7 +47,9 @@ const MESSAGE_TIMER: usize = 2;
 const MESSAGE_MS: u32 = 1500;
 const PAUSE_TIMER: usize = 3;
 const PAUSE_CHECK_MS: u32 = 500;
-const SEARCH_ROWS: usize = 8;
+const AGAIN_TIMER: usize = 4;
+/// Time for a window to react to a click before its hints are shown again.
+const AGAIN_MS: u32 = 200;
 
 /// What belongs to a session on the Windows side.
 struct Running {
@@ -57,6 +72,9 @@ struct Opening {
 
 struct App {
     config_path: PathBuf,
+    /// As in the file.
+    base: Config,
+    /// With the rules of the app that is being used.
     config: Config,
     overlay: Overlay,
     keyboard: Keyboard,
@@ -67,6 +85,18 @@ struct App {
     opening: Option<Opening>,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
+    /// The active app is one where wJump is off, so our hotkeys are off too.
+    off: bool,
+    active_hook: Option<HWINEVENTHOOK>,
+    layer: Option<layer_hook::Running>,
+    /// Mouse mode keeps the button down.
+    holding: bool,
+    /// Windows marked with a letter. Forgotten when wJump quits.
+    marks: HashMap<char, isize>,
+    /// The letter of each window in the switcher.
+    letters: HashMap<isize, char>,
+    /// The last action and its window, for repeating it. In memory only: it has the name of an item.
+    last: Option<(isize, Done)>,
     next_scan: u32,
     log: Option<File>,
 }
@@ -78,6 +108,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     let tray = Tray::new(overlay.hwnd)?;
     let mut app = App {
         config_path,
+        base: Config::default(),
         config: Config::default(),
         overlay,
         keyboard: Keyboard::default(),
@@ -87,6 +118,13 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         running: None,
         opening: None,
         paused: false,
+        off: false,
+        active_hook: None,
+        layer: None,
+        holding: false,
+        marks: HashMap::new(),
+        letters: HashMap::new(),
+        last: None,
         next_scan: 0,
         log,
     };
@@ -111,8 +149,15 @@ impl App {
     fn handle(&mut self, msg: &MSG) {
         match msg.message {
             WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SCROLL => self.start(Find::ScrollAreas),
+            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_LEADER => self.start_leader(),
+            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SWITCH => self.start_switcher(),
             WM_HOTKEY => self.start(Find::Clickable),
+            WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
+            MSG_ACTIVE => self.active_changed(),
             MSG_SCANNED => self.scanned(),
+            // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
+            keyboard::MSG_KEY if self.switch_again(msg) => {}
+            keyboard::MSG_KEY if self.is_hotkey(msg) => self.end(),
             keyboard::MSG_KEY => {
                 if let Some(r) = &mut self.running {
                     let press = keyboard::decode(msg.wParam, msg.lParam, r.target);
@@ -140,11 +185,15 @@ impl App {
     fn reload(&mut self) {
         self.end();
         let (config, problems) = files::load(&self.config_path);
+        self.base = config.clone();
         self.config = config;
+        self.overlay.set_look(&self.config);
+        self.watch_active();
         self.log("settings loaded");
         if let Err(e) = files::apply_start_with_windows(&self.config_path, &self.config) {
             self.log(&format!("start with Windows: {e}"));
         }
+        self.layer = None; // its keys may be different now
         self.take_hotkeys();
         if !problems.is_empty() {
             alert(&format!("Some settings were ignored:\n\n{}", problems.join("\n")));
@@ -154,15 +203,8 @@ impl App {
     fn take_hotkeys(&mut self) {
         self.paused = false;
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), PAUSE_TIMER) };
-        self.release_hotkeys();
-        let wanted = [(HOTKEY_HINTS, Some(self.config.hotkey)), (HOTKEY_SCROLL, self.config.scroll_hotkey)];
-        let mut taken = Vec::new();
-        for (id, key) in wanted {
-            let Some(key) = key else { continue };
-            if register(id, key).is_err() {
-                taken.push(key.to_string());
-            }
-        }
+        let taken = self.register_hotkeys();
+        self.switch_layer();
         self.log(&format!("hotkeys on, {} refused", taken.len()));
         if !taken.is_empty() {
             alert(&format!(
@@ -172,9 +214,80 @@ impl App {
         }
     }
 
+    /// The CapsLock layer is on wherever our hotkeys are.
+    fn switch_layer(&mut self) {
+        if !self.base.layer || self.off || self.paused {
+            self.layer = None;
+        } else if self.layer.is_none() {
+            match layer_hook::start(self.base.layer_keys.clone()) {
+                Ok(running) => self.layer = Some(running),
+                Err(e) => self.log(&format!("CapsLock layer: {e}")),
+            }
+        }
+    }
+
+    fn is_hotkey(&self, msg: &MSG) -> bool {
+        let (vk, ctrl, shift) = (msg.wParam.0 as u16, msg.lParam.0 & 1 != 0, msg.lParam.0 & 2 != 0);
+        let c = &self.base;
+        // Combinations with Alt or Win end the capture by themselves.
+        let same = |k: Hotkey| k.vk == vk && k.ctrl && ctrl && k.shift == shift && !k.alt && !k.win;
+        [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey].into_iter().flatten().any(same)
+    }
+
+    /// Returns the ones another program already has.
+    fn register_hotkeys(&self) -> Vec<String> {
+        self.release_hotkeys();
+        if self.off {
+            return vec![];
+        }
+        let c = &self.base;
+        let wanted = [
+            (HOTKEY_HINTS, Some(c.hotkey)),
+            (HOTKEY_SCROLL, c.scroll_hotkey),
+            (HOTKEY_LEADER, c.leader),
+            (HOTKEY_SWITCH, c.switch_hotkey),
+        ];
+        let wanted = wanted.into_iter().filter_map(|(id, key)| Some((id, key?)));
+        wanted.filter(|&(id, key)| register(id, key).is_err()).map(|(_, key)| key.to_string()).collect()
+    }
+
+    /// Follows which app is active, but only if wJump has to be off in some.
+    fn watch_active(&mut self) {
+        match (self.base.off_in.is_empty(), self.active_hook) {
+            (false, None) => {
+                let (event, flags) = (EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT);
+                let hook = unsafe { SetWinEventHook(event, event, None, Some(active_changed), 0, 0, flags) };
+                self.active_hook = (!hook.is_invalid()).then_some(hook);
+            }
+            (true, Some(hook)) => {
+                let _ = unsafe { UnhookWinEvent(hook) };
+                self.active_hook = None;
+            }
+            _ => {}
+        }
+        self.off = self.is_off_here();
+    }
+
+    fn is_off_here(&self) -> bool {
+        !self.base.off_in.is_empty() && self.base.off_in.contains(&desktop::app_name(desktop::active()))
+    }
+
+    fn active_changed(&mut self) {
+        let off = self.is_off_here();
+        if off != self.off {
+            self.off = off;
+            self.log(if off { "off in this app" } else { "on again" });
+            if !self.paused {
+                self.register_hotkeys();
+                self.switch_layer();
+            }
+        }
+    }
+
     fn pause(&mut self) {
         self.release_hotkeys();
         self.paused = true;
+        self.switch_layer();
         // If the settings window dies meanwhile, nobody else would give the hotkeys back.
         unsafe { SetTimer(Some(self.overlay.hwnd), PAUSE_TIMER, PAUSE_CHECK_MS, None) };
     }
@@ -186,7 +299,7 @@ impl App {
     }
 
     fn release_hotkeys(&self) {
-        for id in [HOTKEY_HINTS, HOTKEY_SCROLL] {
+        for id in [HOTKEY_HINTS, HOTKEY_SCROLL, HOTKEY_LEADER, HOTKEY_SWITCH] {
             let _ = unsafe { UnregisterHotKey(None, id) };
         }
     }
@@ -216,24 +329,106 @@ impl App {
     // --- session ------------------------------------------------------------------------------
 
     fn start(&mut self, find: Find) {
+        if self.begin(|window, _| Session::new(window)) {
+            self.request(find);
+        }
+    }
+
+    fn start_leader(&mut self) {
+        if self.begin(|window, config| Session::leader(window, config.keys.clone())) {
+            self.redraw();
+        }
+    }
+
+    fn start_switcher(&mut self) {
+        if self.begin(|window, _| Session::new(window)) {
+            self.list_windows();
+        }
+    }
+
+    fn list_windows(&mut self) {
+        let Some(r) = &mut self.running else { return };
+        let started = Instant::now();
+        let windows = desktop::windows(r.target);
+        // The active window is not listed, but it keeps its letter too.
+        let active = desktop::app_name(r.target);
+        let mut ids: Vec<_> = windows.iter().map(|w| (w.hwnd.0 as isize, w.app.as_str())).collect();
+        ids.push((r.target.0 as isize, &active));
+        switcher::assign_letters(&ids, &self.marks, &mut self.letters);
+        let windows: Vec<_> = windows
+            .iter()
+            .map(|w| {
+                let id = w.hwnd.0 as isize;
+                switcher::Window { id, letter: self.letters.get(&id).copied(), name: w.name() }
+            })
+            .collect();
+        if windows.is_empty() {
+            return self.apply(Effect::Fail("No other window is open"));
+        }
+        let count = windows.len();
+        r.session.mode = Mode::Switch(Switcher::new(windows));
+        self.redraw();
+        self.log(&format!("shown Windows count={count} total_ms={:.1}", started.elapsed().as_secs_f64() * 1000.0));
+    }
+
+    /// The switcher's own hotkey, pressed while its list is open, goes to the previous window.
+    /// Ctrl may still be held from the first time and is not needed.
+    fn switch_again(&mut self, msg: &MSG) -> bool {
+        let Some(key) = self.base.switch_hotkey else { return false };
+        let is_letter = (0x41..=0x5A).contains(&key.vk);
+        if msg.wParam.0 as u16 != key.vk || (is_letter && msg.lParam.0 & CTRL == 0) {
+            return false;
+        }
+        let Some(r) = &mut self.running else { return false };
+        if !matches!(r.session.mode, Mode::Switch(_)) {
+            return false;
+        }
+        if msg.lParam.0 & REPEAT == 0 {
+            if let Some(effect) = r.session.switch_now() {
+                self.apply(effect);
+            }
+        }
+        true
+    }
+
+    /// Takes over the keyboard for the active window. False if that is not possible.
+    fn begin(&mut self, session: impl Fn(Rect, &Config) -> Session) -> bool {
         if self.running.is_some() {
-            return self.end();
+            self.end();
+            return false;
         }
         self.hide_message();
         self.opening = None;
-        let target = unsafe { GetForegroundWindow() };
-        let Ok(window) = window_rect(target) else { return };
+        let target = desktop::active();
+        let Ok(window) = window_rect(target) else { return false };
         if desktop::is_out_of_reach(target) {
             self.log("no hints: runs as administrator");
-            return self.message(target, "This app runs as administrator. Start wJump the same way");
+            self.message(target, "This app runs as administrator. Start wJump the same way");
+            return false;
         }
-        if let Err(e) = self.keyboard.capture() {
-            return self.log(&format!("keyboard hook failed: {e}"));
+        let c = &self.base;
+        let held: Vec<_> = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey]
+            .into_iter()
+            .flatten()
+            .map(|k| k.vk)
+            .collect();
+        if let Err(e) = self.keyboard.capture(&held) {
+            self.log(&format!("keyboard hook failed: {e}"));
+            return false;
         }
-        let session = Session::new(window);
+        if !self.base.apps.is_empty() {
+            let config = self.base.for_app(&desktop::app_name(target));
+            if config != self.config {
+                self.config = config;
+                self.overlay.set_look(&self.config);
+            }
+        }
+        let mut session = session(window, &self.config);
+        let last = self.last.as_ref().filter(|(w, _)| *w == target.0 as isize);
+        session.repeat = last.map(|(_, done)| done.clone());
         self.running = Some(Running { session, target, started: Instant::now(), badges: vec![], behind: vec![] });
-        self.request(find);
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
+        true
     }
 
     /// Asks the worker for targets; the session waits meanwhile.
@@ -283,7 +478,7 @@ impl App {
         if empty || self.running.is_some() || !desktop::is_active(o.target) {
             return;
         }
-        if let Err(e) = self.keyboard.capture() {
+        if let Err(e) = self.keyboard.capture(&[]) {
             return self.log(&format!("keyboard hook failed: {e}"));
         }
         let mut session = Session::new(o.window);
@@ -322,6 +517,9 @@ impl App {
 
     fn apply(&mut self, effect: Effect) {
         let Some(target) = self.running.as_ref().map(|r| r.target) else { return };
+        if let Some(done) = self.running.as_mut().and_then(|r| r.session.done.take()) {
+            self.last = Some((target.0 as isize, done));
+        }
         // Never log an item's name: it can be private.
         match effect {
             Effect::PlaceHints => self.place_hints(),
@@ -333,6 +531,9 @@ impl App {
                 self.message(target, why);
             }
             Effect::Click(action, at) => {
+                if self.running.as_ref().is_some_and(|r| r.session.several) {
+                    return self.click_and_go_on(action, at);
+                }
                 self.end();
                 let result = action::click(action, at);
                 self.log(&format!("{action:?} {result:?}"));
@@ -354,10 +555,122 @@ impl App {
             }
             Effect::ScrollVertical(n) => self.report("scroll", action::scroll(n, false)),
             Effect::ScrollHorizontal(n) => self.report("scroll", action::scroll(n, true)),
-            Effect::ReadText => {
+            Effect::ReadText => self.apply(Effect::Scan(Find::Text)),
+            Effect::Scan(find) => {
                 self.overlay.hide(); // or our own hints would be read
-                self.request(Find::Text);
+                self.request(find);
             }
+            Effect::ListWindows => self.list_windows(),
+            Effect::Window(command) => {
+                self.end();
+                let result = desktop::command(target, command);
+                self.log(&format!("{command:?} {result:?}"));
+                if let Ok(Some(why)) = result {
+                    self.message(target, why);
+                }
+            }
+            Effect::GoToDesktop(to) => {
+                self.end();
+                self.desktop_done(target, virtual_desktop::go(to));
+            }
+            Effect::TakeToDesktop(to) => {
+                self.end();
+                self.desktop_done(target, desktop::take_along(target, to));
+            }
+            Effect::AddDesktop => {
+                self.end();
+                self.report("new desktop", action::add_desktop());
+            }
+            Effect::CloseDesktop => {
+                self.end();
+                self.report("close desktop", action::close_desktop());
+            }
+            Effect::FocusWindow(window) => {
+                self.end();
+                let result = desktop::focus(HWND(window as _));
+                self.log(&format!("window {result:?}"));
+            }
+            Effect::SetMark(letter) => {
+                self.end();
+                self.marks.insert(letter, target.0 as isize);
+                self.log("marked");
+                self.message(target, &format!("Marked as {letter}"));
+            }
+            Effect::GoToMark(letter) => {
+                self.end();
+                match self.marks.get(&letter).map(|&w| HWND(w as _)).filter(|&w| desktop::exists(w)) {
+                    Some(window) => {
+                        let result = desktop::focus(window);
+                        self.log(&format!("mark {result:?}"));
+                    }
+                    None => self.message(target, &format!("No window is marked as {letter}")),
+                }
+            }
+            Effect::Copy(text) => {
+                self.end();
+                let result = action::copy(self.overlay.hwnd, &text);
+                self.log(&format!("copy {result:?}"));
+                self.message(target, if result.is_ok() { "Copied" } else { "The clipboard is in use, try again" });
+            }
+            Effect::SelectText(from, to) => {
+                self.end();
+                action::select(from, to);
+                self.log("select");
+            }
+            Effect::MoveMouse(x, y) => {
+                let (x, y) = (scale(target, x), scale(target, y));
+                self.report("mouse", action::move_by(x, y));
+            }
+            Effect::ClickHere(action) => {
+                self.let_go();
+                self.redraw();
+                self.report("mouse click", action::click_here(action));
+            }
+            Effect::ClickHereAndEnd => {
+                self.end();
+                self.report("mouse click", action::click_here(Action::Click));
+            }
+            Effect::ToggleHold => {
+                self.holding = !self.holding;
+                self.report("mouse hold", action::hold(self.holding));
+                self.redraw();
+            }
+        }
+    }
+
+    fn desktop_done(&mut self, target: HWND, result: Result<Option<&'static str>>) {
+        self.log(&format!("desktop {result:?}"));
+        match result {
+            Ok(None) => {}
+            Ok(Some(why)) => self.message(target, why),
+            Err(_) => self.message(target, "Windows didn't allow that"),
+        }
+    }
+
+    /// Clicks and keeps the keyboard, then shows the hints again.
+    fn click_and_go_on(&mut self, action: Action, at: (i32, i32)) {
+        self.overlay.hide();
+        if let Some(r) = &mut self.running {
+            r.session.wait_for(0);
+            r.started = Instant::now();
+        }
+        let result = action::click(action, at);
+        self.log(&format!("{action:?} {result:?}, going on"));
+        unsafe { SetTimer(Some(self.overlay.hwnd), AGAIN_TIMER, AGAIN_MS, None) };
+    }
+
+    fn again(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
+        self.watch(); // the click may have opened another window
+        if self.running.as_ref().is_some_and(|r| r.session.several) {
+            self.request(Find::Clickable);
+        }
+    }
+
+    /// Never leaves the mouse button pressed.
+    fn let_go(&mut self) {
+        if std::mem::take(&mut self.holding) {
+            self.report("mouse hold", action::hold(false));
         }
     }
 
@@ -371,7 +684,7 @@ impl App {
         let Some(r) = &mut self.running else { return };
         if let Mode::Hints { mode, .. } = &r.session.mode {
             let rects: Vec<_> = r.session.elements.iter().map(|e| e.rect).collect();
-            r.badges = self.overlay.layout(r.target, &rects, mode.labels(), self.config.font_size);
+            r.badges = self.overlay.layout(r.target, &rects, mode.labels());
         }
         self.redraw();
     }
@@ -379,7 +692,7 @@ impl App {
     fn redraw(&mut self) {
         let Some(r) = &self.running else { return };
         let (s, target) = (&r.session, r.target);
-        let (c, font) = (&self.config, self.config.font_size);
+        let c = &self.config;
         let items = match &s.mode {
             Mode::Scanning(..) => return,
             Mode::Hints { mode, .. } => {
@@ -387,7 +700,7 @@ impl App {
                     Action::Click => c.click_color,
                     Action::DoubleClick => c.double_color,
                     Action::RightClick => c.right_color,
-                    Action::Drag => c.drag_color,
+                    _ => c.drag_color,
                 };
                 let mut items = Vec::new();
                 if let Some(from) = mode.drag_from() {
@@ -399,7 +712,6 @@ impl App {
                     text: label.clone(),
                     typed: mode.typed().len(),
                     fill,
-                    ink: c.text_color,
                 }));
                 items
             }
@@ -409,38 +721,112 @@ impl App {
                 for (i, &m) in matches.iter().enumerate() {
                     if let Some(e) = s.elements.get(m) {
                         let thick = i == selected;
-                        items.push(Item::Outline { rect: e.rect, color: c.click_color, thick });
+                        items.push(Item::Outline { rect: e.rect, color: c.outline_color, thick });
                     }
                 }
-                let first = selected.saturating_sub(SEARCH_ROWS - 1);
+                let shown = c.bar_rows as usize;
+                let first = selected.saturating_sub(shown - 1);
                 let mut rows: Vec<_> = matches
                     .iter()
                     .enumerate()
                     .skip(first)
-                    .take(SEARCH_ROWS)
+                    .take(shown)
                     .map(|(i, &m)| Row {
                         text: s.item_name(m).to_string(),
                         selected: i == selected,
-                        dim: false,
+                        ..Default::default()
                     })
                     .collect();
                 let prompt = match (search.query(), matches.len()) {
+                    ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
                     ("", _) => "/  type a name, Enter to click".to_string(),
                     (q, 0) => format!("/{q}   (no match)"),
                     (q, n) => format!("/{q}   ({n})"),
                 };
-                rows.push(Row { text: prompt, selected: false, dim: search.query().is_empty() });
-                items.extend(self.overlay.panel(target, rows, 460));
+                // What is typed stays at the edge that doesn't move, and the list grows away from it.
+                let at = if c.bar_place == BarPlace::Bottom { rows.len() } else { 0 };
+                rows.insert(at, Row { text: prompt, dim: search.query().is_empty(), ..Default::default() });
+                items.extend(self.overlay.bar(target, rows));
                 items
             }
             Mode::Scroll(area) => {
-                let text = "Scroll:  J K  lines    D U  pages    G  top    Shift+G  end    Esc".to_string();
-                let mut items = vec![Item::Outline { rect: *area, color: c.click_color, thick: true }];
-                items.extend(self.overlay.panel(target, vec![Row { text, selected: false, dim: false }], 460));
+                let text = "Scroll:  J K  lines    D U  pages    G  top    Shift+G  end    Esc";
+                let mut items = vec![Item::Outline { rect: *area, color: c.outline_color, thick: true }];
+                items.extend(self.overlay.line(target, text));
                 items
             }
+            Mode::Leader(group) => {
+                let row = |(info, key): (&crate::commands::Info, char)| Row {
+                    key: key.to_string(),
+                    text: info.label.to_string(),
+                    ..Default::default()
+                };
+                let mut rows: Vec<_> = c.keys.group(*group).map(row).collect();
+                if *group == Group::Desktops {
+                    let all = Desktops::read();
+                    rows.extend((0..all.count().min(9)).map(|i| Row {
+                        key: (i + 1).to_string(),
+                        text: all.name(i),
+                        selected: i == all.current,
+                        dim: false,
+                    }));
+                    let text = "With Shift, a number takes this window along".into();
+                    rows.push(Row { text, dim: true, ..Default::default() });
+                }
+                rows.push(Row { key: "?".into(), text: "All keys".into(), ..Default::default() });
+                self.overlay.list(target, rows).into_iter().collect()
+            }
+            Mode::Help(_) => {
+                // Large letters would not fit on the screen.
+                const LARGEST: i32 = 14;
+                let small = Config { bar_font_size: c.bar_font_size.min(LARGEST), ..c.clone() };
+                self.overlay.set_look(&small);
+                let columns = help::columns(help::sections(c), 4).into_iter().map(|sections| {
+                    let mut rows = vec![];
+                    for s in sections {
+                        if !rows.is_empty() {
+                            rows.push(Row::default());
+                        }
+                        rows.push(Row { text: s.title, dim: true, ..Default::default() });
+                        rows.extend(s.rows.into_iter().map(|(key, text)| Row { key, text, ..Default::default() }));
+                    }
+                    rows
+                });
+                let drawn = self.overlay.sheet(target, columns.collect()).and_then(|i| self.overlay.draw(target, i));
+                self.overlay.set_look(&self.config);
+                self.report("help", drawn);
+                return;
+            }
+            Mode::Mark { set } => {
+                let ask = if *set { "Type a letter for this window" } else { "Type the letter of a window" };
+                let mut marks: Vec<_> = self.marks.iter().filter(|m| desktop::exists(HWND(*m.1 as _))).collect();
+                marks.sort();
+                let mut rows = vec![Row { text: ask.into(), dim: true, ..Default::default() }];
+                rows.extend(marks.into_iter().map(|(letter, &window)| Row {
+                    key: letter.to_string(),
+                    text: desktop::title(HWND(window as _)).chars().take(60).collect(),
+                    ..Default::default()
+                }));
+                self.overlay.list(target, rows).into_iter().collect()
+            }
+            Mode::Switch(switcher) => {
+                const SHOWN: usize = 20;
+                let first = switcher.selected.saturating_sub(SHOWN - 1);
+                let windows = switcher.windows.iter().enumerate().skip(first).take(SHOWN);
+                let rows = windows.map(|(i, w)| Row {
+                    key: w.letter.unwrap_or('-').to_string(),
+                    text: w.name.clone(),
+                    selected: i == switcher.selected,
+                    dim: false,
+                });
+                self.overlay.list(target, rows.collect()).into_iter().collect()
+            }
+            Mode::Mouse => {
+                let text = if self.holding { "Mouse:  the button is down   V  let go   Esc" } else { mouse::HELP };
+                self.overlay.line(target, text).into_iter().collect()
+            }
         };
-        if let Err(e) = self.overlay.draw(target, font, items) {
+        if let Err(e) = self.overlay.draw(target, items) {
             self.log(&format!("overlay failed: {e}"));
             self.end();
         }
@@ -460,6 +846,8 @@ impl App {
     }
 
     fn end(&mut self) {
+        self.let_go();
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;
         self.opening = None;
         self.overlay.hide();
@@ -487,6 +875,11 @@ impl App {
             let _ = writeln!(f, "{line}");
         }
     }
+}
+
+/// Called by Windows on our own thread, while it waits for messages.
+unsafe extern "system" fn active_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_ACTIVE, WPARAM(0), LPARAM(0));
 }
 
 fn register(id: i32, key: Hotkey) -> Result<()> {

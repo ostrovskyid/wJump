@@ -1,6 +1,7 @@
 //! Background threads that look for targets, so a hanging app can't block the keyboard.
 
-use crate::model::{dedup, Element, Find, Found};
+use crate::commands::{Command, COMMANDS};
+use crate::model::{dedup, Element, Find, Found, MenuItem, Run};
 use crate::opened::{self, Change};
 use crate::scanner::{window_rect, Scanner};
 use crate::{desktop, menus, ocr};
@@ -141,6 +142,23 @@ fn helper(done: Sender<Extra>) -> Sender<(u32, usize, isize)> {
     jobs
 }
 
+/// Everything that can be found by name without looking at the screen.
+fn palette(target: HWND, menus: bool) -> Vec<MenuItem> {
+    let windows = desktop::windows(target).into_iter();
+    let mut items: Vec<_> =
+        windows.map(|w| MenuItem { path: w.name(), run: Run::Window(w.hwnd.0 as isize) }).collect();
+    items.extend(desktop::windows_elsewhere().into_iter().map(|(w, place)| MenuItem {
+        path: format!("{}   on {place}", w.name()),
+        run: Run::Window(w.hwnd.0 as isize),
+    }));
+    let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Windows | Command::Desktops));
+    items.extend(useful.map(|i| MenuItem { path: i.label.into(), run: Run::Command(i.command) }));
+    if menus {
+        items.extend(menus::read(target));
+    }
+    items
+}
+
 fn find(
     scanner: &mut Scanner,
     req: &Request,
@@ -150,7 +168,10 @@ fn find(
     let target = HWND(req.target as _);
     match req.find {
         Find::ScrollAreas => return Ok(Found { elements: scanner.scroll_areas(target)?, menu: vec![] }),
-        Find::Text => return Ok(Found { elements: ocr::read(window_rect(target)?)?, menu: vec![] }),
+        Find::Inputs => return Ok(Found { elements: scanner.text_fields(target)?, menu: vec![] }),
+        Find::Text => return Ok(Found { elements: ocr::read(window_rect(target)?, false)?, menu: vec![] }),
+        Find::Words => return Ok(Found { elements: ocr::read(window_rect(target)?, true)?, menu: vec![] }),
+        Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus) }),
         Find::Clickable | Find::Opened => {}
     }
 
@@ -180,7 +201,7 @@ fn find(
     let mut active = active?;
     if active.is_empty() && menu.is_empty() && req.ocr_when_empty {
         // No text language installed is not worth failing the whole scan for.
-        active = window_rect(target).and_then(ocr::read).unwrap_or_default();
+        active = window_rect(target).and_then(|r| ocr::read(r, false)).unwrap_or_default();
     }
     // The active window comes first, so it gets the shortest labels.
     let mut elements = active;
