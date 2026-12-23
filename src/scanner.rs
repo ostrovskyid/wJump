@@ -7,7 +7,7 @@ use std::time::Instant;
 use windows::core::{Interface, Result, BOOL, BSTR, HRESULT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::Variant::{VARIANT, VT_BSTR};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -41,6 +41,9 @@ pub struct Scanner {
     history: HashMap<isize, History>,
     scrollable: IUIAutomationCondition,
     typable: IUIAutomationCondition,
+    link: IUIAutomationCondition,
+    /// Like `cache`, with the address of a link. Reading it costs time, so other scans leave it out.
+    link_cache: IUIAutomationCacheRequest,
 }
 
 /// From this many visible children on, each child is bulk-queried instead of walked into.
@@ -119,6 +122,13 @@ impl Scanner {
             let cache = new_cache()?;
             // Only cached values are read, so skip creating a live reference per element.
             cache.SetAutomationElementMode(AutomationElementMode_None)?;
+            let link = uia.CreateAndCondition(
+                &visible,
+                &is(UIA_ControlTypePropertyId, UIA_HyperlinkControlTypeId.0.into())?,
+            )?;
+            let link_cache = new_cache()?;
+            link_cache.AddProperty(UIA_ValueValuePropertyId)?;
+            link_cache.SetAutomationElementMode(AutomationElementMode_None)?;
             let scrollable = uia.CreateAndCondition(
                 &visible,
                 &uia.CreatePropertyCondition(
@@ -126,7 +136,8 @@ impl Scanner {
                     &VARIANT::from(true),
                 )?,
             )?;
-            Ok(Self { uia, condition, cache, visible, walk_cache, history: HashMap::new(), scrollable, typable })
+            let history = HashMap::new();
+            Ok(Self { uia, condition, cache, visible, walk_cache, history, scrollable, typable, link, link_cache })
         }
     }
 
@@ -163,6 +174,25 @@ impl Scanner {
             }
         }
         Ok(dedup(found))
+    }
+
+    /// Links that say where they go. That is their name here.
+    pub fn links(&self, hwnd: HWND) -> Result<Vec<Element>> {
+        let window = window_rect(hwnd)?;
+        let mut found = Vec::new();
+        unsafe {
+            let root = self.uia.ElementFromHandle(hwnd)?;
+            let all = root.FindAllBuildCache(TreeScope_Subtree, &self.link, &self.link_cache)?;
+            for i in 0..all.Length()? {
+                let link = all.GetElement(i)?;
+                let address = link.GetCachedPropertyValue(UIA_ValueValuePropertyId).map(|v| text_of(&v)).unwrap_or_default();
+                let link = read(&link, &window).filter(|_| !address.trim().is_empty());
+                found.extend(link.map(|e| Element { name: address, ..e }));
+            }
+        }
+        let mut found = dedup(found);
+        found.truncate(MAX_ELEMENTS);
+        Ok(found)
     }
 
     /// Where text can be typed, in `target` and what it has open.
@@ -272,6 +302,14 @@ const UNFOLDS: &[UIA_CONTROLTYPE_ID] =
 fn is_collapsed(e: &IUIAutomationElement) -> bool {
     let state = unsafe { e.GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId) };
     state.and_then(|v| i32::try_from(&v)).is_ok_and(|s| s == ExpandCollapseState_Collapsed.0)
+}
+
+/// Empty if it is not a text.
+fn text_of(v: &VARIANT) -> String {
+    unsafe {
+        let v = &v.Anonymous.Anonymous;
+        if v.vt == VT_BSTR { v.Anonymous.bstrVal.to_string() } else { String::new() }
+    }
 }
 
 fn cached_bool(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {

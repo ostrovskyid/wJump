@@ -6,7 +6,7 @@ A feature gets in only if it replaces reaching for the mouse. Speed comes before
 
 ## Where we are
 
-All stages are written. 104 unit tests, 26 checks of the settings window and the checks of
+All stages are written. 121 unit tests, 30 checks of the settings window and the checks of
 `tests/e2e.ps1` with real keys and clicks pass (2026-12-23).
 
 Items still marked "(written)" have not been tried on a real desktop yet.
@@ -20,7 +20,7 @@ Measured on 2026-12-23 (`--scan`, release build, warm runs):
 | File Explorer | 112 | ~190 ms |
 | VS Code | 153 | ~90 ms |
 
-The exe is about 560 KB. It uses about 18 MB of memory while running.
+The exe is about 950 KB. It uses about 18 MB of memory while running.
 
 Known gaps:
 - File Explorer, and the first scan of a long page, are too slow to feel instant.
@@ -180,13 +180,23 @@ Replaces Fluent Search. Raycast stays for apps, files and the clipboard.
 - [x] Browser tabs in the window search, also of minimized windows. Tried in Chrome (about 60 ms a window)
 - [ ] (written) The same in Edge and Firefox
 
+## 17. Fewer detours
+
+- [x] An item keeps its letters, also after a restart
+- [x] Fix text typed in the wrong keyboard layout: leader, `t`, or CapsLock + `t`
+- [x] Grid for places without hints: leader, `g`
+- [x] Copy the address of a link: leader, `l`
+- [x] Own sequences of keys, text and clicks after the leader key
+
+**Done when** the letters of the buttons used every day are known by heart.
+
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 
 ## Not planned
 
-Only if a real need shows up: custom key sequences that send shortcuts, scripting, macros, launching
-apps, searching files, clipboard history, Vim editing in every app.
+Only if a real need shows up: scripting, recording macros, launching apps, searching
+files, zoom, animations, statistics, clipboard history, Vim editing in every app.
 
 **Windows only for now** (decided 2026-12-23). No cross-platform layer until a second system is wanted.
 

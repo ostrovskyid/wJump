@@ -6,6 +6,13 @@ use crate::model::{Action, Place, Rect};
 /// `n` prefix-free labels, so a completed label is never the start of another one.
 /// Letters that come first in `alphabet` are used most.
 pub fn labels(n: usize, alphabet: &str) -> Vec<String> {
+    let mut all = leaves(n, alphabet);
+    all.truncate(n);
+    all
+}
+
+/// The smallest complete set of at least `n` such labels.
+pub fn leaves(n: usize, alphabet: &str) -> Vec<String> {
     let mut tree = vec![String::new()];
     let mut start = 0;
     while tree.len() - start < n || tree.len() == 1 {
@@ -13,7 +20,7 @@ pub fn labels(n: usize, alphabet: &str) -> Vec<String> {
         start += 1;
         tree.extend(alphabet.chars().map(|c| format!("{parent}{c}")));
     }
-    tree[start..].iter().take(n).cloned().collect()
+    tree.split_off(start)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,8 +44,8 @@ pub struct HintMode {
 }
 
 impl HintMode {
-    pub fn new(count: usize, alphabet: &str) -> Self {
-        Self { labels: labels(count, alphabet), typed: String::new(), action: Action::Click, drag_from: None }
+    pub fn new(labels: Vec<String>) -> Self {
+        Self { labels, typed: String::new(), action: Action::Click, drag_from: None }
     }
     pub fn start_with(mut self, action: Action) -> Self {
         self.action = action;
@@ -192,7 +199,7 @@ mod tests {
     #[test]
     fn every_label_selects_its_own_element() {
         for (i, l) in labels(300, ABC).iter().enumerate() {
-            let got = type_label(&mut HintMode::new(300, ABC), l, NONE);
+            let got = type_label(&mut HintMode::new(labels(300, ABC)), l, NONE);
             assert_eq!(got, Outcome::Run { index: i, action: Action::Click });
         }
     }
@@ -203,9 +210,9 @@ mod tests {
         let l = &labels(300, ABC)[0];
         let ctrl = Mods { ctrl: true, shift: false };
         let shift = Mods { ctrl: false, shift: true };
-        assert_eq!(type_label(&mut HintMode::new(300, ABC), l, ctrl), run(Action::DoubleClick));
-        assert_eq!(type_label(&mut HintMode::new(300, ABC), l, shift), run(Action::RightClick));
-        let mut m = HintMode::new(300, ABC);
+        assert_eq!(type_label(&mut HintMode::new(labels(300, ABC)), l, ctrl), run(Action::DoubleClick));
+        assert_eq!(type_label(&mut HintMode::new(labels(300, ABC)), l, shift), run(Action::RightClick));
+        let mut m = HintMode::new(labels(300, ABC));
         m.key(press(Key::Tab, NONE));
         assert_eq!(type_label(&mut m, l, NONE), run(Action::DoubleClick));
     }
@@ -213,7 +220,7 @@ mod tests {
     #[test]
     fn drag_needs_two_different_labels() {
         let l = labels(300, ABC);
-        let mut m = HintMode::new(300, ABC);
+        let mut m = HintMode::new(labels(300, ABC));
         (0..3).for_each(|_| assert_eq!(m.key(press(Key::Tab, NONE)), Outcome::Redraw));
         assert_eq!(m.action(), Action::Drag);
         assert_eq!(type_label(&mut m, &l[5], NONE), Outcome::Redraw);
@@ -223,7 +230,7 @@ mod tests {
 
     #[test]
     fn wrong_key_is_ignored_and_backspace_undoes() {
-        let mut m = HintMode::new(300, ABC);
+        let mut m = HintMode::new(labels(300, ABC));
         assert_eq!(m.key(press(Key::Letter('Z'), NONE)), Outcome::Ignore);
         let first = labels(300, ABC)[299].chars().next().unwrap();
         assert_eq!(m.key(press(Key::Letter(first), NONE)), Outcome::Redraw);

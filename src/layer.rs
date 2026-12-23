@@ -19,7 +19,7 @@ const NAMED: &[(&str, u16)] =
     &[("space", 0x39), ("backspace", 0x0E), ("tab", 0x0F), ("enter", 0x1C), ("rshift", RIGHT_SHIFT)];
 
 const DEFAULT: &str = "h=left j=down k=up l=right a=left s=down w=up d=right space=enter \
-    backspace=ctrl+backspace q=ctrl+w e=alt+f4 c=shift+f10 rshift=menu g=google \
+    backspace=ctrl+backspace q=ctrl+w e=alt+f4 c=shift+f10 rshift=menu g=google t=layout \
     1=f1 2=f2 3=f3 4=f4 5=f5 6=f6 7=f7 8=f8 9=f9 0=f10 -=f11 ==f12";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,8 @@ pub enum Action {
     Keys(Hotkey),
     /// Looks up the selected text.
     Google,
+    /// Fixes the selected text if it was typed in the wrong keyboard layout.
+    Layout,
 }
 
 impl Action {
@@ -67,7 +69,12 @@ impl Map {
             if map.iter().any(|m| m.0 == key) {
                 return Err(format!("\"{name}\" is used twice"));
             }
-            map.push((key, if action == "google" { Action::Google } else { Action::Keys(Hotkey::parse_any(action)?) }));
+            let action = match action {
+                "google" => Action::Google,
+                "layout" => Action::Layout,
+                keys => Action::Keys(Hotkey::parse_any(keys)?),
+            };
+            map.push((key, action));
         }
         Ok(Self(map))
     }
@@ -86,6 +93,7 @@ impl std::fmt::Display for Action {
         match self {
             Action::Keys(k) => k.fmt(f),
             Action::Google => f.write_str("google"),
+            Action::Layout => f.write_str("layout"),
         }
     }
 }
@@ -133,6 +141,7 @@ pub enum Step {
     Press(Hotkey),
     ToggleCapsLock,
     Google,
+    Layout,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -233,6 +242,7 @@ fn start(action: Action) -> Step {
         (_, Some(vk)) => Step::Down(vk),
         (Action::Keys(k), None) => Step::Press(k),
         (Action::Google, None) => Step::Google,
+        (Action::Layout, None) => Step::Layout,
     }
 }
 

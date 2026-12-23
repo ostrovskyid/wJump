@@ -1,7 +1,7 @@
 //! Low-level keyboard hook, installed only while hints are showing.
 //! It keeps focus in the target app, so open menus stay open.
 
-use crate::action::is_down;
+use crate::action::{is_down, OURS};
 use crate::input::{Key, Mods, Press};
 use crate::layer_hook;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -82,7 +82,10 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         let vk = VIRTUAL_KEY(kb.vkCode as u16);
         // Windows updates this only after the hook, so it still tells about the time before this event.
         let was_down = is_down(vk);
-        if !layer_hook::claims(kb) && swallow(vk, up, kb.flags.contains(LLKHF_ALTDOWN), was_down) {
+        // After the hints, keys we send are for the app, also while the user still holds the same key.
+        // While hints show they are for the hints: Esc and arrows of the CapsLock layer.
+        let for_app = kb.dwExtraInfo == OURS && !CAPTURING.load(Relaxed);
+        if !for_app && !layer_hook::claims(kb) && swallow(vk, up, kb.flags.contains(LLKHF_ALTDOWN), was_down) {
             return LRESULT(1);
         }
     }
@@ -138,7 +141,7 @@ pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
     let mods = Mods { ctrl: lparam.0 & 1 != 0, shift: lparam.0 & 2 != 0 };
     let altgr = lparam.0 & 8 != 0;
     let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(target, None)) };
-    let text = if mods.ctrl { None } else { typed_text(vk, mods.shift, altgr, layout) };
+    let text = if mods.ctrl { None } else { typed_text(vk, mods.shift, altgr, is_capslock_on(), layout) };
     let key = match vk {
         _ if altgr && text != Some('/') => Key::Other, // it counts for its character only
         VK_ESCAPE => Key::Escape,
@@ -160,8 +163,12 @@ pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
     Press { key, text, mods, repeat: lparam.0 & 4 != 0 }
 }
 
+fn is_capslock_on() -> bool {
+    unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 }
+}
+
 /// The character a key types in a keyboard layout.
-fn typed_text(vk: VIRTUAL_KEY, shift: bool, altgr: bool, layout: HKL) -> Option<char> {
+pub fn typed_text(vk: VIRTUAL_KEY, shift: bool, altgr: bool, capslock: bool, layout: HKL) -> Option<char> {
     /// Leaves the system's dead-key state alone.
     const NO_SIDE_EFFECTS: u32 = 4;
     unsafe {
@@ -173,7 +180,7 @@ fn typed_text(vk: VIRTUAL_KEY, shift: bool, altgr: bool, layout: HKL) -> Option<
             state[VK_CONTROL.0 as usize] = 0x80;
             state[VK_MENU.0 as usize] = 0x80;
         }
-        state[VK_CAPITAL.0 as usize] = (GetKeyState(VK_CAPITAL.0 as i32) & 1) as u8;
+        state[VK_CAPITAL.0 as usize] = capslock as u8;
         let scan = MapVirtualKeyExW(vk.0 as u32, MAPVK_VK_TO_VSC, Some(layout));
         let mut out = [0u16; 8];
         let n = ToUnicodeEx(vk.0 as u32, scan, &state, &mut out, NO_SIDE_EFFECTS, Some(layout));
@@ -197,7 +204,7 @@ mod tests {
                 let found = unsafe { VkKeyScanExW(c as u16, layout) };
                 if found != -1 && found >> 8 == ALTGR {
                     let vk = VIRTUAL_KEY(found as u16 & 0xFF);
-                    assert_eq!(typed_text(vk, false, true, layout), Some(c));
+                    assert_eq!(typed_text(vk, false, true, false, layout), Some(c));
                     println!("{layout:?} types {c} with AltGr");
                 }
             }

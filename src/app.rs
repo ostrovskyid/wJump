@@ -3,18 +3,21 @@
 use crate::commands::Group;
 use crate::config::{Config, Hotkey};
 use crate::keyboard::{self, Keyboard};
-use crate::model::{Action, BarPlace, Element, Find, Rect};
+use crate::letters::Letters;
+use crate::model::{Action, BarPlace, Element, Find, Found, Rect, Run};
 use crate::overlay::{scale, Item, Overlay, Row};
 use crate::scanner::window_rect;
-use crate::session::{Effect, Mode, Session};
 use crate::repeat::Done;
+use crate::retype::{self, MSG_NOT_FIXED};
+use crate::sequence::{pick, Pick, Sequence, Step};
+use crate::session::{Effect, Mode, Session};
 use crate::switcher::{self, Switcher};
 use crate::virtual_desktop::{self, Desktops};
 use crate::tabs::{Tabs, MSG_TABS};
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
-use crate::{action, desktop, files, help, layer_hook, menus, mouse, settings};
-use std::collections::HashMap;
+use crate::{action, desktop, files, grid, help, hints, layer_hook, menus, mouse, settings};
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -52,6 +55,27 @@ const AGAIN_TIMER: usize = 4;
 /// Time for a window to react to a click before its hints are shown again.
 const AGAIN_MS: u32 = 200;
 
+/// Letters are written to the file a moment after the hints are gone, not while a click is waiting.
+const SAVE_TIMER: usize = 5;
+const SAVE_MS: u32 = 300;
+const PLAY_TIMER: usize = 6;
+/// Between the steps of a sequence, so apps can keep up.
+const STEP_MS: u32 = 40;
+/// How long a sequence looks for an item, and the pause before each look.
+const FIND_TIMEOUT: Duration = Duration::from_secs(3);
+const FIND_MS: u32 = 100;
+
+/// One of the user's own sequences, while it runs.
+struct Playing {
+    /// What is left to do.
+    steps: VecDeque<Step>,
+    /// The scan for the next item to click, and its window.
+    scan: u32,
+    target: HWND,
+    /// Since when the item is being looked for.
+    looking: Option<Instant>,
+}
+
 /// What belongs to a session on the Windows side.
 struct Running {
     session: Session,
@@ -85,6 +109,9 @@ struct App {
     tabs: Tabs,
     running: Option<Running>,
     opening: Option<Opening>,
+    playing: Option<Playing>,
+    /// Which hint letters items had before.
+    hint_letters: Letters,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
     /// The active app is one where wJump is off, so our hotkeys are off too.
@@ -109,6 +136,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     let overlay = Overlay::new()?;
     let tray = Tray::new(overlay.hwnd)?;
     let mut app = App {
+        hint_letters: files::load_letters(&config_path),
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -120,6 +148,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         tabs: Tabs::start(unsafe { GetCurrentThreadId() }),
         running: None,
         opening: None,
+        playing: None,
         paused: false,
         off: false,
         active_hook: None,
@@ -141,6 +170,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         }
     }
     app.end();
+    app.save_letters();
     Ok(())
 }
 
@@ -161,6 +191,14 @@ impl App {
             WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SWITCH => self.start_switcher(),
             WM_HOTKEY => self.start(Find::Clickable),
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
+            WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
+            WM_TIMER if msg.wParam.0 == PLAY_TIMER => self.next_step(),
+            MSG_NOT_FIXED => {
+                self.log("layout: nothing to fix");
+                if let Some(why) = retype::PROBLEMS.get(msg.wParam.0) {
+                    self.message(desktop::active(), why);
+                }
+            }
             MSG_ACTIVE => self.active_changed(),
             MSG_SCANNED => self.scanned(),
             MSG_TABS => self.tabs_found(),
@@ -362,7 +400,10 @@ impl App {
     }
 
     fn start_leader(&mut self) {
-        if self.begin(|window, config| Session::leader(window, config.keys.clone())) {
+        if self.begin(|window, config| {
+            let own = config.sequences.iter().map(|s| s.key).collect();
+            Session::leader(window, config.keys.clone(), own)
+        }) {
             self.redraw();
         }
     }
@@ -420,6 +461,7 @@ impl App {
 
     /// Takes over the keyboard for the active window. False if that is not possible.
     fn begin(&mut self, session: impl Fn(Rect, &Config) -> Session) -> bool {
+        self.stop_playing();
         if self.running.is_some() {
             self.end();
             return false;
@@ -481,6 +523,7 @@ impl App {
             other_windows: self.config.other_windows,
             menus: self.config.menus_in_search,
             ocr_when_empty: self.config.ocr_when_empty,
+            sequences: self.config.sequences.iter().map(|s| s.name.clone()).collect(),
         });
     }
 
@@ -537,11 +580,20 @@ impl App {
             if find == Find::Opened {
                 self.opened(scan, found.as_ref().map_or(true, |f| f.elements.is_empty()));
             }
+            if self.playing.as_ref().is_some_and(|p| p.scan == scan) {
+                self.click_found(found.ok());
+                continue;
+            }
             let Some(r) = &mut self.running else { continue };
             let started = r.started;
             let scan_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let effects =
-                r.session.scanned(scan, find, found.ok(), &self.config.letters, self.config.scroll_step);
+            let (known, letters, target) = (&mut self.hint_letters, &self.config.letters, r.target);
+            let mut labels = |find, elements: &[Element]| match find {
+                // Text comes and goes, there is nothing to get used to.
+                Find::Text | Find::Words | Find::ScrollAreas => hints::labels(elements.len(), letters),
+                _ => known.assign(&desktop::app_name(target), find, elements, letters),
+            };
+            let effects = r.session.scanned(scan, find, found.ok(), &mut labels, self.config.scroll_step);
             let (count, menu) = (r.session.elements.len(), r.session.menu.len());
             for (i, effect) in effects.into_iter().enumerate() {
                 let shown = i == 0 && !matches!(effect, Effect::Fail(_));
@@ -590,7 +642,7 @@ impl App {
                 let result = menus::run(target, command);
                 self.log(&format!("menu {result:?}"));
             }
-            Effect::StartScroll(at) => {
+            Effect::PutMouse(at) => {
                 self.report("cursor", action::move_to(at));
                 self.redraw();
             }
@@ -664,6 +716,15 @@ impl App {
                 action::select(from, to);
                 self.log("select");
             }
+            Effect::FixLayout => {
+                self.end();
+                retype::fix_selection();
+                self.log("fix the layout");
+            }
+            Effect::Play(index) => {
+                self.end();
+                self.play(index);
+            }
             Effect::MoveMouse(x, y) => {
                 let (x, y) = (scale(target, x), scale(target, y));
                 self.report("mouse", action::move_by(x, y));
@@ -681,6 +742,109 @@ impl App {
                 self.holding = !self.holding;
                 self.report("mouse hold", action::hold(self.holding));
                 self.redraw();
+            }
+        }
+    }
+
+    // --- sequences ----------------------------------------------------------------------------
+
+    fn play(&mut self, index: usize) {
+        let Some(sequence) = self.config.sequences.get(index) else { return };
+        let steps = sequence.steps.iter().cloned().collect();
+        self.playing = Some(Playing { steps, scan: 0, target: HWND::default(), looking: None });
+        self.log("sequence");
+        self.next_step();
+    }
+
+    fn stop_playing(&mut self) {
+        self.playing = None;
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), PLAY_TIMER) };
+    }
+
+    fn next_step(&mut self) {
+        let Some(p) = &mut self.playing else { return };
+        let Some(step) = p.steps.front().cloned() else { return self.stop_playing() };
+        let mut pause = STEP_MS;
+        let result = match step {
+            Step::Keys(keys) => action::combination(keys),
+            Step::Type(text) => action::type_text(&text),
+            Step::Wait(ms) => {
+                pause = ms;
+                Ok(())
+            }
+            Step::Click(_) => {
+                let _ = unsafe { KillTimer(Some(self.overlay.hwnd), PLAY_TIMER) };
+                // Earlier steps may have opened another window.
+                let target = desktop::active();
+                p.scan = self.next_scan + 1;
+                p.target = target;
+                p.looking.get_or_insert_with(Instant::now);
+                return self.send(target, Find::Clickable, None);
+            }
+        };
+        p.steps.pop_front();
+        self.go_on(result, pause);
+    }
+
+    /// The window was scanned for the item that a sequence clicks next.
+    fn click_found(&mut self, found: Option<Found>) {
+        let Some(p) = &mut self.playing else { return };
+        let Some(Step::Click(name)) = p.steps.front() else { return };
+        let Found { elements, menu } = found.unwrap_or_default();
+        let names = elements.iter().map(|e| e.name.as_str()).chain(menu.iter().map(|m| m.path.as_str()));
+        let late = p.looking.is_some_and(|since| since.elapsed() > FIND_TIMEOUT);
+        let index = match pick(names, name) {
+            Pick::One(index) if desktop::is_active(p.target) => index,
+            Pick::Several if late => {
+                let why = format!("Stopped: several items are called \"{name}\"");
+                return self.give_up(&why);
+            }
+            _ if late => {
+                let why = format!("Stopped: there is no \"{name}\" here");
+                return self.give_up(&why);
+            }
+            // It may still have to appear.
+            _ => return self.play_after(FIND_MS),
+        };
+        let result = match elements.get(index) {
+            Some(e) => action::click(Action::Click, e.rect.center()),
+            None => match menu[index - elements.len()].run {
+                Run::Menu(id) => menus::run(p.target, id),
+                _ => Ok(()),
+            },
+        };
+        p.steps.pop_front();
+        p.looking = None;
+        self.go_on(result, STEP_MS);
+    }
+
+    fn go_on(&mut self, result: Result<()>, pause: u32) {
+        match result {
+            Ok(()) => self.play_after(pause),
+            Err(e) => {
+                self.log(&format!("sequence failed: {e}"));
+                self.give_up("Stopped: Windows didn't allow that");
+            }
+        }
+    }
+
+    fn play_after(&mut self, ms: u32) {
+        unsafe { SetTimer(Some(self.overlay.hwnd), PLAY_TIMER, ms, None) };
+    }
+
+    /// The name of the item is shown but not logged.
+    fn give_up(&mut self, why: &str) {
+        self.stop_playing();
+        self.log("sequence stopped");
+        self.message(desktop::active(), why);
+    }
+
+    fn save_letters(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), SAVE_TIMER) };
+        // While hints show, wait for `end`.
+        if self.running.is_none() && self.hint_letters.changed {
+            if let Err(e) = files::save_letters(&self.config_path, &mut self.hint_letters) {
+                self.log(&format!("letters: {e}"));
             }
         }
     }
@@ -762,6 +926,25 @@ impl App {
                 }));
                 items
             }
+            Mode::Grid(grid) => {
+                /// Smaller parts are not worth a line around them.
+                const SMALL: i32 = 8;
+                let cells = grid.cells();
+                let mut items = vec![];
+                if cells[0].width() >= SMALL && cells[0].height() >= SMALL {
+                    items.extend(cells.map(|rect| Item::Outline { rect, color: c.outline_color, thick: false }));
+                }
+                items.push(Item::Outline { rect: grid.area(), color: c.outline_color, thick: true });
+                let labels = grid::KEYS.map(String::from);
+                let badges = self.overlay.centered(target, &cells, &labels).unwrap_or_default();
+                let badge = |(rect, text)| Item::Badge { rect, text, typed: 0, fill: c.click_color };
+                items.extend(badges.into_iter().zip(labels).map(badge));
+                // It could cover the place that is looked for.
+                if grid.is_whole() {
+                    items.extend(self.overlay.line(target, grid::HELP));
+                }
+                items
+            }
             Mode::Search(search) => {
                 let mut items = Vec::new();
                 let (matches, selected) = (search.matches(), search.selected());
@@ -809,6 +992,10 @@ impl App {
                     ..Default::default()
                 };
                 let mut rows: Vec<_> = c.keys.group(*group).map(row).collect();
+                if *group == Group::Main {
+                    let own = |s: &Sequence| Row { key: s.key.into(), text: s.name.clone(), ..Default::default() };
+                    rows.extend(c.sequences.iter().map(own));
+                }
                 if *group == Group::Desktops {
                     let all = Desktops::read();
                     rows.extend((0..all.count().min(9)).map(|i| Row {
@@ -899,6 +1086,9 @@ impl App {
         self.opening = None;
         self.overlay.hide();
         self.keyboard.release();
+        if self.hint_letters.changed {
+            unsafe { SetTimer(Some(self.overlay.hwnd), SAVE_TIMER, SAVE_MS, None) };
+        }
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), WATCH_TIMER) };
     }
 

@@ -19,6 +19,7 @@ target\release\wjump.exe --log FILE       # run with a log (timings, actions)
 target\release\wjump.exe --scan HWND 5    # time 5 scans of a window
 target\release\wjump.exe --dump HWND      # list hint, name, type, position
 target\release\wjump.exe --inputs HWND    # text fields, with timing
+target\release\wjump.exe --links HWND     # addresses of links, with timing
 target\release\wjump.exe --menus HWND     # entries of closed classic menus
 target\release\wjump.exe --tabs HWND      # tabs of a browser window, with timing
 target\release\wjump.exe --ocr HWND       # text read from a window, with timing
@@ -45,6 +46,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 |---|---|
 | `src/model.rs` | `Element`, `Rect`, `Action`, dedup. No Windows code |
 | `src/hints.rs` | labels, key handling, badge placement. No Windows code |
+| `src/letters.rs` | remembers which letters an item had, by checksum. No Windows code |
 | `src/scanner.rs` | finds elements through UI Automation |
 | `src/strategy.rs` | picks full scan or skip-hidden scan per browser window. No Windows code |
 | `src/opened.rs` | which items appeared after a click that opened a menu. No Windows code |
@@ -52,11 +54,15 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/repeat.rs` | the last action, and finding its item again. No Windows code |
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
-| `src/arrange.rs`, `src/mouse.rs` | window geometry; keys of mouse mode. No Windows code |
+| `src/arrange.rs`, `src/mouse.rs`, `src/grid.rs` | window geometry; keys of mouse mode and of the grid. No Windows code |
+| `src/sequence.rs` | the user's own key sequences: parsing, and which item a name means. No Windows code |
+| `src/layouts.rs` | what a text would be in another keyboard layout. No Windows code |
+| `src/retype.rs` | fixes the selected text with it |
+| `src/clipboard.rs` | copies the selected text and puts the clipboard back |
 | `src/keyboard.rs` | keyboard hook, installed only while hints are showing |
 | `src/layer.rs` | the CapsLock layer: what keys do while it is held. No Windows code |
 | `src/layer_hook.rs` | its keyboard hook, on its own thread, only while the layer is on |
-| `src/google.rs` | looks up the selected text and puts the clipboard back |
+| `src/google.rs` | looks up the selected text |
 | `src/overlay.rs` | the window that draws the badges |
 | `src/input.rs` | what a key press is. No Windows code |
 | `src/search.rs`, `src/scroll.rs` | the search and scroll modes. No Windows code |
@@ -126,6 +132,15 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.
   Always ask for them by their exact id, so an unknown Windows version fails cleanly. Never guess ids.
 - **Mouse button:** everything that ends mouse mode goes through `end`, so the button is never left down.
+- **Letters:** a label must stay valid in `leaves(size)`, so the size changes in large steps and only when it
+  has to. Each kind of scan has a set of its own, or they would push each other out. Written to the file
+  after the hints are gone, never while a click is waiting. `--dump` prints the same labels.
+- **Link addresses** are read only for `Find::Links`, with a cache request of their own.
+- **Layout fix:** types the text over the selection instead of pasting it. With pasting, a slow app would get
+  the old clipboard, which can be a password.
+- **Sequences:** an item is clicked only if exactly one has the name. Never log a step.
+- **Keys we send** pass the hook for hints once those are gone, also while the user still holds that key. While
+  hints show they must not: the CapsLock layer sends Esc and arrows to them.
 - **Copying a selection** uses `Ctrl+Insert`; `Ctrl+C` would stop programs in a terminal.
 - **OCR:** hide the overlay first, or our own hints get read.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding

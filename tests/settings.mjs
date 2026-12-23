@@ -108,12 +108,12 @@ try {
   await set('hint_place', 'center'); await set('bar_place', 'top'); await set('hint_font', 'Verdana'); await set('bar_opacity', 80);
   check('the preview follows the form', await js(`(() => { const b = document.querySelector('#hint-preview b'), bar = document.getElementById('bar-preview'); return b.style.fontFamily.includes('Verdana') && b.style.top === '50%' && bar.style.opacity === '0.8' && bar.firstElementChild.className === 'query' })()`));
   await set('font_size', 20); await set('taskbar', false); await set('click_color', '#ff8800');
-  await set('key_hints', 'g'); await set('off_in', 'Game.exe, mstsc'); await set('layer_keys', 'h=left\n  x=ctrl+w'); await set('apps', '[chrome.exe]\nfont_size = 16');
+  await set('key_hints', 'e'); await set('off_in', 'Game.exe, mstsc'); await set('layer_keys', 'h=left\n  x=ctrl+w'); await set('apps', '[chrome.exe]\nfont_size = 16');
   const before = loads();
   await js(`document.getElementById('save').click()`);
   check('Save says so', await until(async () => await status() === 'Saved'), await status());
   const text = readFileSync(config, 'utf8');
-  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'layer = false', 'layer_keys = h=left x=ctrl+w', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL', 'bar_color = #1a1d27', 'hint_corners = 4', 'hint_place = center', 'bar_place = top', 'hint_font = Verdana', 'bar_opacity = 80', 'leader = ctrl+space', "switch_hotkey = ctrl+'", 'key_hints = g', 'key_repeat = .', 'key_center = c', 'key_take_left = H', 'key_snap_left = H', 'off_in = game, mstsc', '[chrome]'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
+  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'layer = false', 'layer_keys = h=left x=ctrl+w', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL', 'bar_color = #1a1d27', 'hint_corners = 4', 'hint_place = center', 'bar_place = top', 'hint_font = Verdana', 'bar_opacity = 80', 'leader = ctrl+space', "switch_hotkey = ctrl+'", 'key_hints = e', 'key_repeat = .', 'key_center = c', 'key_take_left = H', 'key_snap_left = H', 'off_in = game, mstsc', '[chrome]'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
   check('app rules stay apart from the general settings', await js(`document.getElementById('apps').value`) === '[chrome]\nfont_size = 16' && await js(`document.getElementById('font_size').value`) === '20', await js(`document.getElementById('apps').value`));
   check('the running app takes them over', await until(() => loads() > before));
 
@@ -122,14 +122,24 @@ try {
   await press('KeyS', 'і', 83, 0);
   check('a letter goes to its page in any keyboard layout', await shows() === 'Leader keys', await shows()); // letters are ASDF...
   await js(`document.getElementById('key_input').focus()`);
-  await press('KeyG', 'П', 71, 8);
-  check('a command key is pressed, not typed', await js(`document.getElementById('key_input').value`) === 'G');
-  await press('KeyG', 'п', 71, 0);
+  await press('KeyE', 'У', 69, 8);
+  check('a command key is pressed, not typed', await js(`document.getElementById('key_input').value`) === 'E');
+  await press('KeyE', 'у', 69, 0);
   check('a key used twice is shown at once', await js(`document.querySelectorAll('.clash').length`) === 2);
   await js(`document.getElementById('save').click()`);
   check('and is not saved', await until(async () => (await status()).includes('same key')) && readFileSync(config, 'utf8') === text, await status());
   await js(`document.getElementById('key_input').closest('.row').querySelector('.undo').click()`);
-  check('one setting goes back to its default', await js(`document.getElementById('key_input').value`) === 'i' && await js(`document.getElementById('key_hints').value`) === 'g');
+  check('one setting goes back to its default', await js(`document.getElementById('key_input').value`) === 'i' && await js(`document.getElementById('key_hints').value`) === 'e');
+  await js(`document.getElementById('add').click()`);
+  await press('KeyE', 'у', 69, 0);
+  check('a sequence with the key of a command is shown at once', await js(`document.querySelectorAll('.clash').length`) === 2);
+  await press('KeyN', 'Т', 78, 8);
+  await js(`(() => { const row = document.querySelector('.sequence'); row.querySelector('.name').value = 'New | note'; row.querySelector('.steps').value = 'ctrl+n type "a | b" hop'; refresh(); document.getElementById('save').click(); })()`);
+  check('a wrong step is explained', await until(async () => (await status()).startsWith('Your own keys: ') && (await status()).includes('hop')) && await shows() === 'Leader keys', await status());
+  await js(`document.querySelector('.steps').value = 'ctrl+n type "a | b"'; refresh(); document.getElementById('save').click()`);
+  check('a sequence is saved', await until(() => readFileSync(config, 'utf8').includes('sequence = N | New   note | ctrl+n type "a | b"')) && await js(`document.querySelectorAll('.sequence').length === 1 && document.getElementById('save').disabled`), readFileSync(config, 'utf8').match(/^sequence.*/m)?.[0]);
+  await js(`document.querySelector('.sequence button').click(); document.getElementById('save').click()`);
+  check('and removed again', await until(() => readFileSync(config, 'utf8') === text));
   await js(`document.querySelector('[data-board=q]').click(); document.getElementById('record').click()`);
   await press('KeyT', 'е', 84, 2);
   check('a CapsLock key is set on the drawn keyboard', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w q=ctrl+t', await js(`document.getElementById('layer_keys').value`));

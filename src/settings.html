@@ -53,6 +53,7 @@ kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-botto
 .commands{display:grid;grid-template-columns:1fr 1fr;padding:6px 0}
 .commands .row{border:0!important;min-height:44px;padding:4px 16px;gap:8px}
 .commands label{order:1}.commands .undo{order:2}
+.sequence{flex-wrap:wrap}.sequence>input{flex:1;min-width:160px}.sequence>.steps{flex:1 0 100%;font-family:Consolas,monospace}.sequence .clash{flex:1 0 100%}
 .cap{position:relative;flex:none}
 .cap input{width:58px;text-align:center;font:600 14px Consolas,monospace;text-transform:uppercase;border-bottom-width:3px;cursor:pointer;caret-color:transparent}
 .cap input:focus{border-color:var(--accent);color:var(--accent);outline:0}
@@ -125,6 +126,10 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 <article class="page" id="page-leader" data-title="Leader keys" hidden><h1>Leader keys</h1><p class="lead">Choose a key, then press a new one. Hold Shift for a second set of keys.</p>
 <section class="group"><h2>First key</h2><p class="path" id="path-main"></p><div class="card" id="main-keys">
 </div></section>
+<section class="group"><h2>Your own</h2><p class="path">One key does several things. Steps are keys such as ctrl+n, type "a text", click "a name" and wait 300 (milliseconds)</p><div class="card">
+  <div id="sequences"></div>
+  <div class="row"><div class="label" id="no-sequence">Nothing here yet<small>For example: ctrl+n wait 300 type "Hello"</small></div><button id="add">Add a sequence</button></div>
+</div></section>
 <section class="group"><h2>Windows</h2><p class="path" id="path-window"></p><div class="card" id="window-keys">
 </div></section>
 <section class="group"><h2>Desktops</h2><p class="path" id="path-desktop"></p><div class="card" id="desktop-keys">
@@ -158,7 +163,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><label for="layer">Use CapsLock as an extra key</label><input type="checkbox" id="layer"></div>
 </div></section>
 <section class="group"><h2>What keys do while CapsLock is held</h2><div class="card"><div class="row stack" data-words="capslock keyboard keys layer google arrows"><div id="board"></div><div id="edit"></div></div>
-  <details><summary>Edit as text</summary><div class="row stack"><label for="layer_keys">One entry for each key, such as q=ctrl+w. Write g=google to look up the selected text</label><textarea id="layer_keys" rows="6" spellcheck="false"></textarea></div></details></div></section>
+  <details><summary>Edit as text</summary><div class="row stack"><label for="layer_keys">One entry for each key, such as q=ctrl+w. Write g=google to look up the selected text and t=layout to fix one typed in the wrong layout</label><textarea id="layer_keys" rows="6" spellcheck="false"></textarea></div></details></div></section>
 </article>
 <article class="page" id="page-behavior" data-title="Behavior" hidden><h1>Behavior</h1><p class="lead">What gets hints, and what happens after a click.</p>
 <section class="group"><h2>Hints</h2><div class="card">
@@ -203,23 +208,42 @@ const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_ho
 const keys = {};
 // The same list as in commands.rs. A capital means with Shift.
 const commands = {
-  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_select','Select and copy text'],['key_hover','Move the mouse to an item'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_windows','Windows'],['key_desktops','Desktops'],['key_jump','Go to a marked window']],
+  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_link','Copy the address of a link'],['key_select','Select and copy text'],['key_hover','Move the mouse to an item'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_grid','Click anywhere with a grid'],['key_layout','Fix text typed in the wrong layout'],['key_windows','Windows'],['key_desktops','Desktops'],['key_jump','Go to a marked window']],
   'window-keys': [['key_focus_left','Window on the left'],['key_focus_down','Window below'],['key_focus_up','Window above'],['key_focus_right','Window on the right'],['key_snap_left','Left half'],['key_snap_right','Right half'],['key_top_left','Top left quarter'],['key_top_right','Top right quarter'],['key_bottom_left','Bottom left quarter'],['key_bottom_right','Bottom right quarter'],['key_left_third','Left third'],['key_middle_third','Middle third'],['key_right_third','Right third'],['key_center','Center'],['key_next_screen','To the other screen'],['key_maximize','Maximize or restore'],['key_minimize','Minimize'],['key_close','Close'],['key_mark','Mark with a letter']],
   'desktop-keys': [['key_desktop_left','Desktop on the left'],['key_desktop_right','Desktop on the right'],['key_take_left','Take the window to the left'],['key_take_right','Take the window to the right'],['key_add_desktop','New desktop'],['key_close_desktop','Close this desktop']],
 };
+// A field for one key, which is pressed instead of typed.
+function keyInput(props, allowed, why) {
+  const input = make('input', { type: 'text', maxLength: 1, autocomplete: 'off', spellcheck: false, ...props });
+  input.onfocus = () => input.select();
+  input.onkeydown = e => {
+    if (e.ctrlKey || e.altKey || e.metaKey || (e.key.length > 1 && !/^(Key|Quote|Slash|Period)/.test(e.code))) return;
+    e.preventDefault(); // by its place on the keyboard, so it works in every layout
+    const key = keyName(e.code);
+    if (!allowed.test(key)) return status(why, 'bad');
+    input.value = e.shiftKey && /[a-z]/.test(key) ? key.toUpperCase() : key;
+    input.dispatchEvent(new Event('input', { bubbles: true })); input.select();
+  };
+  return input;
+}
+// The user's own sequences: a key, a name and the steps.
+function addSequence(line = '') {
+  const [key = '', name = '', ...steps] = line.split('|').map((s, i) => i < 2 ? s.trim() : s);
+  const field = (className, value, label, placeholder) => make('input', { type: 'text', className, value, placeholder, ariaLabel: label, autocomplete: 'off', spellcheck: false });
+  const cap = keyInput({ value: key, ariaLabel: 'Key' }, /^[a-z]$/, 'Only letters can be used here');
+  const remove = make('button', { className: 'quiet', textContent: 'Remove' });
+  const row = make('div', { className: 'row sequence' }, make('span', { className: 'cap' }, cap),
+    field('name', name, 'Name', 'Name'), remove, field('steps', steps.join('|').trim(), 'Steps', 'ctrl+n wait 300 type "Hello"'));
+  row.dataset.words = 'sequence macro steps';
+  remove.onclick = () => { row.remove(); $('add').focus(); status(''); refresh(); };
+  $('sequences').append(row);
+  return cap;
+}
+const sequences = () => all('.sequence').map(row => ['.cap input', '.name', '.steps'].map((s, i) => { const v = row.querySelector(s).value.trim(); return i < 2 ? v.replaceAll('|', ' ') : v; }).join(' | '));
 for (const [box, list] of Object.entries(commands)) {
   $(box).classList.add('commands');
   for (const [id, name] of list) {
-    const input = make('input', { type: 'text', id, maxLength: 1, autocomplete: 'off', spellcheck: false });
-    input.onfocus = () => input.select();
-    input.onkeydown = e => {
-      if (e.ctrlKey || e.altKey || e.metaKey || (e.key.length > 1 && !/^(Key|Quote|Slash|Period)/.test(e.code))) return;
-      e.preventDefault(); // by its place on the keyboard, so it works in every layout
-      const key = keyName(e.code);
-      if (!/^[a-z'/.]$/.test(key)) return status("Only letters, ' / and the period can be used here", 'bad');
-      input.value = e.shiftKey && /[a-z]/.test(key) ? key.toUpperCase() : key;
-      input.dispatchEvent(new Event('input', { bubbles: true })); input.select();
-    };
+    const input = keyInput({ id }, /^[a-z'/.]$/, "Only letters, ' / and the period can be used here");
     const label = make('label', { htmlFor: id }, name);
     $(box).append(make('div', { className: 'row' }, make('span', { className: 'cap' }, input), label)); order.push(id);
   }
@@ -234,7 +258,7 @@ const pretty = k => !k || k === 'none' ? 'Off' : k.split('+').map(title).join(' 
 const value = id => id in keys ? keys[id] : $(id).type === 'checkbox' ? $(id).checked : $(id).value.trim().replace(/\s+/g, ' ');
 const put = (id, v) => { if (isHotkey(id)) keys[id] = v; else if ($(id)?.type === 'checkbox') $(id).checked = v === 'true'; else if ($(id)) $(id).value = v; };
 const isHotkey = id => id.endsWith('hotkey') || id === 'leader';
-const text = () => order.map(id => `${id} = ${value(id)}`).join('\n') + '\n' + $('apps').value.trim();
+const text = () => [...order.map(id => `${id} = ${value(id)}`), ...sequences().map(s => 'sequence = ' + s)].join('\n') + '\n' + $('apps').value.trim();
 const changed = id => id in defaults && String(value(id)).toLowerCase() !== defaults[id].toLowerCase()
   || id.startsWith('key_') && id in defaults && value(id) !== defaults[id]; // there a capital means Shift
 
@@ -285,12 +309,14 @@ for (const row of all('.row')) {
 function checkKeys() {
   for (const box of Object.keys(commands)) {
     const seen = {};
-    for (const input of all('input', $(box))) (seen[input.value] ??= []).push(input);
-    for (const input of all('input', $(box))) {
-      const row = input.closest('.row'), label = row.querySelector('label'), other = seen[input.value].find(i => i !== input);
+    const inputs = [...all('input', $(box)), ...(box === 'main-keys' ? all('#sequences .cap input') : [])];
+    const nameOf = input => { const row = input.closest('.row'); return row.querySelector('label')?.firstChild.textContent ?? row.querySelector('.name').value; };
+    for (const input of inputs) if (input.value) (seen[input.value] ??= []).push(input);
+    for (const input of inputs) {
+      const row = input.closest('.row'), label = row.querySelector('label') ?? row, other = seen[input.value]?.find(i => i !== input);
       input.parentNode.classList.toggle('shift', /[A-Z]/.test(input.value));
       row.classList.toggle('wrong', !!other); label.querySelector('.clash')?.remove();
-      if (other) label.append(make('small', { className: 'clash', textContent: `Same key as "${other.closest('.row').querySelector('label').firstChild.textContent}"` }));
+      if (other) label.append(make('small', { className: 'clash', textContent: `Same key as "${nameOf(other)}"` }));
     }
   }
   const cap = k => make('kbd', { textContent: k }), leader = keys.leader === 'none' ? null : pretty(keys.leader);
@@ -306,7 +332,7 @@ function refresh() {
     const usual = ids.length === 1 && defaults[ids[0]]?.length < 20 ? `: ${isHotkey(ids[0]) ? pretty(defaults[ids[0]]) : { true: 'on', false: 'off' }[defaults[ids[0]]] ?? defaults[ids[0]]}` : '';
     b.title = 'Back to default' + usual; b.setAttribute('aria-label', `${name}: back to default${usual}`);
   }
-  preview(); checkKeys(); drawBoard();
+  preview(); checkKeys(); drawBoard(); $('no-sequence').style.visibility = all('.sequence').length ? 'hidden' : '';
   const dirty = text() !== saved;
   $('save').disabled = $('discard').disabled = !dirty; send('dirty', dirty ? '1' : '0');
   if (!note) $('status').textContent = dirty ? 'Unsaved changes' : '';
@@ -323,6 +349,8 @@ function fill(config) {
   const at = config.search(/^\[/m), general = at < 0 ? config : config.slice(0, at);
   $('apps').value = at < 0 ? '' : config.slice(at).trim();
   for (const [id, v] of Object.entries(read(general))) put(id, v);
+  $('sequences').replaceChildren();
+  for (const [, line] of general.matchAll(/^sequence\s*=(.*)$/gm)) addSequence(line);
 }
 // click, double, right, drag, hint text, border, match outline, bar, bar text, selected, hint corners, bar corners
 const themes = {
@@ -351,7 +379,8 @@ const names = { backspace: 'Backspace', tab: 'Tab', enter: 'Enter', rshift: 'Rig
 const short = { left: '\u2190', right: '\u2192', up: '\u2191', down: '\u2193', backspace: 'Bksp', enter: 'Enter', delete: 'Del', pageup: 'PgUp', pagedown: 'PgDn' };
 let chosen = null;
 const entries = () => $('layer_keys').value.toLowerCase().split(/\s+/).filter(Boolean).map(p => { const at = p.indexOf('=', 1); return at < 0 ? [p, null] : [p.slice(0, at), p.slice(at + 1)]; });
-const meaning = action => action === 'google' ? 'Google the selected text' : pretty(action);
+const special = { google: 'Google the selected text', layout: 'Fix the layout of the selected text' };
+const meaning = action => special[action] ?? pretty(action);
 function assign(action) {
   const rest = entries(), at = rest.findIndex(e => e[0] === chosen);
   if (at >= 0) rest.splice(at, 1, ...(action ? [[chosen, action]] : [])); else if (action) rest.push([chosen, action]);
@@ -364,11 +393,12 @@ for (const [key, width, name, kind] of board.flat()) {
   else if (!name) e.style.visibility = 'hidden';
   e.style.gridColumn = 'span ' + width; $('board').append(e);
 }
-const record = make('button', { id: 'record', textContent: 'Press new keys' }), google = make('button', { textContent: 'Google' }), clear = make('button', { textContent: 'Clear', className: 'quiet' }), says = make('p');
+const record = make('button', { id: 'record', textContent: 'Press new keys' }), google = make('button', { textContent: 'Google' }), fix = make('button', { textContent: 'Fix layout' }), clear = make('button', { textContent: 'Clear', className: 'quiet' }), says = make('p');
 google.title = 'Look up the selected text in your browser';
+fix.title = 'Correct selected text that was typed in the wrong keyboard layout'; fix.onclick = () => assign('layout');
 record.onclick = () => start(record); record.onblur = () => stop();
 google.onclick = () => assign('google'); clear.onclick = () => assign(null);
-$('edit').append(says, record, google, clear);
+$('edit').append(says, record, google, fix, clear);
 function drawBoard() {
   const map = Object.fromEntries(entries());
   for (const b of all('[data-board]')) {
@@ -378,7 +408,7 @@ function drawBoard() {
     b.title = action ? `${name}: ${meaning(action)}` : name; b.setAttribute('aria-label', b.title);
     b.replaceChildren(...(action ? [name === 'Right Shift' ? 'Shift' : name, make('strong', { textContent: shown })] : [name === 'Right Shift' ? 'Shift' : name]));
   }
-  for (const b of [record, google, clear]) b.hidden = !chosen;
+  for (const b of [record, google, fix, clear]) b.hidden = !chosen;
   clear.disabled = !map[chosen];
   if (record !== recording) record.textContent = 'Press new keys';
   if (!chosen) says.textContent = 'Choose a key to change what it does';
@@ -433,8 +463,8 @@ function showPages() {
   }
   $('nothing').hidden = any; $('nothing').textContent = `No setting matches "${$('find').value.trim()}"`;
 }
-const control = id => order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
-const labelOf = id => id === 'layer_keys' ? 'CapsLock keys' : control(id)?.closest('.row').querySelector('label,.label').firstChild.textContent;
+const control = id => id === 'sequence' ? document.querySelector('#sequences .wrong input') ?? all('.sequence input')[0] ?? $('add') : order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
+const labelOf = id => id === 'layer_keys' ? 'CapsLock keys' : id === 'sequence' ? 'Your own keys' : control(id)?.closest('.row').querySelector('label,.label').firstChild.textContent;
 function reveal(id) {
   const e = control(id); if (!e) return;
   go(e.closest('.page')); const details = e.closest('details'); if (details) details.open = true;
@@ -461,6 +491,7 @@ addEventListener('keydown', e => {
 });
 
 document.addEventListener('input', () => { status(''); refresh(); });
+$('add').onclick = () => { const cap = addSequence(); status(''); refresh(); cap.focus(); };
 $('save').onclick = () => { saving = true; send('save', text()); };
 $('discard').onclick = () => { fill(loaded); status(''); refresh(); };
 $('export').onclick = () => send('export', text());
@@ -475,7 +506,7 @@ window.chrome?.webview?.addEventListener('message', e => {
   if (kind === 'fill') { fill(body); refresh(); }
   if (kind === 'good' || kind === 'bad' || kind === 'info') status(kind === 'bad' ? body.replace(/^\w+(?=: )/gm, id => labelOf(id) ?? id) : body, kind);
   // Go to the setting that kept it from being saved.
-  if (kind === 'bad' && saving) reveal(document.querySelector('.wrong input')?.id ?? body.split(':')[0]);
+  if (kind === 'bad' && saving) reveal(document.querySelector('.wrong input')?.id || body.split(':')[0]);
   if (kind === 'bad' || kind === 'saved') saving = false;
 });
 showPages(); current.link.focus();

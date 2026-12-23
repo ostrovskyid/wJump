@@ -80,6 +80,8 @@ pub enum Run {
     /// Go to a tab in this window. The number counts through the last search for tabs.
     Tab { window: isize, index: usize },
     Command(Command),
+    /// One of the user's own sequences.
+    Sequence(usize),
 }
 
 /// Where a hint sits on its item.
@@ -110,6 +112,8 @@ pub enum Find {
     Words,
     /// Where text can be typed.
     Inputs,
+    /// Links, with their address as the name.
+    Links,
     /// Open windows, wJump's own commands and closed menus, by name.
     Palette,
     /// The entries of closed classic menus, to repeat one.

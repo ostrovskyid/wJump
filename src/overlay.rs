@@ -110,6 +110,17 @@ impl Overlay {
         place_badges(targets, &sizes, area, place)
     }
 
+    /// The same, but in the middle of each target. None if one of them is too small for that.
+    pub fn centered(&self, target: HWND, targets: &[Rect], labels: &[String]) -> Option<Vec<Rect>> {
+        let sizes = self.measure(target, labels);
+        let fits = |(t, &(w, h)): (&Rect, &(i32, i32))| {
+            let ((x, y), (left, top)) = (t.center(), (w / 2, h / 2));
+            let room = t.width() > 2 * w && t.height() > h + h / 2;
+            room.then(|| Rect::new(x - left, y - top, x - left + w, y - top + h))
+        };
+        targets.iter().zip(&sizes).map(fits).collect()
+    }
+
     fn measure(&self, target: HWND, texts: &[String]) -> Vec<(i32, i32)> {
         prepare_fonts(target);
         SCENE.with_borrow(|s| unsafe {

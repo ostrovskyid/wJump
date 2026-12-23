@@ -1,6 +1,7 @@
 //! Where settings live, and the "start with Windows" entry.
 
 use crate::config::Config;
+use crate::letters::Letters;
 use std::io;
 use std::path::{Path, PathBuf};
 use windows::core::{w, Result, HSTRING, PCWSTR};
@@ -37,13 +38,30 @@ pub fn load(path: &Path) -> (Config, Vec<String>) {
     read(path).unwrap_or_else(|e| (Config::default(), vec![format!("{}: {e}", path.display())]))
 }
 
-/// Writes to a temporary file first, so a crash can't leave half a config.
+/// Which hint letters items had. Next to the settings, so another settings file has its own.
+fn letters(config: &Path) -> PathBuf {
+    config.with_extension("letters")
+}
+
+pub fn load_letters(config: &Path) -> Letters {
+    Letters::parse(&std::fs::read_to_string(letters(config)).unwrap_or_default())
+}
+
+pub fn save_letters(config: &Path, known: &mut Letters) -> io::Result<()> {
+    write(&letters(config), &known.saved())
+}
+
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    write(path, &config.to_string())
+}
+
+/// Writes to a temporary file first, so a crash can't leave half a file.
+fn write(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, config.to_string())?;
+    let temporary = path.with_added_extension("tmp");
+    std::fs::write(&temporary, text)?;
     std::fs::rename(temporary, path)
 }
 

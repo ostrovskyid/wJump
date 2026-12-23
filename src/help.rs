@@ -77,7 +77,15 @@ pub fn sections(c: &Config) -> Vec<Section> {
                 ("v", "Hold the button, let go"),
             ],
         ),
+        section(
+            "Grid",
+            &[("q w e a s d z x c", "Zoom in"), ("Space", "Click"), ("m", "Go on with the mouse")],
+        ),
     ];
+    let own = c.sequences.iter().map(|s| (s.key.to_string(), s.name.clone()));
+    if !c.sequences.is_empty() {
+        all.push(Section { title: "Leader: your sequences".into(), rows: own.collect() });
+    }
     if c.layer {
         all.push(layer(&c.layer_keys));
     }
@@ -91,6 +99,7 @@ fn layer(map: &Map) -> Section {
     for (key, action) in map.iter() {
         let text = match action {
             Action::Google => "Google the selection".into(),
+            Action::Layout => "Fix the layout of the selection".into(),
             Action::Keys(k) => shown(k),
         };
         if matches!(action, Action::Keys(k) if (0x70..=0x87).contains(&k.vk) && text.len() <= 3) {
@@ -154,13 +163,13 @@ mod tests {
 
     #[test]
     fn every_command_is_there_with_the_key_that_is_set() {
-        let (c, _) = Config::parse("key_hints = g\nkey_windows = q\nscroll_hotkey = none");
+        let (c, _) = Config::parse("key_hints = e\nkey_windows = q\nscroll_hotkey = none");
         let all = sections(&c);
         let rows: Vec<_> = all.iter().flat_map(|s| &s.rows).collect();
         for i in COMMANDS {
             assert!(rows.iter().any(|r| r.1 == i.label), "{}", i.label);
         }
-        assert!(rows.contains(&&("g".to_string(), "Click with a hint".to_string())));
+        assert!(rows.contains(&&("e".to_string(), "Click with a hint".to_string())));
         assert!(all.iter().any(|s| s.title == "Leader, q: windows"));
         assert_eq!(all[0].rows.len(), 3, "a hotkey that is off is left out");
         assert_eq!(all[0].rows[1].0, "Ctrl+Space");

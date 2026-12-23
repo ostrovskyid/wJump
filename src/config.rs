@@ -1,9 +1,10 @@
 //! Settings and their file format: `name = value` lines. Pure logic, no Windows calls.
 //! The settings window, the config file and import/export all use this one format.
 
-use crate::commands::Keys;
+use crate::commands::{Group, Keys};
 use crate::layer;
 use crate::model::{BarPlace, Place};
+use crate::sequence::Sequence;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,7 @@ pub struct Config {
     pub leader: Option<Hotkey>,
     pub switch_hotkey: Option<Hotkey>,
     pub keys: Keys,
+    pub sequences: Vec<Sequence>,
     pub letters: String,
     pub font_size: i32,
     pub click_color: u32,
@@ -98,6 +100,7 @@ impl Default for Config {
             leader: Some(Hotkey { vk: VK_SPACE, ..key(false) }),
             switch_hotkey: Some(Hotkey { vk: VK_QUOTE, ..key(false) }),
             keys: Keys::default(),
+            sequences: vec![],
             letters: "SADFJKLEWCMPGH".into(),
             font_size: 13,
             click_color: 0xFFDD57,
@@ -303,6 +306,12 @@ impl Config {
                 }
                 continue;
             }
+            // In an app's rules this is how to have another one there.
+            let taken = |s: Sequence| c.sequences.iter().any(|o| o.key == s.key).then_some(s.key);
+            if let Some(key) = Sequence::parse(value).ok().filter(|_| name == "sequence").and_then(taken) {
+                problems.push(format!("sequence: two of them have the key {key}"));
+                continue;
+            }
             if let Err(why) = c.set(name, value) {
                 problems.push(format!("{name}: {why}"));
             }
@@ -331,7 +340,23 @@ impl Config {
             problems.push(format!("\"{}\" and \"{}\" have the same key", a.label, b.label));
             c.keys = Keys::default();
         }
+        if let Some((s, label)) = c.sequence_clash() {
+            problems.push(format!("sequence: \"{}\" and \"{label}\" have the same key", s.name));
+        }
+        c.drop_clashing_sequences();
         (c, problems)
+    }
+
+    /// A sequence with the key of a command, and that command.
+    fn sequence_clash(&self) -> Option<(&Sequence, &'static str)> {
+        let command = |s: &Sequence| self.keys.group(Group::Main).find(|(_, k)| *k == s.key).map(|(i, _)| i.label);
+        self.sequences.iter().find_map(|s| Some((s, command(s)?)))
+    }
+
+    fn drop_clashing_sequences(&mut self) {
+        while let Some(key) = self.sequence_clash().map(|(s, _)| s.key) {
+            self.sequences.retain(|s| s.key != key);
+        }
     }
 
     /// The settings to use in an app.
@@ -343,6 +368,7 @@ impl Config {
         if c.keys.clash().is_some() {
             c.keys = self.keys.clone();
         }
+        c.drop_clashing_sequences();
         c
     }
 
@@ -358,6 +384,13 @@ impl Config {
             "leader" => self.leader = Some(Hotkey::parse(v)?),
             "switch_hotkey" if v.is_empty() || v == "none" => self.switch_hotkey = None,
             "switch_hotkey" => self.switch_hotkey = Some(Hotkey::parse(v)?),
+            "sequence" => {
+                let new = Sequence::parse(v)?;
+                match self.sequences.iter_mut().find(|s| s.key == new.key) {
+                    Some(old) => *old = new,
+                    None => self.sequences.push(new),
+                }
+            }
             "off_in" => {
                 let names = v.split(',').filter(|n| !n.trim().is_empty());
                 self.off_in = names.map(parse_app).collect::<Result<_, _>>()?;
@@ -412,6 +445,7 @@ impl std::fmt::Display for Config {
         for (info, key) in self.keys.iter() {
             writeln!(f, "{} = {key}", info.setting)?;
         }
+        self.sequences.iter().try_for_each(|s| writeln!(f, "sequence = {s}"))?;
         writeln!(f)?;
         writeln!(f, "letters = {}\nfont_size = {}", self.letters, self.font_size)?;
         writeln!(f, "click_color = #{:06X}\ndouble_color = #{:06X}", self.click_color, self.double_color)?;
@@ -478,7 +512,7 @@ mod tests {
 
     #[test]
     fn an_app_can_have_its_own_settings() {
-        let text = "font_size = 15\noff_in = Game.exe, mstsc\n[Chrome.exe]\nletters = asdf\nfont_size = 20\n[code]\nkey_hints = g";
+        let text = "font_size = 15\noff_in = Game.exe, mstsc\n[Chrome.exe]\nletters = asdf\nfont_size = 20\n[code]\nkey_hints = e";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(c.off_in, ["game", "mstsc"]);
@@ -513,11 +547,25 @@ mod tests {
 
     #[test]
     fn keys_after_the_leader_can_be_changed_but_not_doubled() {
-        let (c, problems) = Config::parse("leader = alt+space\nkey_hints = g\nkey_snap_left = z");
+        let (c, problems) = Config::parse("leader = alt+space\nkey_hints = e\nkey_snap_left = z");
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("key_hints = p\nleader = ctrl+;");
         assert_eq!((c.keys, c.leader, problems.len()), (Keys::default(), None, 2));
+    }
+
+    #[test]
+    fn sequences_can_be_added_also_for_one_app() {
+        let text = "sequence = N | Note | ctrl+n type \"a = b\"\nsequence = x | Undo | ctrl+z\n[code]\nsequence = x | Undo twice | ctrl+z ctrl+z\nkey_hints = N";
+        let (c, problems) = Config::parse(text);
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(Config::parse(&c.to_string()), (c.clone(), vec![]));
+        let names = |c: &Config| c.sequences.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&c), ["Note", "Undo"]);
+        assert_eq!(names(&c.for_app("code")), ["Undo twice"], "N is a command there");
+        let (c, problems) = Config::parse("sequence = f | A | enter\nsequence = N | B | tab\nsequence = N | C | esc\nsequence = x | D | hop");
+        assert_eq!((names(&c), problems.len()), (vec!["B".to_string()], 3), "{problems:?}");
+        assert!(problems.iter().all(|p| p.starts_with("sequence: ")));
     }
 
     #[test]

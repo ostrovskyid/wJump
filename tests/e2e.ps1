@@ -13,9 +13,11 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, int[] r);
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
+[void][W.U]::SetProcessDPIAware() # or places would be in other units than those of wJump
 $dir = Join-Path ([IO.Path]::GetTempPath()) "wjump-e2e-$PID"
 [void](New-Item -ItemType Directory $dir)
 $events = "$dir\events.txt"; $log = "$dir\wjump.log"; $config = "$dir\config.ini"
@@ -52,6 +54,7 @@ function Reload($text) {
     [void](WaitFor { @(Lines $log | Where-Object { $_ -eq 'settings loaded' }).Count -gt $n })
 }
 function LabelOf($name) {
+    Start-Sleep -Milliseconds 350 # wJump writes the letters it gave to a file a moment after closing
     # Retries because a window or menu needs a moment to expose its elements after opening.
     $sw = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -249,6 +252,42 @@ try {
     Reload "taskbar = false`nocr_when_empty = false"
     LeaderHints 'i'; Start-Sleep -Milliseconds 100; Caps 'M'; TypeText 'k'; [void](WaitFor { (LastText) -like '*k*' } 1500)
     Check 'the layer can be turned off' ((LastText) -like '*k*' -and ((LastText) -replace '[^z]').Length -eq 1)
+    $saved = Get-Content -Raw "$dir\config.letters"
+    Check 'the letters of items are kept, but not their names' ($saved -match '(?m)^\[pwsh Clickable\]' -and $saved -notmatch 'Alpha')
+
+    # Finds Alpha with the grid: the cell its middle is in, a few times.
+    $row = @(& $Exe --config $config --dump $hwnd | ForEach-Object { $_ }) -match "`tAlpha`t"
+    $a = [int[]]([regex]::Matches("$row".Split("`t")[3], '-?\d+').Value); $at = (($a[0] + $a[2]) / 2), (($a[1] + $a[3]) / 2)
+    $r = [int[]]::new(4); [void][W.U]::GetWindowRect($hwnd, $r); $area = [double[]]$r; $path = ''
+    foreach ($i in 1..3) {
+        $w = ($area[2] - $area[0]) / 3; $h = ($area[3] - $area[1]) / 3
+        $x = [Math]::Floor(($at[0] - $area[0]) / $w); $y = [Math]::Floor(($at[1] - $area[1]) / $h)
+        $path += 'qweasdzxc'[$y * 3 + $x]
+        $area = ($area[0] + $x * $w), ($area[1] + $y * $h), ($area[0] + ($x + 1) * $w), ($area[1] + ($y + 1) * $h)
+    }
+    $n = Count 'click:Alpha'; Leader "g$path"; Start-Sleep -Milliseconds 60; Tap $SPACE
+    Check 'leader, g clicks a place through the grid' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+
+    Reload "taskbar = false`nocr_when_empty = false`nsequence = N | Test | click `"Alpha`" click `"Editor`" ctrl+a type `"Ґanok 1`" wait 50 shift+home`nsequence = q | Nothing | click `"Nowhere`" type `"never`""
+    $n = Count 'click:Alpha'; Leader 'N'
+    Check 'a sequence clicks by name, presses keys and types' (WaitFor { (Count 'click:Alpha') -eq $n + 1 -and (LastText) -eq 'text:Ґanok 1' } 4000)
+    Leader 'q'
+    Check 'a sequence stops when an item is missing' ((WaitFor { (Lines $log) -contains 'sequence stopped' } 5000) -and (LastText) -notlike '*never*')
+    Reload "taskbar = false`nocr_when_empty = false"
+
+    $ukrainian = @((Get-WinUserLanguageList).LanguageTag -like 'uk*').Count
+    if ($canCopy -and $ukrainian) {
+        Set-Clipboard 'before'; LeaderHints 'i'; Start-Sleep -Milliseconds 100; Down $CTRL; Tap ([byte][char]'A'); Up $CTRL; TypeText 'ghbdsn'
+        [void](WaitFor { (LastText) -eq 'text:ghbdsn' } 1500); Down $CTRL; Tap ([byte][char]'A'); Up $CTRL
+        Leader 't'
+        Check 'leader, t fixes text typed in the wrong layout' (WaitFor { (LastText) -eq 'text:привіт' } 2500)
+        Start-Sleep -Milliseconds 400
+        # Every press goes on to the next layout, and in the end back to the first one.
+        foreach ($i in 1..4) { if ((LastText) -ne 'text:ghbdsn') { Leader 't'; Start-Sleep -Milliseconds 700 } }
+        Check 'and pressed again, tries the others and goes back' ((LastText) -eq 'text:ghbdsn')
+        Check 'the clipboard is as before' ((Get-Clipboard -Raw) -eq 'before')
+    } else { 'SKIP  the keyboard layout, because there is no Ukrainian one or the clipboard is in use' }
+
     LeaderHints 'c'; TypeLabel $l
     Check 'leader, c middle-clicks' (Saw 'middle:Alpha')
     [void][W.U]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 100; $n = Count 'hover:Alpha'; $clicks = Count 'click:Alpha'

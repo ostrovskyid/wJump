@@ -77,6 +77,26 @@ pub fn copy_selection() -> Result<()> {
     combination(Hotkey { ctrl: true, alt: false, shift: false, win: false, vk: VK_INSERT.0 })
 }
 
+/// Types text whatever the keyboard layout is.
+pub fn type_text(text: &str) -> Result<()> {
+    let event = |unit: u16, up: bool| {
+        let flags = if up { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } else { KEYEVENTF_UNICODE };
+        let ki = KEYBDINPUT { wScan: unit, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() };
+        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
+    };
+    let keys: Vec<_> = text.encode_utf16().flat_map(|unit| [event(unit, false), event(unit, true)]).collect();
+    if keys.is_empty() { Ok(()) } else { send(&keys) }
+}
+
+/// Selects this many characters before the cursor.
+pub fn select_back(characters: usize) -> Result<()> {
+    let mut keys = release_modifiers();
+    keys.push(key(VK_LSHIFT, false));
+    keys.extend(std::iter::repeat_n([key(VK_LEFT, false), key(VK_LEFT, true)], characters).flatten());
+    keys.push(key(VK_LSHIFT, true));
+    send(&keys)
+}
+
 /// One key down or up. What is held with it counts.
 pub fn press(vk: u16, up: bool) -> Result<()> {
     send(&[key(VIRTUAL_KEY(vk), up)])

@@ -3,17 +3,21 @@
 mod action;
 mod app;
 mod arrange;
+mod clipboard;
 mod commands;
 mod config;
 mod desktop;
 mod files;
 mod google;
+mod grid;
 mod help;
 mod hints;
 mod input;
 mod keyboard;
 mod layer;
 mod layer_hook;
+mod layouts;
+mod letters;
 mod menus;
 mod model;
 mod mouse;
@@ -21,9 +25,11 @@ mod ocr;
 mod opened;
 mod overlay;
 mod repeat;
+mod retype;
 mod scanner;
 mod scroll;
 mod search;
+mod sequence;
 mod session;
 mod settings;
 mod strategy;
@@ -56,6 +62,7 @@ const USAGE: &str = "wJump - click anything with the keyboard
   wjump --scan HWND [N]    time N scans of a window and print a summary
   wjump --dump HWND        list hint, name, type and position of every element found
   wjump --inputs HWND      time a search for text fields and list their positions
+  wjump --links HWND       list the addresses of links, with timing
   wjump --menus HWND       list the entries of closed classic menus
   wjump --tabs HWND        list the tabs of a browser window, with timing
   wjump --ocr HWND         list the text read from a window";
@@ -85,9 +92,12 @@ fn main() -> Result<()> {
         }
         ["--dump", hwnd] => {
             init_com()?;
+            // The letters it has now, or would get. They are not written back.
             let letters = files::load(&config).0.letters;
             let found = scanner::Scanner::new()?.scan(window(hwnd))?;
-            for (label, e) in hints::labels(found.len(), &letters).iter().zip(&found) {
+            let app = desktop::app_name(window(hwnd));
+            let labels = files::load_letters(&config).assign(&app, model::Find::Clickable, &found, &letters);
+            for (label, e) in labels.iter().zip(&found) {
                 println!("{label}\t{}\t{}\t{:?}", e.name, e.kind, e.rect);
             }
             Ok(())
@@ -99,6 +109,15 @@ fn main() -> Result<()> {
             let found = scanner.text_fields(window(hwnd))?;
             println!("ms={:.1} fields={}", start.elapsed().as_secs_f64() * 1000.0, found.len());
             found.iter().for_each(|e| println!("{}\t{:?}", e.kind, e.rect));
+            Ok(())
+        }
+        ["--links", hwnd] => {
+            init_com()?;
+            let scanner = scanner::Scanner::new()?;
+            let start = Instant::now();
+            let found = scanner.links(window(hwnd))?;
+            println!("ms={:.1} links={}", start.elapsed().as_secs_f64() * 1000.0, found.len());
+            found.iter().for_each(|e| println!("{}\t{:?}", e.name, e.rect));
             Ok(())
         }
         ["--menus", hwnd] => {

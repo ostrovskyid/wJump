@@ -2,7 +2,7 @@
 //! when the layer is on. It has its own thread, so nothing wJump does can slow down typing.
 
 use crate::action::{self, is_down};
-use crate::google;
+use crate::{google, retype};
 use crate::layer::{Event, Layer, Map, Step, CAPSLOCK, RIGHT_SHIFT};
 use std::sync::mpsc;
 use std::sync::Mutex;
@@ -109,6 +109,10 @@ fn carry_out(steps: Vec<Step>) {
             Step::ToggleCapsLock => action::toggle_capslock(),
             Step::Google => {
                 google::search_selection();
+                Ok(())
+            }
+            Step::Layout => {
+                retype::fix_selection();
                 Ok(())
             }
         };

@@ -32,6 +32,8 @@ pub struct Request {
     pub other_windows: bool,
     pub menus: bool,
     pub ocr_when_empty: bool,
+    /// Names of the user's own sequences, for the palette.
+    pub sequences: Vec<String>,
     /// For `Find::Opened`.
     pub click: Option<MenuClick>,
 }
@@ -143,7 +145,7 @@ fn helper(done: Sender<Extra>) -> Sender<(u32, usize, isize)> {
 }
 
 /// Everything that can be found by name without looking at the screen.
-fn palette(target: HWND, menus: bool) -> Vec<MenuItem> {
+fn palette(target: HWND, menus: bool, sequences: &[String]) -> Vec<MenuItem> {
     let windows = desktop::windows(target).into_iter();
     let mut items: Vec<_> =
         windows.map(|w| MenuItem { path: w.name(), run: Run::Window(w.hwnd.0 as isize) }).collect();
@@ -153,6 +155,8 @@ fn palette(target: HWND, menus: bool) -> Vec<MenuItem> {
     }));
     let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Windows | Command::Desktops));
     items.extend(useful.map(|i| MenuItem { path: i.label.into(), run: Run::Command(i.command) }));
+    let own = sequences.iter().enumerate();
+    items.extend(own.map(|(i, name)| MenuItem { path: name.clone(), run: Run::Sequence(i) }));
     if menus {
         items.extend(menus::read(target));
     }
@@ -168,11 +172,12 @@ fn find(
     let target = HWND(req.target as _);
     match req.find {
         Find::ScrollAreas => return Ok(Found { elements: scanner.scroll_areas(target)?, menu: vec![] }),
+        Find::Links => return Ok(Found { elements: scanner.links(target)?, menu: vec![] }),
         Find::Inputs => return Ok(Found { elements: scanner.text_fields(target)?, menu: vec![] }),
         Find::Text => return Ok(Found { elements: ocr::read(window_rect(target)?, false)?, menu: vec![] }),
         Find::Words => return Ok(Found { elements: ocr::read(window_rect(target)?, true)?, menu: vec![] }),
         Find::Menus => return Ok(Found { elements: vec![], menu: menus::read(target) }),
-        Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus) }),
+        Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus, &req.sequences) }),
         Find::Clickable | Find::Opened => {}
     }
 

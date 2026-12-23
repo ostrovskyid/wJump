@@ -29,6 +29,9 @@ Press `Ctrl+;`, then type the letters shown on the item you want.
 | `Space` | read the text on the screen and put hints on it |
 | `Backspace` / `Esc` | undo a letter / cancel |
 
+An item keeps its letters, also after a restart, so you can learn those you use often. For this wJump
+keeps a file with checksums of item names, `config.letters`, next to the settings; never the names.
+
 When a hint opens a menu, its items get hints by themselves. The same happens after a right-click.
 
 ### Help
@@ -48,6 +51,7 @@ Off until you turn it on in the settings. Hold CapsLock and press:
 | `q`, `e` | Close the tab, close the window |
 | `c`, right `Shift` | Context menu |
 | `g` | Google the selected text. It is sent to Google in your browser; the clipboard is put back |
+| `t` | Fix selected text that was typed in the wrong keyboard layout |
 
 A tap on CapsLock is `Esc`, and `Insert` + CapsLock is the usual CapsLock. All keys can be changed,
 for example `q=ctrl+w`. Keys go by their place on a US keyboard, so they are the same in every layout.
@@ -78,9 +82,12 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `p` | find an open window, a browser tab or a wJump action by name |
 | `r` | click several items, one after another, until `Esc` |
 | `y`, hint | copy the text of an item |
+| `l`, hint | copy the address of a link |
 | `v`, two hints | select from one word to another and copy |
 | `h`, hint / `c`, hint | move the mouse there / middle-click |
 | `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button |
+| `g` | click anywhere with a grid, see below |
+| `t` | fix selected text that was typed in the wrong keyboard layout |
 | `w`, then `h` `j` `k` `l` | go to the window on that side |
 | `w`, then `H` `L` `K` `J` | left half, right half, maximize or restore, minimize |
 | `w`, then `y` `u` `b` `n` | quarters: top left, top right, bottom left, bottom right |
@@ -94,6 +101,33 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 
 `p` also finds windows on other desktops. Taking a window along needs Windows 11 24H2 or later.
 
+### Grid
+
+For places that can't get a hint, such as pictures, maps and games: `Ctrl+Space`, then `g`. The window is
+split into nine parts, and `Q W E` / `A S D` / `Z X C` zoom into one of them. `Space` clicks the middle
+(with `Shift` right-click, with `Ctrl` double-click), `Backspace` zooms out, `M` goes on in mouse mode.
+
+### Wrong keyboard layout
+
+Typed `ghbdsn` instead of `привіт`? Select it and press `Ctrl+Space`, then `t`. The text is typed again as
+in your next layout, and that layout is turned on. Press it again within five seconds for the one after
+that, in the end the original. It works for text on one line, with the layouts you have in Windows.
+
+### Your own sequences
+
+One key after the leader key can do several things. Add them in the settings under *Leader keys*; in the
+settings file they look like this:
+
+```
+sequence = N | New note | ctrl+n wait 300 type "Hello" enter
+sequence = x | Export | click "File > Export" click "OK"
+```
+
+A step is a key or combination, `type "text"`, `click "name"` (an item in the window or an entry of a
+classic menu; it waits up to 3 seconds for it) or `wait` with milliseconds. If an item is missing or two
+have the same name, the sequence stops. An app can have its own under `[app]`. Don't put passwords there:
+the file is plain text.
+
 ### Scrolling
 
 Press `Ctrl+Shift+;` to scroll: `J` `K` lines, `D` `U` pages, `H` `L` sideways, `G` top,
@@ -102,7 +136,7 @@ Press `Ctrl+Shift+;` to scroll: `J` `K` lines, `D` `U` pages, `H` `L` sideways, 
 ## Settings
 
 Click the wJump icon next to the clock, or start wJump a second time. You can change the hotkeys,
-hint letters, the look of the hints and the search bar (themes, colors, fonts, position, corners,
+hint letters, your own sequences, the look of the hints and the search bar (themes, colors, fonts, position, corners,
 opacity) and where to look, and export or import everything as a file.
 
 The window works without a mouse: press the letter shown next to a page to open it, `/` to find a

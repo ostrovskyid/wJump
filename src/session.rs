@@ -2,6 +2,7 @@
 //! leads to. Pure logic: it returns effects, and `app.rs` carries them out.
 
 use crate::commands::{Command, Group, Keys};
+use crate::grid::{self, Grid};
 use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Press};
@@ -26,6 +27,7 @@ pub enum Mode {
     /// Waiting for the letter of a window mark, to set it or to go there.
     Mark { set: bool },
     Mouse,
+    Grid(Grid),
     Switch(Switcher),
     /// The cheat sheet, and what was showing before.
     Help(Box<Mode>),
@@ -47,8 +49,8 @@ pub enum Effect {
     RunMenu(u32),
     /// Go to a window and show the tab with this number.
     GoToTab(isize, usize),
-    /// Put the cursor into the scroll area and draw.
-    StartScroll((i32, i32)),
+    /// Move the mouse there, then draw.
+    PutMouse((i32, i32)),
     ScrollVertical(i32),
     ScrollHorizontal(i32),
     /// Look for things on the screen.
@@ -67,6 +69,10 @@ pub enum Effect {
     GoToMark(char),
     Copy(String),
     SelectText((i32, i32), (i32, i32)),
+    /// Correct the selected text.
+    FixLayout,
+    /// One of the user's own sequences, by its number.
+    Play(usize),
     MoveMouse(i32, i32),
     /// Click where the mouse is, and stay in mouse mode.
     ClickHere(Action),
@@ -82,10 +88,13 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | ClickHereAndEnd
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | ClickHereAndEnd | FixLayout | Play(_)
         )
     }
 }
+
+/// Chooses the labels for the elements of a scan.
+pub type Labels<'a> = &'a mut dyn FnMut(Find, &[Element]) -> Vec<String>;
 
 pub struct Session {
     /// Number of the scan being waited for. Answers to earlier ones are dropped.
@@ -96,6 +105,8 @@ pub struct Session {
     pub menu: Vec<MenuItem>,
     pub mode: Mode,
     keys: Keys,
+    /// The keys of the user's own sequences.
+    sequences: Vec<char>,
     /// What the next hints do.
     action: Action,
     /// Start with search instead of hints.
@@ -123,6 +134,7 @@ impl Session {
             menu: vec![],
             mode: Mode::Scanning(vec![]),
             keys: Keys::default(),
+            sequences: vec![],
             action: Action::Click,
             search_first: false,
             several: false,
@@ -134,8 +146,8 @@ impl Session {
         }
     }
 
-    pub fn leader(window: Rect, keys: Keys) -> Self {
-        Self { keys, mode: Mode::Leader(Group::Main), ..Self::new(window) }
+    pub fn leader(window: Rect, keys: Keys, sequences: Vec<char>) -> Self {
+        Self { keys, sequences, mode: Mode::Leader(Group::Main), ..Self::new(window) }
     }
 
     /// Carries out what was chosen after the leader key or in the palette.
@@ -158,6 +170,7 @@ impl Session {
                 }
             },
             Command::Copy => scan(Action::Copy, Find::Clickable),
+            Command::CopyLink => scan(Action::Copy, Find::Links),
             Command::Hover => scan(Action::Hover, Find::Clickable),
             Command::MiddleClick => scan(Action::MiddleClick, Find::Clickable),
             Command::SelectText => scan(Action::Select, Find::Words),
@@ -183,6 +196,8 @@ impl Session {
             Command::Mark => self.show_mode(Mode::Mark { set: true }),
             Command::Jump => self.show_mode(Mode::Mark { set: false }),
             Command::Mouse => self.show_mode(Mode::Mouse),
+            Command::Grid => self.show_mode(Mode::Grid(Grid::new(self.window))),
+            Command::FixLayout => Effect::FixLayout,
             _ => Effect::Window(command),
         }
     }
@@ -240,7 +255,7 @@ impl Session {
         scan: u32,
         find: Find,
         found: Option<Found>,
-        letters: &str,
+        labels: Labels,
         step: i32,
     ) -> Vec<Effect> {
         let Mode::Scanning(pending) = &mut self.mode else { return vec![] };
@@ -248,7 +263,7 @@ impl Session {
             return vec![];
         }
         let pending = std::mem::take(pending);
-        let mut effects = vec![self.show(find, found, letters)];
+        let mut effects = vec![self.show(find, found, labels)];
         for press in pending {
             if effects.last().is_some_and(Effect::is_final) {
                 break;
@@ -258,13 +273,13 @@ impl Session {
         effects
     }
 
-    fn show(&mut self, find: Find, found: Option<Found>, letters: &str) -> Effect {
+    fn show(&mut self, find: Find, found: Option<Found>, labels: Labels) -> Effect {
         let found = match (found, find) {
             (Some(f), _) => f,
             // Not knowing the scroll areas is fine, the middle of the window usually works.
             (None, Find::ScrollAreas) => Found::default(),
             (None, Find::Text | Find::Words) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Inputs | Find::Opened | Find::Palette | Find::Menus) => return Effect::Fail("This window can't be read"),
+            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Menus) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -281,6 +296,7 @@ impl Session {
                 let search = Search::new(self.menu.iter().map(|m| m.path.clone()), Action::Click);
                 self.show_mode(Mode::Search(search.list_all()))
             }
+            Find::Links if self.elements.is_empty() => Effect::Fail("No link here"),
             Find::Text | Find::Words if self.elements.is_empty() => Effect::Fail("No text found here"),
             Find::Clickable if self.elements.is_empty() && self.menu.is_empty() => {
                 Effect::Fail("Nothing to click here")
@@ -290,7 +306,7 @@ impl Session {
                 self.start_search(self.action)
             }
             _ => {
-                let mode = HintMode::new(self.elements.len(), letters).start_with(self.action);
+                let mode = HintMode::new(labels(find, &self.elements)).start_with(self.action);
                 self.mode = Mode::Hints { mode, purpose: find };
                 Effect::PlaceHints
             }
@@ -316,7 +332,7 @@ impl Session {
     fn start_scroll(&mut self, area: usize) -> Effect {
         let rect = self.elements.get(area).map_or(self.window, |e| e.rect);
         self.mode = Mode::Scroll(rect);
-        Effect::StartScroll(rect.center())
+        Effect::PutMouse(rect.center())
     }
 
     /// None if the key means nothing here.
@@ -398,8 +414,12 @@ impl Session {
                     let take = press.mods.shift;
                     return Some(if take { Effect::TakeToDesktop(to) } else { Effect::GoToDesktop(to) });
                 }
-                let command = self.keys.find(*group, press.command_key()?)?;
-                Some(self.command(command))
+                let key = press.command_key()?;
+                if let Some(command) = self.keys.find(*group, key) {
+                    return Some(self.command(command));
+                }
+                let own = self.sequences.iter().position(|&k| k == key);
+                own.filter(|_| *group == Group::Main).map(Effect::Play)
             }
             Mode::Mark { set } => match press.key {
                 Key::Letter(c) if *set => Some(Effect::SetMark(c)),
@@ -410,6 +430,16 @@ impl Session {
                 let outcome = switcher.key(press);
                 self.switch(outcome)
             }
+            Mode::Grid(grid) => match grid.key(press) {
+                grid::Outcome::Ignore => None,
+                grid::Outcome::Redraw => Some(Effect::Redraw),
+                grid::Outcome::Cancel => Some(Effect::End),
+                grid::Outcome::Click(action, at) => Some(Effect::Click(action, at)),
+                grid::Outcome::Mouse(at) => {
+                    self.mode = Mode::Mouse;
+                    Some(Effect::PutMouse(at))
+                }
+            },
             Mode::Mouse => match mouse::key(press) {
                 mouse::Outcome::Ignore => None,
                 mouse::Outcome::Cancel => Some(Effect::End),
@@ -445,6 +475,7 @@ impl Session {
             Run::Window(window) => Effect::FocusWindow(window),
             Run::Tab { window, index } => Effect::GoToTab(window, index),
             Run::Command(command) => self.command(command),
+            Run::Sequence(index) => Effect::Play(index),
         })
     }
 
@@ -465,6 +496,10 @@ mod tests {
 
     const LETTERS: &str = "ASDF";
     const STEP: i32 = 3;
+
+    fn labels(_: Find, elements: &[Element]) -> Vec<String> {
+        hints::labels(elements.len(), LETTERS)
+    }
 
     /// 20x20 elements in a row: element i has its centre at (100 * i + 10, 10).
     fn found(names: &[&str], menu: &[(&str, u32)]) -> Found {
@@ -509,7 +544,7 @@ mod tests {
 
     fn showing(find: Find, f: Found) -> (Session, Vec<Effect>) {
         let mut s = waiting();
-        let effects = s.scanned(1, find, Some(f), LETTERS, STEP);
+        let effects = s.scanned(1, find, Some(f), &mut labels, STEP);
         (s, effects)
     }
 
@@ -575,7 +610,7 @@ mod tests {
     fn keys_typed_during_the_scan_are_replayed_until_the_click() {
         let mut s = waiting();
         assert!(keys(&mut s, "sa").is_empty());
-        let effects = s.scanned(1, Find::Clickable, Some(found(&["One", "Two"], &[])), LETTERS, STEP);
+        let effects = s.scanned(1, Find::Clickable, Some(found(&["One", "Two"], &[])), &mut labels, STEP);
         assert_eq!(effects, [PlaceHints, Click(Action::Click, (110, 10))], "the second key must not act");
     }
 
@@ -583,10 +618,10 @@ mod tests {
     fn late_results_are_dropped() {
         let mut s = waiting();
         s.wait_for(2);
-        assert!(s.scanned(1, Find::Clickable, Some(found(&["Old"], &[])), LETTERS, STEP).is_empty());
+        assert!(s.scanned(1, Find::Clickable, Some(found(&["Old"], &[])), &mut labels, STEP).is_empty());
         assert!(matches!(s.mode, Mode::Scanning(_)) && s.elements.is_empty());
-        assert_eq!(s.scanned(2, Find::Clickable, Some(found(&["New"], &[])), LETTERS, STEP), [PlaceHints]);
-        assert!(s.scanned(2, Find::Clickable, Some(found(&["Twice"], &[])), LETTERS, STEP).is_empty());
+        assert_eq!(s.scanned(2, Find::Clickable, Some(found(&["New"], &[])), &mut labels, STEP), [PlaceHints]);
+        assert!(s.scanned(2, Find::Clickable, Some(found(&["Twice"], &[])), &mut labels, STEP).is_empty());
         assert_eq!(s.elements[0].name, "New");
     }
 
@@ -602,7 +637,7 @@ mod tests {
     #[test]
     fn one_scroll_area_is_scrolled_at_once() {
         let (mut s, effects) = showing(Find::ScrollAreas, found(&["List"], &[]));
-        assert_eq!(effects, [StartScroll((10, 10))]);
+        assert_eq!(effects, [PutMouse((10, 10))]);
         assert_eq!(keys(&mut s, "jkL"), [ScrollVertical(3), ScrollVertical(-3), ScrollHorizontal(3)]);
     }
 
@@ -611,13 +646,13 @@ mod tests {
         let (mut s, effects) = showing(Find::ScrollAreas, found(&["List", "Page"], &[]));
         assert_eq!(effects, [PlaceHints]);
         assert!(keys(&mut s, "\t\t\t/ ").is_empty(), "no drag, search or text here");
-        assert_eq!(keys(&mut s, "sj"), [StartScroll((110, 10)), ScrollVertical(3)]);
+        assert_eq!(keys(&mut s, "sj"), [PutMouse((110, 10)), ScrollVertical(3)]);
     }
 
     #[test]
     fn unknown_scroll_areas_fall_back_to_the_middle_of_the_window() {
         let mut s = waiting();
-        assert_eq!(s.scanned(1, Find::ScrollAreas, None, LETTERS, STEP), [StartScroll((500, 300))]);
+        assert_eq!(s.scanned(1, Find::ScrollAreas, None, &mut labels, STEP), [PutMouse((500, 300))]);
     }
 
     #[test]
@@ -625,12 +660,12 @@ mod tests {
         let mut s = clickable(&["One"], &[]);
         assert_eq!(keys(&mut s, " "), [ReadText]);
         s.wait_for(2);
-        assert_eq!(s.scanned(2, Find::Text, Some(found(&["Painted", "Words"], &[])), LETTERS, STEP), [PlaceHints]);
+        assert_eq!(s.scanned(2, Find::Text, Some(found(&["Painted", "Words"], &[])), &mut labels, STEP), [PlaceHints]);
         assert_eq!(keys(&mut s, "s"), [Click(Action::Click, (110, 10))]);
     }
 
     fn after_leader(text: &str) -> (Session, Vec<Effect>) {
-        let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+        let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default(), vec![]);
         let effects = keys(&mut s, text);
         (s, effects)
     }
@@ -640,7 +675,7 @@ mod tests {
         let (mut s, effects) = after_leader(command);
         assert_eq!(effects.last(), Some(&Scan(find)));
         s.wait_for(1);
-        s.scanned(1, find, Some(f), LETTERS, STEP);
+        s.scanned(1, find, Some(f), &mut labels, STEP);
         keys(&mut s, rest)
     }
 
@@ -721,11 +756,11 @@ mod tests {
     fn tabs_join_the_palette_whenever_they_come() {
         let tab = |path: &str, index| MenuItem { path: path.into(), run: Run::Tab { window: 5, index } };
         let open = |early: Vec<MenuItem>| {
-            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default(), vec![]);
             assert_eq!(keys(&mut s, "p"), [Scan(Find::Palette)]);
             s.wait_for(1);
             assert_eq!(s.add_tabs(1, early), None);
-            s.scanned(1, Find::Palette, Some(found(&[], &[("Notes", 7)])), LETTERS, STEP);
+            s.scanned(1, Find::Palette, Some(found(&[], &[("Notes", 7)])), &mut labels, STEP);
             s
         };
         let mut s = open(vec![tab("Mail", 0)]);
@@ -758,7 +793,7 @@ mod tests {
         let scan = |names| {
             let (mut s, _) = after_leader("i");
             s.wait_for(1);
-            s.scanned(1, Find::Inputs, Some(found(names, &[])), LETTERS, STEP)
+            s.scanned(1, Find::Inputs, Some(found(names, &[])), &mut labels, STEP)
         };
         assert_eq!(scan(&["Address"]), [Click(Action::Click, (10, 10))]);
         assert!(matches!(scan(&[])[..], [Fail(_)]));
@@ -771,11 +806,11 @@ mod tests {
         assert_eq!(keys(&mut s, "S"), [OpenMenu(Action::RightClick, (110, 10))]);
         let done = s.done.take();
         let again = |names| {
-            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default(), vec![]);
             s.repeat = done.clone();
             assert_eq!(keys(&mut s, "."), [Scan(Find::Clickable)]);
             s.wait_for(1);
-            s.scanned(1, Find::Clickable, Some(found(names, &[])), LETTERS, STEP)
+            s.scanned(1, Find::Clickable, Some(found(names, &[])), &mut labels, STEP)
         };
         assert_eq!(again(&["New", "One", "Two"]), [OpenMenu(Action::RightClick, (210, 10))]);
         assert!(matches!(again(&["One", "Three"])[..], [Fail(_)]), "never clicks something else");
@@ -788,11 +823,11 @@ mod tests {
         assert_eq!(keys(&mut s, "/notes\n").last(), Some(&RunMenu(42)));
         let done = s.done.take();
         let again = |menu: &[(&str, u32)]| {
-            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default(), vec![]);
             s.repeat = done.clone();
             assert_eq!(keys(&mut s, "."), [Scan(Find::Menus)]);
             s.wait_for(1);
-            s.scanned(1, Find::Menus, Some(found(&[], menu)), LETTERS, STEP)
+            s.scanned(1, Find::Menus, Some(found(&[], menu)), &mut labels, STEP)
         };
         assert_eq!(again(&[("File > 1 notes.txt", 42)]), [RunMenu(42)]);
         assert_eq!(again(&[("File > 1 todo.txt", 42), ("File > 1 notes.txt", 50)]), [RunMenu(50)]);
@@ -834,7 +869,38 @@ mod tests {
         {
             let mut s = waiting();
             keys(&mut s, "as");
-            assert!(matches!(s.scanned(1, find, result, LETTERS, STEP)[..], [Fail(_)]));
+            assert!(matches!(s.scanned(1, find, result, &mut labels, STEP)[..], [Fail(_)]));
         }
+    }
+
+    #[test]
+    fn the_grid_clicks_a_place_or_hands_over_to_the_mouse() {
+        let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+        assert_eq!(keys(&mut s, "gqs "), [Redraw, Redraw, Redraw, Click(Action::Click, (150, 150))]);
+        let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+        assert_eq!(keys(&mut s, "gem").last(), Some(&PutMouse((750, 150))));
+        assert!(matches!(s.mode, Mode::Mouse));
+    }
+
+    #[test]
+    fn the_address_of_a_link_is_copied() {
+        let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+        assert_eq!(keys(&mut s, "l"), [Scan(Find::Links)]);
+        s.wait_for(1);
+        let links = found(&["https://a.example/", "https://b.example/"], &[]);
+        assert_eq!(s.scanned(1, Find::Links, Some(links), &mut labels, STEP), [PlaceHints]);
+        assert_eq!(keys(&mut s, "s"), [Copy("https://b.example/".into())]);
+    }
+
+    #[test]
+    fn a_sequence_starts_with_its_key_or_from_the_palette() {
+        let leader = || Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec!['x', 'N']);
+        assert_eq!(keys(&mut leader(), "N"), [Play(1)]);
+        assert_eq!(keys(&mut leader(), "n"), []);
+        assert_eq!(keys(&mut leader(), "wN"), [Redraw], "only right after the leader key");
+        let mut all = found(&[], &[]);
+        all.menu.push(MenuItem { path: "New note".into(), run: Run::Sequence(1) });
+        let (mut s, _) = showing(Find::Palette, all);
+        assert_eq!(keys(&mut s, "note\n").last(), Some(&Play(1)));
     }
 }
