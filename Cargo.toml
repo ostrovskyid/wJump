@@ -2,6 +2,8 @@
 name = "wjump"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/ostrovskyid/wJump"
 description = "Keyboard hints for clicking anything on a Windows screen"
 
 [dependencies]

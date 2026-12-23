@@ -56,7 +56,9 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/menus.rs`, `src/ocr.rs` | closed classic menus, text on the screen |
 | `src/tray.rs` | tray icon and its menu |
 | `src/action.rs` | mouse input: click, drag, wheel |
-| `src/app.rs` | message loop and session state |
+| `src/session.rs` | what keys and scan results lead to, for a whole session. No Windows code |
+| `src/app.rs` | message loop; carries out what `session.rs` decides |
+| `build.rs`, `assets/` | icon and version details in the exe |
 
 A new mode belongs next to `hints.rs`: pure logic with unit tests. A new setting goes into
 `config.rs`, and into both the form and the `order` list in `settings.html`.
@@ -77,6 +79,10 @@ A new mode belongs next to `hints.rs`: pure logic with unit tests. A new setting
 - **Keyboard layouts:** hint letters are matched by virtual key code so they work with Cyrillic
   and other layouts.
 - **Clicks:** held Shift/Ctrl is released before clicking, otherwise the app sees Shift+click.
+- **Administrator apps:** Windows hides their keys from the hook, so letters would land in the app.
+  `start` refuses them before anything is shown.
+- **Covered windows:** the taskbar counts as visible behind a full-screen app. Elements outside the
+  active window must pass `desktop::is_on_top`.
 - **Privacy:** element names can be private. Never write them to the log; only `--dump` prints them.
 - **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others.
 - **OCR:** hide the overlay first, or our own hints get read.

@@ -23,9 +23,6 @@ impl Rect {
     pub fn center(&self) -> (i32, i32) {
         (self.left + self.width() / 2, self.top + self.height() / 2)
     }
-    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
-        x >= self.left && x < self.right && y >= self.top && y < self.bottom
-    }
     pub fn intersect(&self, o: &Rect) -> Option<Rect> {
         let r = Rect::new(
             self.left.max(o.left),
@@ -60,6 +57,20 @@ pub struct MenuItem {
     /// For example "File > Save as".
     pub path: String,
     pub command: u32,
+}
+
+/// What a scan looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Find {
+    Clickable,
+    ScrollAreas,
+    Text,
+}
+
+#[derive(Default)]
+pub struct Found {
+    pub elements: Vec<Element>,
+    pub menu: Vec<MenuItem>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

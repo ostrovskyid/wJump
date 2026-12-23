@@ -15,6 +15,7 @@ mod overlay;
 mod scanner;
 mod scroll;
 mod search;
+mod session;
 mod settings;
 mod strategy;
 mod tray;

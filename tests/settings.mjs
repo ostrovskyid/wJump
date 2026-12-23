@@ -108,6 +108,13 @@ try {
   const second = await answerDialog(win.pid, exported);
   check('Import fills in the form', await until(async () => await js(`document.getElementById('font_size').value`) === '25'), `${second}; ${await status()}`);
   check('Import changes nothing until saved', readFileSync(config, 'utf8') === text);
+
+  const on = () => readFileSync(log, 'utf8').split('hotkeys on').length - 1;
+  const hotkeys = on();
+  await js(`document.querySelector('[data-key=hotkey]').click()`);
+  await sleep(200);
+  win.kill();
+  check('hotkeys come back if the window dies while recording one', await until(() => on() > hotkeys, 3000));
   ws.close();
 } catch (e) { check('no crash', false, e.stack); }
 finally {

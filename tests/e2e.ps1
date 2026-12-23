@@ -137,7 +137,7 @@ try {
     Reload "taskbar = false`nocr_when_empty = false"
     NewTarget '-Empty'
     Down $CTRL; Tap $SEMI; Up $CTRL
-    Check 'a window with nothing to click shows a message' ((WaitFor { (Lines $log) -like 'no hints: nothing*' }) -and (WaitFor { OverlayVisible } 500))
+    Check 'a window with nothing to click shows a message' ((WaitFor { (Lines $log) -like 'no hints: Nothing*' }) -and (WaitFor { OverlayVisible } 500))
     Check 'the message goes away by itself' (WaitFor { -not (OverlayVisible) } 2500)
 
     Reload "taskbar = false`nocr_when_empty = true"

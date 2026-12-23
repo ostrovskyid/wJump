@@ -2,6 +2,21 @@
 
 Click anything on a Windows screen with the keyboard.
 
+## Install
+
+Download `wjump.exe` from [Releases](https://github.com/ostrovskyid/wJump/releases), put it in a
+folder where it can stay, and start it. There is no installer. It needs 64-bit Windows and is
+developed on Windows 11. If there is no release yet, build it as described below.
+
+The exe is not signed, so Windows may show "Windows protected your PC". To check the download,
+compare `Get-FileHash wjump.exe` with the `.sha256` file next to it, then choose
+*More info > Run anyway*.
+
+To remove it: turn off *Start with Windows* in the settings, quit it from the icon next to the
+clock, then delete the exe and `%APPDATA%\wJump` and `%LOCALAPPDATA%\wJump`.
+
+## Use
+
 Press `Ctrl+;`, then type the letters shown on the item you want.
 
 | Key | Effect |
@@ -50,3 +65,7 @@ mouse for about half a minute).
 Apps running as administrator can only be clicked if wJump runs as administrator too.
 
 See [PLAN.md](PLAN.md) for what is left. Notes for contributors are in [CLAUDE.md](CLAUDE.md).
+
+## License
+
+[MIT](LICENSE)

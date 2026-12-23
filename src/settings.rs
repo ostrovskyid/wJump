@@ -36,6 +36,10 @@ struct State {
 
 thread_local!(static STATE: RefCell<Option<State>> = const { RefCell::new(None) });
 
+pub fn is_open() -> bool {
+    unsafe { FindWindowW(CLASS, None) }.is_ok()
+}
+
 pub fn run(path: PathBuf) -> Result<()> {
     unsafe {
         if let Ok(open) = FindWindowW(CLASS, None) {
@@ -105,7 +109,7 @@ unsafe fn create_window() -> Result<HWND> {
         lpfnWndProc: Some(wndproc),
         hInstance: instance,
         lpszClassName: CLASS,
-        hIcon: tray::draw_icon().unwrap_or_default(),
+        hIcon: tray::load_icon(false).unwrap_or_default(),
         hCursor: LoadCursorW(None, IDC_ARROW)?,
         hbrBackground: CreateSolidBrush(COLORREF(if dark { 0x211A17 } else { 0xF9F6F5 })),
         ..Default::default()

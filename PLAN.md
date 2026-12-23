@@ -6,7 +6,7 @@ A feature gets in only if it helps to find or click something. Speed comes befor
 
 ## Where we are
 
-All stages are written. 25 unit tests and 12 checks of the settings window pass.
+All stages are written. 37 unit tests and 14 checks of the settings window pass.
 
 **Still to run:** `tests/e2e.ps1` with its new checks. It needs an unlocked screen. Items marked
 "(written)" below are not ticked until it passes.
@@ -36,8 +36,8 @@ Known gaps:
 - [ ] Use it daily for a few days and list what is missing or wrongly labelled
 - [ ] Telegram, Warp, Superhuman, Raycast: check with their windows open
 - [ ] Two monitors with different scaling (only one monitor was available)
-- [ ] Elevated apps: Windows blocks clicks into them unless wJump is elevated too. If nothing is
-      found there, a message says so (written; needs a try with a real elevated app)
+- [ ] Elevated apps: Windows blocks clicks into them unless wJump is elevated too, and hides
+      their keys from us. A message says so instead of showing hints (written; needs a try)
 
 **Done when** hints work in every app used daily, or the exception is written down.
 

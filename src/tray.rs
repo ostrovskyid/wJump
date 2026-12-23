@@ -1,8 +1,8 @@
 //! Icon in the notification area, with a small menu.
 
 use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -40,7 +40,7 @@ pub fn forward(hwnd: HWND, msg: u32, l: LPARAM) -> bool {
 
 impl Tray {
     pub fn new(hwnd: HWND) -> Result<Self> {
-        let tray = Self { hwnd, icon: draw_icon()? };
+        let tray = Self { hwnd, icon: load_icon(true)? };
         tray.add();
         Ok(tray)
     }
@@ -95,45 +95,13 @@ impl Drop for Tray {
     }
 }
 
-/// A yellow hint badge with a "w".
-pub fn draw_icon() -> Result<HICON> {
-    const SIZE: i32 = 32;
+/// The icon that `build.rs` put into the exe, in the small or the normal size.
+pub fn load_icon(small: bool) -> Result<HICON> {
+    let (x, y) = if small { (SM_CXSMICON, SM_CYSMICON) } else { (SM_CXICON, SM_CYICON) };
     unsafe {
-        let screen = GetDC(None);
-        let dc = CreateCompatibleDC(Some(screen));
-        let picture = CreateCompatibleBitmap(screen, SIZE, SIZE);
-        let mask = CreateBitmap(SIZE, SIZE, 1, 1, None);
-        let mut all = RECT { left: 0, top: 0, right: SIZE, bottom: SIZE };
-
-        // White in the mask is transparent; the badge itself is black.
-        let old = SelectObject(dc, mask.into());
-        FillRect(dc, &all, HBRUSH(GetStockObject(WHITE_BRUSH).0));
-        SelectObject(dc, GetStockObject(BLACK_BRUSH));
-        let _ = RoundRect(dc, 0, 2, SIZE, SIZE - 2, 10, 10);
-
-        SelectObject(dc, picture.into());
-        FillRect(dc, &all, HBRUSH(GetStockObject(BLACK_BRUSH).0));
-        let yellow = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x57DDFF));
-        SelectObject(dc, yellow.into());
-        let _ = RoundRect(dc, 0, 2, SIZE, SIZE - 2, 10, 10);
-        let font = CreateFontW(
-            -26, 0, 0, 0, FW_BOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY, 0, w!("Segoe UI"),
-        );
-        let old_font = SelectObject(dc, font.into());
-        SetBkMode(dc, TRANSPARENT);
-        all.bottom -= 5;
-        DrawTextW(dc, &mut [b'w' as u16], &mut all, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        SelectObject(dc, old_font);
-        SelectObject(dc, old);
-        let info = ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: picture, ..Default::default() };
-        let icon = CreateIconIndirect(&info);
-        for o in [HGDIOBJ::from(picture), mask.into(), yellow.into(), font.into()] {
-            let _ = DeleteObject(o);
-        }
-        let _ = DeleteDC(dc);
-        ReleaseDC(None, screen);
-        icon
+        let exe = GetModuleHandleW(None)?.into();
+        let id = PCWSTR(1 as _);
+        let (w, h) = (GetSystemMetrics(x), GetSystemMetrics(y));
+        Ok(HICON(LoadImageW(Some(exe), id, IMAGE_ICON, w, h, LR_DEFAULTCOLOR)?.0))
     }
 }

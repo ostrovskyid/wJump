@@ -1,6 +1,6 @@
 //! Background threads that look for targets, so a hanging app can't block the keyboard.
 
-use crate::model::{dedup, Element, MenuItem};
+use crate::model::{dedup, Element, Find, Found};
 use crate::scanner::{window_rect, Scanner};
 use crate::{desktop, menus, ocr};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -17,13 +17,6 @@ pub const MSG_SCANNED: u32 = WM_APP + 10;
 const GRACE: Duration = Duration::from_millis(60);
 const HELPERS: usize = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Find {
-    Clickable,
-    ScrollAreas,
-    Text,
-}
-
 #[derive(Clone, Copy)]
 pub struct Request {
     pub session: u32,
@@ -33,11 +26,6 @@ pub struct Request {
     pub other_windows: bool,
     pub menus: bool,
     pub ocr_when_empty: bool,
-}
-
-pub struct Found {
-    pub elements: Vec<Element>,
-    pub menu: Vec<MenuItem>,
 }
 
 pub struct Reply {
@@ -113,11 +101,11 @@ fn find(
         Find::Clickable => {}
     }
 
-    let windows = if req.other_windows { desktop::app_windows() } else { vec![] };
     let mut others = if req.taskbar { desktop::taskbars() } else { vec![] };
     others.retain(|&h| h != target);
-    let bars = others.len();
-    others.extend(desktop::others(&windows, target));
+    if req.other_windows {
+        others.extend(desktop::app_windows(target));
+    }
     for (i, h) in others.iter().enumerate() {
         let _ = helpers[i % helpers.len()].send((req.session, i, h.0 as isize));
     }
@@ -145,12 +133,8 @@ fn find(
     let mut elements = active;
     for part in parts {
         let hwnd = HWND(part.hwnd as _);
-        let is_app = part.order >= bars;
-        elements.extend(
-            part.elements
-                .into_iter()
-                .filter(|e| !is_app || !desktop::is_covered(&windows, hwnd, e.rect.center())),
-        );
+        let reachable = part.elements.into_iter().filter(|e| desktop::is_on_top(hwnd, e.rect.center()));
+        elements.extend(reachable);
     }
     Ok(Found { elements: dedup(elements), menu })
 }
