@@ -2,15 +2,15 @@
 //! It keeps focus in the target app, so open menus stay open.
 
 use crate::action::is_down;
-use crate::hints::{Key, Mods};
+use crate::input::{Key, Mods, Press};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::core::Result;
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// wparam = virtual key, lparam = bit 0 ctrl, bit 1 shift.
+/// wparam = virtual key, lparam = bit 0 ctrl, bit 1 shift, bit 2 auto-repeat.
 pub const MSG_KEY: u32 = WM_APP + 1;
 /// Alt/Win combination pressed: the user is going elsewhere.
 pub const MSG_CANCEL: u32 = WM_APP + 2;
@@ -98,25 +98,58 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool) -> bool {
     if !CAPTURING.load(Relaxed) {
         return slot.load(Relaxed); // auto-repeat of a key we already took
     }
-    if alt || is_down(VK_LWIN) || is_down(VK_RWIN) {
+    let win = is_down(VK_LWIN) || is_down(VK_RWIN);
+    if win && vk == VK_SPACE {
+        return false; // switching the keyboard layout, useful while searching
+    }
+    if alt || win {
         post(MSG_CANCEL, 0, 0);
         return false;
     }
-    if !slot.swap(true, Relaxed) {
-        let ctrl = CTRL_ARMED.load(Relaxed) && is_down(VK_CONTROL);
-        post(MSG_KEY, vk.0 as usize, ctrl as isize | (is_down(VK_SHIFT) as isize) << 1);
-    }
+    let repeat = slot.swap(true, Relaxed);
+    let ctrl = CTRL_ARMED.load(Relaxed) && is_down(VK_CONTROL);
+    let flags = ctrl as isize | (is_down(VK_SHIFT) as isize) << 1 | (repeat as isize) << 2;
+    post(MSG_KEY, vk.0 as usize, flags);
     true
 }
 
-pub fn decode(wparam: WPARAM, lparam: LPARAM) -> (Key, Mods) {
-    let key = match VIRTUAL_KEY(wparam.0 as u16) {
+/// Turns a posted key into what the modes work with. `target` decides the keyboard layout.
+pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
+    let vk = VIRTUAL_KEY(wparam.0 as u16);
+    let mods = Mods { ctrl: lparam.0 & 1 != 0, shift: lparam.0 & 2 != 0 };
+    let text = if mods.ctrl { None } else { typed_text(vk, mods.shift, target) };
+    let key = match vk {
         VK_ESCAPE => Key::Escape,
         VK_BACK => Key::Backspace,
         VK_TAB => Key::Tab,
+        VK_RETURN => Key::Enter,
+        VK_SPACE => Key::Space,
+        VK_UP => Key::Up,
+        VK_DOWN => Key::Down,
         // Letter key codes are the same in every layout, so Cyrillic etc. work too.
-        VIRTUAL_KEY(v @ 0x41..=0x5A) => Key::Char(v as u8 as char),
+        VIRTUAL_KEY(v @ 0x41..=0x5A) => Key::Letter(v as u8 as char),
+        VK_OEM_2 | VK_DIVIDE => Key::Slash,
+        _ if text == Some('/') => Key::Slash,
         _ => Key::Other,
     };
-    (key, Mods { ctrl: lparam.0 & 1 != 0, shift: lparam.0 & 2 != 0 })
+    Press { key, text, mods, repeat: lparam.0 & 4 != 0 }
+}
+
+/// The character a key types in the layout the target window uses.
+fn typed_text(vk: VIRTUAL_KEY, shift: bool, target: HWND) -> Option<char> {
+    /// Leaves the system's dead-key state alone.
+    const NO_SIDE_EFFECTS: u32 = 4;
+    unsafe {
+        let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, None));
+        let mut state = [0u8; 256];
+        if shift {
+            state[VK_SHIFT.0 as usize] = 0x80;
+        }
+        state[VK_CAPITAL.0 as usize] = (GetKeyState(VK_CAPITAL.0 as i32) & 1) as u8;
+        let scan = MapVirtualKeyExW(vk.0 as u32, MAPVK_VK_TO_VSC, Some(layout));
+        let mut out = [0u16; 8];
+        let n = ToUnicodeEx(vk.0 as u32, scan, &state, &mut out, NO_SIDE_EFFECTS, Some(layout));
+        let text = out.get(..usize::try_from(n).ok()?)?;
+        char::decode_utf16(text.iter().copied()).next()?.ok()
+    }
 }

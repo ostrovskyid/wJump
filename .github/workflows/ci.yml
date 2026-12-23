@@ -1,0 +1,78 @@
+# Every push: checks, tests and a release build, kept as a download on the run's page.
+# A tag such as v0.1.0 also publishes that build as a GitHub release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wjump
+          path: target/release/wjump.exe
+          if-no-files-found: error
+
+  # The real program in a real desktop session.
+  desktop:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wjump
+          path: target/release
+      - name: Settings window
+        run: node tests/settings.mjs
+      - name: Hints, keys and clicks
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./tests/e2e.ps1
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, build, desktop]
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wjump
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:TAG -ne "v$version") { throw "Tag $env:TAG does not match version $version in Cargo.toml" }
+          (Get-FileHash wjump.exe -Algorithm SHA256).Hash.ToLower() + '  wjump.exe' | Set-Content wjump.exe.sha256
+          gh release create $env:TAG wjump.exe wjump.exe.sha256 --verify-tag --title "wJump $version" --generate-notes

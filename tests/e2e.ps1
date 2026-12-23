@@ -8,13 +8,16 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint msg, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
 $dir = Join-Path ([IO.Path]::GetTempPath()) "wjump-e2e-$PID"
 [void](New-Item -ItemType Directory $dir)
-$events = "$dir\events.txt"; $log = "$dir\wjump.log"
-$CTRL = 0x11; $SHIFT = 0x10; $ESC = 0x1B; $TAB = 9; $SEMI = 0xBA
+$events = "$dir\events.txt"; $log = "$dir\wjump.log"; $config = "$dir\config.ini"
+# Only the test window, so labels match what --dump prints.
+Set-Content $config "taskbar = false`nother_windows = false`nocr_when_empty = false"
+$CTRL = 0x11; $SHIFT = 0x10; $ESC = 0x1B; $TAB = 9; $SEMI = 0xBA; $SLASH = 0xBF; $SPACE = 0x20; $ENTER = 13; $DOWN = 0x28
 $script:failed = 0
 
 function Lines($path) { if (Test-Path $path) { @(Get-Content -LiteralPath $path) } else { @() } }
@@ -27,18 +30,29 @@ function Down($vk) { [W.U]::keybd_event($vk, 0, 0, [UIntPtr]::Zero) }
 function Up($vk) { [W.U]::keybd_event($vk, 0, 2, [UIntPtr]::Zero) }
 function Tap($vk) { Down $vk; Up $vk }
 function Guard { if ([W.U]::GetForegroundWindow() -ne $hwnd) { throw 'Test window lost focus; stopped before sending keys elsewhere.' } }
-function Hints {
+function ShownCount { @(Lines $log | Where-Object { $_ -like 'shown*' }).Count }
+function WaitShown($n) { if (-not (WaitFor { (ShownCount) -gt $n } 6000)) { throw "hints did not appear: $(Lines $log)" } }
+function Hints([switch]$Scroll) {
     Guard
-    $n = @(Lines $log | Where-Object { $_ -like 'shown*' }).Count
-    Down $CTRL; Tap $SEMI; Up $CTRL
-    if (-not (WaitFor { @(Lines $log | Where-Object { $_ -like 'shown*' }).Count -gt $n })) { throw "hints did not appear: $(Lines $log)" }
+    $n = ShownCount
+    Down $CTRL; if ($Scroll) { Down $SHIFT }
+    Tap $SEMI
+    if ($Scroll) { Up $SHIFT }; Up $CTRL
+    WaitShown $n
+}
+function TypeText($text) { foreach ($c in $text.ToUpper().ToCharArray()) { Tap ([byte]$c) } }
+function Reload($text) {
+    $n = @(Lines $log | Where-Object { $_ -eq 'settings loaded' }).Count
+    Set-Content $config $text
+    [void][W.U]::PostMessage([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), 0x801E, 0, 0)
+    [void](WaitFor { @(Lines $log | Where-Object { $_ -eq 'settings loaded' }).Count -gt $n })
 }
 function LabelOf($name) {
     # Retries because a window or menu needs a moment to expose its elements after opening.
     $sw = [Diagnostics.Stopwatch]::StartNew()
     do {
         # Piped, because PowerShell does not wait for a windowed exe otherwise.
-        $all = @(& $Exe --dump $hwnd 2>$null | ForEach-Object { $_ })
+        $all = @(& $Exe --config $config --dump $hwnd 2>$null | ForEach-Object { $_ })
         $row = $all | ForEach-Object { , ($_ -split "`t") } | Where-Object { $_[1] -eq $name } | Select-Object -First 1
         if ($row) { return $row[0] }
         Start-Sleep -Milliseconds 50
@@ -73,7 +87,7 @@ $old = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$old)
 $target = $app = $null
 try {
     OpenTarget
-    $app = Start-Process $Exe -PassThru -ArgumentList '--log', "`"$log`""
+    $app = Start-Process $Exe -PassThru -ArgumentList '--config', "`"$config`"", '--log', "`"$log`""
     if (-not (WaitFor { (Lines $log) -contains 'ready' })) { throw 'wJump did not start (already running?)' }
     FocusTarget
 
@@ -98,11 +112,41 @@ try {
     Guard; Tap ([byte][char]'X')
     Check 'typing works normally afterwards' (WaitFor { @(Lines $events) -like 'text:?' } 1500)
 
-    $target.Kill(); [void]$target.WaitForExit(2000); Remove-Item -LiteralPath $events
-    OpenTarget '-Empty'; FocusTarget; Guard
+    Hints; Tap $SLASH; TypeText 'alph'; Tap $ENTER
+    Check 'search by name clicks the match' (WaitFor { @((Lines $events) -eq 'click:Alpha').Count -eq 2 } 1500)
+    Hints; Tap $SLASH; TypeText 'hidden'; Tap $ENTER
+    Check 'search runs an entry of a closed menu' (Saw 'command:4242')
+
+    $from = LabelOf 'Alpha'; $to = LabelOf 'Three'
+    Hints; 1..3 | ForEach-Object { Tap $TAB }; TypeLabel $from; Start-Sleep -Milliseconds 50; TypeLabel $to
+    Check 'drag from one hint to another' (Saw 'drag:Alpha')
+
+    Hints -Scroll; Tap ([byte][char]'J')
+    Check 'scroll mode scrolls down' (Saw 'wheel:-1')
+    Tap ([byte][char]'K')
+    Check 'scroll mode scrolls up' (Saw 'wheel:1')
+    Tap $ESC; Start-Sleep -Milliseconds 100
+
+    $plain = [int][regex]::Match((@(Lines $log) -like 'shown Clickable*')[-1], 'elements=(\d+)').Groups[1].Value
+    Reload 'taskbar = true'
+    Hints; Tap $ESC
+    $more = [int][regex]::Match((@(Lines $log) -like 'shown Clickable*')[-1], 'elements=(\d+)').Groups[1].Value
+    Check "changed settings apply at once, taskbar gets hints ($plain -> $more)" ($more -gt $plain)
+
+    function NewTarget($kind) { $target.Kill(); [void]$target.WaitForExit(2000); Remove-Item -LiteralPath $events; OpenTarget $kind; FocusTarget; Guard }
+    Reload "taskbar = false`nocr_when_empty = false"
+    NewTarget '-Empty'
     Down $CTRL; Tap $SEMI; Up $CTRL
     Check 'a window with nothing to click shows a message' ((WaitFor { (Lines $log) -like 'no hints: nothing*' }) -and (WaitFor { OverlayVisible } 500))
     Check 'the message goes away by itself' (WaitFor { -not (OverlayVisible) } 2500)
+
+    Reload "taskbar = false`nocr_when_empty = true"
+    NewTarget '-Painted'; Start-Sleep -Milliseconds 300
+    Hints; Tap $SLASH; TypeText 'painted'; Tap $ENTER
+    Check 'text without accessibility data can be found and clicked' (Saw 'painted:True')
+    $n = ShownCount; Hints; Tap $SPACE; WaitShown ($n + 1)
+    Check 'Space reads the text on demand' ((@(Lines $log) -like 'shown*')[-1] -like 'shown Text elements=1*')
+    Tap $ESC
 }
 finally {
     if ($app) { & $Exe --quit | Out-Null; Check '--quit stops the app' ($app.WaitForExit(2000)); if (-not $app.HasExited) { $app.Kill() } }

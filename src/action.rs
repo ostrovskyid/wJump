@@ -1,39 +1,81 @@
-//! Performs an action on the screen with real mouse input.
+//! Real mouse input: clicks, drags and scrolling.
 
 use crate::model::Action;
+use std::time::Duration;
 use windows::core::{Error, Result};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
+use windows::Win32::UI::WindowsAndMessaging::{SetCursorPos, WHEEL_DELTA};
 
-pub fn perform(action: Action, (x, y): (i32, i32)) -> Result<()> {
-    let mut inputs = Vec::new();
-    // A held Shift/Ctrl picked the action; the target app must not see it as Shift+click.
-    for vk in [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL] {
-        if is_down(vk) {
-            inputs.push(key_up(vk));
-        }
-    }
+type Point = (i32, i32);
+
+pub fn click(action: Action, (x, y): Point) -> Result<()> {
     let (down, up, times) = match action {
-        Action::Click => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 1),
+        Action::Click | Action::Drag => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 1),
         Action::DoubleClick => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 2),
         Action::RightClick => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 1),
     };
+    let mut inputs = release_modifiers();
     for _ in 0..times {
-        inputs.push(mouse(down));
-        inputs.push(mouse(up));
+        inputs.push(mouse(down, 0));
+        inputs.push(mouse(up, 0));
     }
-    unsafe {
-        SetCursorPos(x, y)?;
-        let sent = SendInput(&inputs, size_of::<INPUT>() as i32);
-        if sent as usize != inputs.len() {
-            return Err(Error::from_thread());
+    unsafe { SetCursorPos(x, y)? };
+    send(&inputs)
+}
+
+/// Drags on its own thread: apps only notice a drag that takes some time.
+pub fn drag(from: Point, to: Point) {
+    const STEPS: i32 = 12;
+    std::thread::spawn(move || -> Result<()> {
+        let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+        unsafe { SetCursorPos(from.0, from.1)? };
+        let mut press = release_modifiers();
+        press.push(mouse(MOUSEEVENTF_LEFTDOWN, 0));
+        send(&press)?;
+        pause(60);
+        for i in 1..=STEPS {
+            let at = |a: i32, b: i32| a + (b - a) * i / STEPS;
+            // Never return early here, or the button would stay pressed.
+            let _ = unsafe { SetCursorPos(at(from.0, to.0), at(from.1, to.1)) };
+            let _ = send(&[mouse(MOUSEEVENTF_MOVE, 0)]);
+            pause(12);
         }
-    }
-    Ok(())
+        pause(60);
+        send(&[mouse(MOUSEEVENTF_LEFTUP, 0)])
+    });
+}
+
+pub fn move_to((x, y): Point) -> Result<()> {
+    unsafe { SetCursorPos(x, y) }
+}
+
+/// Scrolls whatever is under the cursor. Positive is down / right.
+pub fn scroll(notches: i32, horizontal: bool) -> Result<()> {
+    let one = WHEEL_DELTA as i32 * notches.signum();
+    let event = if horizontal { mouse(MOUSEEVENTF_HWHEEL, one) } else { mouse(MOUSEEVENTF_WHEEL, -one) };
+    // Shift held for "G" would turn this into sideways scrolling.
+    let mut inputs = release_modifiers();
+    inputs.extend(std::iter::repeat_n(event, notches.unsigned_abs() as usize));
+    send(&inputs)
 }
 
 pub fn is_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
+}
+
+/// A held Shift or Ctrl was meant for wJump; the app must not see Shift+click.
+fn release_modifiers() -> Vec<INPUT> {
+    let keys = [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL];
+    keys.into_iter().filter(|&vk| is_down(vk)).map(key_up).collect()
+}
+
+fn send(inputs: &[INPUT]) -> Result<()> {
+    let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        Err(Error::from_thread())
+    }
 }
 
 fn key_up(vk: VIRTUAL_KEY) -> INPUT {
@@ -45,7 +87,7 @@ fn key_up(vk: VIRTUAL_KEY) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
 }
 
-fn mouse(flags: MOUSE_EVENT_FLAGS) -> INPUT {
-    let mi = MOUSEINPUT { dwFlags: flags, ..Default::default() };
+fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
+    let mi = MOUSEINPUT { dwFlags: flags, mouseData: data as u32, ..Default::default() };
     INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }
 }

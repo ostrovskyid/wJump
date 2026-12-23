@@ -2,13 +2,25 @@
 
 mod action;
 mod app;
+mod config;
+mod desktop;
+mod files;
 mod hints;
+mod input;
 mod keyboard;
+mod menus;
 mod model;
+mod ocr;
 mod overlay;
 mod scanner;
+mod scroll;
+mod search;
+mod settings;
 mod strategy;
+mod tray;
+mod worker;
 
+use std::path::PathBuf;
 use std::time::Instant;
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -21,38 +33,62 @@ use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOS
 
 const USAGE: &str = "wJump - click anything with the keyboard
 
-  wjump [--log FILE]       run in the background; Ctrl+; shows hints
+  wjump                    run in the background
+  wjump --settings         open the settings window
   wjump --quit             stop the running instance
+
+  --config FILE            use this settings file instead of the usual one
+  --log FILE               write timings and errors, never names of items
+
   wjump --scan HWND [N]    time N scans of a window and print a summary
-  wjump --dump HWND        list hint, name and position of every element found";
+  wjump --dump HWND        list hint, name, type and position of every element found
+  wjump --menus HWND       list the entries of closed classic menus
+  wjump --ocr HWND         list the text read from a window";
 
 fn main() -> Result<()> {
     unsafe {
         let _ = AttachConsole(ATTACH_PARENT_PROCESS);
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let config = take_option(&mut args, "--config").map_or_else(files::default_config, PathBuf::from);
+    let log = take_option(&mut args, "--log");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let running = unsafe { FindWindowW(overlay::CLASS, None) };
     match args[..] {
-        [] | ["--log", _] if running.is_ok() => {
-            eprintln!("wJump is already running");
-            Ok(())
-        }
-        [] => app::run(None),
-        ["--log", path] => app::run(Some(path)),
+        // Starting it again is the natural way to look for its settings.
+        [] if running.is_ok() => settings::run(config),
+        [] => app::run(config, log.as_deref()),
+        ["--settings"] => settings::run(config),
         ["--quit"] => match running {
             Ok(hwnd) => unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             Err(_) => Ok(()),
         },
         ["--scan", hwnd, ref rest @ ..] => {
-            let hwnd: isize = hwnd.parse().expect("HWND must be a decimal number");
             let n = rest.first().map_or(5, |n| n.parse().expect("N must be a number"));
-            bench(HWND(hwnd as _), n)
+            bench(window(hwnd), n)
         }
         ["--dump", hwnd] => {
-            let hwnd: isize = hwnd.parse().expect("HWND must be a decimal number");
-            dump(HWND(hwnd as _))
+            init_com()?;
+            let letters = files::load(&config).0.letters;
+            let found = scanner::Scanner::new()?.scan(window(hwnd))?;
+            for (label, e) in hints::labels(found.len(), &letters).iter().zip(&found) {
+                println!("{label}\t{}\t{}\t{:?}", e.name, e.kind, e.rect);
+            }
+            Ok(())
+        }
+        ["--menus", hwnd] => {
+            menus::read(window(hwnd)).iter().for_each(|m| println!("{}\t{}", m.command, m.path));
+            Ok(())
+        }
+        ["--ocr", hwnd] => {
+            init_com()?;
+            let start = Instant::now();
+            for e in ocr::read(scanner::window_rect(window(hwnd))?)? {
+                println!("{}\t{:?}", e.name, e.rect);
+            }
+            eprintln!("{:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+            Ok(())
         }
         _ => {
             println!("{USAGE}");
@@ -61,9 +97,23 @@ fn main() -> Result<()> {
     }
 }
 
+fn take_option(args: &mut Vec<String>, name: &str) -> Option<String> {
+    let at = args.iter().position(|a| a == name)?;
+    args.remove(at);
+    (at < args.len()).then(|| args.remove(at))
+}
+
+fn window(number: &str) -> HWND {
+    HWND(number.parse::<isize>().expect("HWND must be a decimal number") as _)
+}
+
+fn init_com() -> Result<()> {
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
+}
+
 /// Prints counts and timings only, never element names: those can be private.
 fn bench(hwnd: HWND, runs: usize) -> Result<()> {
-    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+    init_com()?;
     let mut scanner = scanner::Scanner::new()?;
     for run in 1..=runs {
         let start = Instant::now();
@@ -72,15 +122,6 @@ fn bench(hwnd: HWND, runs: usize) -> Result<()> {
         let named = found.iter().filter(|e| !e.name.is_empty()).count();
         let invokable = found.iter().filter(|e| e.invokable).count();
         println!("run={run} ms={ms:.1} elements={} named={named} invokable={invokable}", found.len());
-    }
-    Ok(())
-}
-
-fn dump(hwnd: HWND) -> Result<()> {
-    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
-    let found = scanner::Scanner::new()?.scan(hwnd)?;
-    for (label, e) in hints::labels(found.len()).iter().zip(&found) {
-        println!("{label}\t{}\t{}\t{:?}", e.name, e.kind, e.rect);
     }
     Ok(())
 }

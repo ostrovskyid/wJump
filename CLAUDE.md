@@ -11,23 +11,32 @@ without asking. **Windows only for now**: no cross-platform abstractions. Work t
 cargo test                        # unit tests (pure logic)
 cargo clippy --all-targets        # keep it free of warnings
 cargo build --release             # target\release\wjump.exe
+node tests/settings.mjs           # real settings window, own config; no keyboard or mouse needed
 pwsh tests/e2e.ps1                # real hotkey, keys and clicks in a test window
+target\release\wjump.exe --settings       # settings window (--config FILE for another file)
 target\release\wjump.exe --log FILE       # run with a log (timings, actions)
 target\release\wjump.exe --scan HWND 5    # time 5 scans of a window
 target\release\wjump.exe --dump HWND      # list hint, name, type, position
+target\release\wjump.exe --menus HWND     # entries of closed classic menus
+target\release\wjump.exe --ocr HWND       # text read from a window, with timing
 target\release\wjump.exe --quit
 ```
 
 - If `cargo` is not found, the shell predates the install: add `%USERPROFILE%\.cargo\bin` to PATH.
 - Run `--quit` before a release build and before the e2e test: a running exe is locked, and
   only one instance is allowed.
-- The e2e test takes over keyboard and mouse for a few seconds. Tell the user before running it.
+- The e2e test takes over keyboard and mouse for about half a minute. Tell the user before running
+  it. It can't run while the screen is locked (there is no foreground window then).
+- Tests must pass `--config`, so they never touch the user's settings or the autostart entry.
 - The release exe is a windowed program. PowerShell only waits for it and captures its output
   when it is piped: `wjump.exe --dump $h | ForEach-Object { $_ }`.
 
 ## Structure
 
-hotkey -> `scanner` (worker thread) -> `Vec<Element>` -> mode -> `Action`
+hotkey -> `worker` (threads: `scanner`, `menus`, `ocr`) -> `Vec<Element>` -> mode -> `Action`
+
+The settings window is a separate process of the same exe, so the resident one stays small. They
+talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 
 | File | Role |
 |---|---|
@@ -37,10 +46,20 @@ hotkey -> `scanner` (worker thread) -> `Vec<Element>` -> mode -> `Action`
 | `src/strategy.rs` | picks full scan or skip-hidden scan per browser window. No Windows code |
 | `src/keyboard.rs` | keyboard hook, installed only while hints are showing |
 | `src/overlay.rs` | the window that draws the badges |
-| `src/action.rs` | mouse input |
+| `src/input.rs` | what a key press is. No Windows code |
+| `src/search.rs`, `src/scroll.rs` | the search and scroll modes. No Windows code |
+| `src/config.rs` | settings: parsing, checking, writing. No Windows code |
+| `src/files.rs` | where settings are stored, start with Windows |
+| `src/settings.rs`, `src/settings.html` | settings window (WebView2) |
+| `src/worker.rs` | background threads; merges the active window, taskbar and other windows |
+| `src/desktop.rs` | which windows exist, what covers what, elevated apps |
+| `src/menus.rs`, `src/ocr.rs` | closed classic menus, text on the screen |
+| `src/tray.rs` | tray icon and its menu |
+| `src/action.rs` | mouse input: click, drag, wheel |
 | `src/app.rs` | message loop and session state |
 
-A new mode (search) belongs next to `hints.rs`: pure logic with unit tests.
+A new mode belongs next to `hints.rs`: pure logic with unit tests. A new setting goes into
+`config.rs`, and into both the form and the `order` list in `settings.html`.
 
 ## Rules that are easy to break
 
@@ -59,4 +78,7 @@ A new mode (search) belongs next to `hints.rs`: pure logic with unit tests.
   and other layouts.
 - **Clicks:** held Shift/Ctrl is released before clicking, otherwise the app sees Shift+click.
 - **Privacy:** element names can be private. Never write them to the log; only `--dump` prints them.
-- **Dependencies:** only the `windows` crate. Ask before adding another.
+- **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others.
+- **OCR:** hide the overlay first, or our own hints get read.
+- **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding
+  another.

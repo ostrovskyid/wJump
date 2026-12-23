@@ -1,0 +1,83 @@
+//! Where settings live, and the "start with Windows" entry.
+
+use crate::config::Config;
+use std::io;
+use std::path::{Path, PathBuf};
+use windows::core::{w, Result, HSTRING, PCWSTR};
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::System::Registry::*;
+
+const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+const RUN_NAME: PCWSTR = w!("wJump");
+
+fn folder(variable: &str) -> PathBuf {
+    std::env::var_os(variable).map_or_else(std::env::temp_dir, PathBuf::from).join("wJump")
+}
+
+pub fn default_config() -> PathBuf {
+    folder("APPDATA").join("config.ini")
+}
+
+/// Private cache of the settings window.
+pub fn webview_data() -> PathBuf {
+    folder("LOCALAPPDATA").join("settings-window")
+}
+
+/// Reads the settings. A missing file means defaults.
+pub fn load(path: &Path) -> (Config, Vec<String>) {
+    match std::fs::read(path) {
+        Ok(bytes) => Config::parse(&String::from_utf8_lossy(&bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (Config::default(), vec![]),
+        Err(e) => (Config::default(), vec![format!("{}: {e}", path.display())]),
+    }
+}
+
+/// Writes to a temporary file first, so a crash can't leave half a config.
+pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, config.to_string())?;
+    std::fs::rename(temporary, path)
+}
+
+/// Makes Windows start wJump, or stop doing so, as the settings say. Settings from another place
+/// (`--config`) are for trying things out and leave this alone.
+pub fn apply_start_with_windows(path: &Path, config: &Config) -> Result<()> {
+    if path != default_config() {
+        return Ok(());
+    }
+    set_start_with_windows(config.start_with_windows)
+}
+
+fn set_start_with_windows(on: bool) -> Result<()> {
+    unsafe {
+        if !on {
+            let result = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME);
+            return if result == ERROR_FILE_NOT_FOUND { Ok(()) } else { result.ok() };
+        }
+        let exe = std::env::current_exe().unwrap_or_default();
+        let command = HSTRING::from(format!("\"{}\"", exe.display()));
+        let size = (command.len() as u32 + 1) * 2;
+        let data = Some(command.as_ptr().cast());
+        RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, REG_SZ.0, data, size).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_settings_load_again() {
+        let dir = std::env::temp_dir().join(format!("wjump-test-{}", std::process::id()));
+        let path = dir.join("sub").join("config.ini");
+        assert_eq!(load(&path), (Config::default(), vec![]));
+        let config = Config { font_size: 21, ..Default::default() };
+        save(&path, &config).unwrap();
+        save(&path, &config).unwrap();
+        assert_eq!(load(&path), (config, vec![]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

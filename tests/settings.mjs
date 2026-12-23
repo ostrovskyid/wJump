@@ -1,0 +1,118 @@
+// Drives the real settings window through WebView2's debugging port. Needs no keyboard or mouse,
+// and uses its own settings file, so it also works while the screen is locked.
+// Usage: node tests/settings.mjs [wjump.exe]
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const exe = process.argv[2] ?? 'target/release/wjump.exe';
+const dir = mkdtempSync(join(tmpdir(), 'wjump-settings-'));
+const config = join(dir, 'config.ini'), log = join(dir, 'app.log'), port = 9300 + process.pid % 500;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(check, ms = 8000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(30)) { const v = await check(); if (v) return v; }
+  return false;
+}
+// Fills in the open file dialog of a process and presses its main button.
+const answerDialog = (pid, file) => new Promise(done => {
+  const script = `
+Add-Type -Namespace D -Name U -MemberDefinition @'
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+public static IntPtr Edit(IntPtr parent) {
+  for (IntPtr c = FindWindowEx(parent, IntPtr.Zero, null, null); c != IntPtr.Zero; c = FindWindowEx(parent, c, null, null)) {
+    if (!IsWindowVisible(c)) continue;
+    if (FindWindowEx(parent, IntPtr.Zero, "Edit", null) == c) return c;
+    IntPtr e = Edit(c); if (e != IntPtr.Zero) return e;
+  }
+  return IntPtr.Zero;
+}
+public static IntPtr Dialog(uint pid) {
+  for (IntPtr h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32770", null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, "#32770", null)) {
+    uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) return h;
+  }
+  return IntPtr.Zero;
+}
+'@
+foreach ($i in 1..100) { $d = [D.U]::Dialog(${pid}); if ($d -ne 0) { $e = [D.U]::Edit($d); if ($e -ne 0) { break } }; Start-Sleep -Milliseconds 50 }
+if (-not $e) { 'no dialog'; exit }
+Start-Sleep -Milliseconds 400
+[void][D.U]::SendMessage($e, 0xC, 0, '${file}'); [void][D.U]::PostMessage($d, 0x111, 1, 0); 'answered'`;
+  const p = spawn('pwsh', ['-NoProfile', '-Command', script]); let out = '';
+  p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); p.on('close', () => done(out.trim()));
+});
+let failed = 0;
+const check = (what, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${ok ? '' : '  ' + detail}`); if (!ok) failed++; };
+
+writeFileSync(config, 'font_size = 17\nletters = ASDFGHJKL\n');
+const app = spawn(exe, ['--config', config, '--log', log]);
+const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, LOCALAPPDATA: dir };
+let win;
+try {
+  check('the app starts', await until(() => existsSync(log) && readFileSync(log, 'utf8').includes('ready')));
+  const loads = () => readFileSync(log, 'utf8').split('settings loaded').length - 1;
+  const opened = Date.now();
+  win = spawn(exe, ['--settings', '--config', config], { env });
+  const page = await until(async () => {
+    try { return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); } catch { return null; }
+  }, 20000);
+  if (!page) throw new Error('settings window did not open');
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise(r => ws.onopen = r);
+  let id = 0; const waiting = new Map();
+  ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.result ?? d); };
+  const cdp = (method, params = {}) => new Promise((r, no) => { waiting.set(++id, r); setTimeout(() => no(new Error(method + ' got no answer')), 5000).unref(); ws.send(JSON.stringify({ id, method, params })); });
+  const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result?.value;
+  const status = () => js(`document.getElementById('status').textContent`);
+  await cdp('Emulation.setFocusEmulationEnabled', { enabled: true }); // key events need a focused page
+  const press = async (code, key, vk, modifiers) => {
+    await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key, windowsVirtualKeyCode: vk, modifiers });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode: vk, modifiers });
+  };
+  const set = (what, value) => js(`(()=>{const e=document.getElementById('${what}');e[e.type==='checkbox'?'checked':'value']=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+
+  check('the form shows the saved settings', await until(() => js(`document.getElementById('font_size').value==='17' && document.getElementById('letters').value==='ASDFGHJKL'`)));
+  console.log(`      opened in ${Date.now() - opened} ms`);
+  check('Save is off until something changes', await js(`document.getElementById('save').disabled`));
+
+  await js(`document.querySelector('[data-key=hotkey]').focus(); document.querySelector('[data-key=hotkey]').click()`);
+  await press('KeyJ', 'j', 74, 0);
+  check('a hotkey without Ctrl, Alt or Win is refused', (await status()).startsWith('Add Ctrl'));
+  await press('KeyJ', 'J', 74, 1 | 2);
+  check('a hotkey can be recorded', await js(`keys.hotkey`) === 'ctrl+alt+j', await js('keys.hotkey'));
+  await set('font_size', 20); await set('taskbar', false); await set('click_color', '#ff8800');
+  const before = loads();
+  await js(`document.getElementById('save').click()`);
+  check('Save says so', await until(async () => await status() === 'Saved'), await status());
+  const text = readFileSync(config, 'utf8');
+  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
+  check('the running app takes them over', await until(() => loads() > before));
+
+  await set('letters', 'AA');
+  await js(`document.getElementById('save').click()`);
+  check('a wrong value is explained and not saved', await until(async () => (await js(`document.getElementById('status').className`)) === 'bad') && readFileSync(config, 'utf8') === text, await status());
+  await js(`document.getElementById('reset').click()`);
+  check('Reset fills in the defaults but does not save', await until(async () => await js(`document.getElementById('font_size').value`) === '13') && readFileSync(config, 'utf8') === text);
+
+  const exported = join(dir, 'shared.ini');
+  await set('font_size', 25);
+  await js(`document.getElementById('export').click()`);
+  const answer = await answerDialog(win.pid, exported);
+  check('Export writes a file', await until(async () => existsSync(exported) && (await status()).startsWith('Exported')) && readFileSync(exported, 'utf8').includes('font_size = 25'), `${answer}; ${await status()}`);
+  await set('font_size', 9);
+  await js(`document.getElementById('import').click()`);
+  const second = await answerDialog(win.pid, exported);
+  check('Import fills in the form', await until(async () => await js(`document.getElementById('font_size').value`) === '25'), `${second}; ${await status()}`);
+  check('Import changes nothing until saved', readFileSync(config, 'utf8') === text);
+  ws.close();
+} catch (e) { check('no crash', false, e.stack); }
+finally {
+  win?.kill(); app.kill();
+  await sleep(500);
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+process.exit(failed);

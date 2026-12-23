@@ -1,5 +1,7 @@
 //! Data shared by scanners, modes and actions. No Windows types here.
 
+use crate::input::Mods;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub left: i32,
@@ -20,6 +22,9 @@ impl Rect {
     }
     pub fn center(&self) -> (i32, i32) {
         (self.left + self.width() / 2, self.top + self.height() / 2)
+    }
+    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
     pub fn intersect(&self, o: &Rect) -> Option<Rect> {
         let r = Rect::new(
@@ -49,11 +54,40 @@ pub struct Element {
     pub invokable: bool,
 }
 
+/// An entry of a menu that is not open. It has no place on the screen, only a command.
+#[derive(Clone, Debug)]
+pub struct MenuItem {
+    /// For example "File > Save as".
+    pub path: String,
+    pub command: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Click,
     DoubleClick,
     RightClick,
+    Drag,
+}
+
+impl Action {
+    /// Ctrl or Shift on the last key overrides the chosen action.
+    pub fn with(self, mods: Mods) -> Action {
+        match self {
+            Action::Drag => Action::Drag,
+            _ if mods.ctrl => Action::DoubleClick,
+            _ if mods.shift => Action::RightClick,
+            _ => self,
+        }
+    }
+    pub fn next(self) -> Action {
+        match self {
+            Action::Click => Action::DoubleClick,
+            Action::DoubleClick => Action::RightClick,
+            Action::RightClick => Action::Drag,
+            Action::Drag => Action::Click,
+        }
+    }
 }
 
 /// Drops elements covering practically the same area (e.g. a list item and the link filling it).

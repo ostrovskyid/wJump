@@ -1,35 +1,19 @@
 //! Hint labels and the hint-mode state machine. Pure logic, no Windows calls.
 
+use crate::input::{Key, Press};
 use crate::model::{Action, Rect};
 
-/// Easy-to-reach keys first.
-const ALPHABET: &[u8] = b"SADFJKLEWCMPGH";
-
 /// `n` prefix-free labels, so a completed label is never the start of another one.
-pub fn labels(n: usize) -> Vec<String> {
+/// Letters that come first in `alphabet` are used most.
+pub fn labels(n: usize, alphabet: &str) -> Vec<String> {
     let mut tree = vec![String::new()];
     let mut start = 0;
     while tree.len() - start < n || tree.len() == 1 {
         let parent = tree[start].clone();
         start += 1;
-        tree.extend(ALPHABET.iter().map(|&c| format!("{parent}{}", c as char)));
+        tree.extend(alphabet.chars().map(|c| format!("{parent}{c}")));
     }
     tree[start..].iter().take(n).cloned().collect()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    Char(char),
-    Backspace,
-    Tab,
-    Escape,
-    Other,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Mods {
-    pub ctrl: bool,
-    pub shift: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,17 +22,23 @@ pub enum Outcome {
     Redraw,
     Cancel,
     Run { index: usize, action: Action },
+    Drag { from: usize, to: usize },
+    /// Switch to search by name.
+    Search,
+    /// Find targets by reading the text on the screen.
+    ReadText,
 }
 
 pub struct HintMode {
     labels: Vec<String>,
     typed: String,
     action: Action,
+    drag_from: Option<usize>,
 }
 
 impl HintMode {
-    pub fn new(count: usize) -> Self {
-        Self { labels: labels(count), typed: String::new(), action: Action::Click }
+    pub fn new(count: usize, alphabet: &str) -> Self {
+        Self { labels: labels(count, alphabet), typed: String::new(), action: Action::Click, drag_from: None }
     }
     pub fn labels(&self) -> &[String] {
         &self.labels
@@ -59,33 +49,34 @@ impl HintMode {
     pub fn action(&self) -> Action {
         self.action
     }
+    pub fn drag_from(&self) -> Option<usize> {
+        self.drag_from
+    }
 
-    pub fn key(&mut self, key: Key, mods: Mods) -> Outcome {
-        match key {
+    pub fn key(&mut self, p: Press) -> Outcome {
+        if p.repeat && p.key != Key::Backspace {
+            return Outcome::Ignore;
+        }
+        match p.key {
             Key::Escape => Outcome::Cancel,
+            Key::Slash if self.drag_from.is_none() => Outcome::Search,
+            Key::Space if self.drag_from.is_none() => Outcome::ReadText,
             Key::Tab => {
-                self.action = match self.action {
-                    Action::Click => Action::DoubleClick,
-                    Action::DoubleClick => Action::RightClick,
-                    Action::RightClick => Action::Click,
-                };
+                self.action = self.action.next();
+                self.drag_from = None;
                 Outcome::Redraw
             }
-            Key::Backspace => match self.typed.pop() {
-                Some(_) => Outcome::Redraw,
-                None => Outcome::Ignore,
-            },
-            Key::Char(c) => {
-                let next = format!("{}{}", self.typed, c.to_ascii_uppercase());
+            Key::Backspace => {
+                if self.typed.pop().is_some() || self.drag_from.take().is_some() {
+                    Outcome::Redraw
+                } else {
+                    Outcome::Ignore
+                }
+            }
+            Key::Letter(c) => {
+                let next = format!("{}{c}", self.typed);
                 if let Some(index) = self.labels.iter().position(|l| *l == next) {
-                    let action = if mods.ctrl {
-                        Action::DoubleClick
-                    } else if mods.shift {
-                        Action::RightClick
-                    } else {
-                        self.action
-                    };
-                    return Outcome::Run { index, action };
+                    return self.pick(index, p);
                 }
                 if self.labels.iter().any(|l| l.starts_with(&next)) {
                     self.typed = next;
@@ -94,7 +85,22 @@ impl HintMode {
                     Outcome::Ignore
                 }
             }
-            Key::Other => Outcome::Ignore,
+            _ => Outcome::Ignore,
+        }
+    }
+
+    fn pick(&mut self, index: usize, p: Press) -> Outcome {
+        if self.action != Action::Drag {
+            return Outcome::Run { index, action: self.action.with(p.mods) };
+        }
+        match self.drag_from {
+            Some(from) if from == index => Outcome::Ignore,
+            Some(from) => Outcome::Drag { from, to: index },
+            None => {
+                self.drag_from = Some(index);
+                self.typed.clear();
+                Outcome::Redraw
+            }
         }
     }
 }
@@ -125,35 +131,42 @@ pub fn place_badges(targets: &[Rect], sizes: &[(i32, i32)], bounds: Rect) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::Mods;
 
+    const ABC: &str = "SADFJKLEWCMPGH";
     const NONE: Mods = Mods { ctrl: false, shift: false };
 
+    fn press(key: Key, mods: Mods) -> Press {
+        Press { key, text: None, mods, repeat: false }
+    }
     fn type_label(m: &mut HintMode, label: &str, last: Mods) -> Outcome {
         let mut out = Outcome::Ignore;
         for (i, c) in label.chars().enumerate() {
-            out = m.key(Key::Char(c), if i + 1 == label.len() { last } else { NONE });
+            out = m.key(press(Key::Letter(c), if i + 1 == label.len() { last } else { NONE }));
         }
         out
     }
 
     #[test]
     fn labels_are_unique_prefix_free_and_exact_count() {
-        for n in [0, 1, 2, 14, 15, 27, 196, 197, 1000] {
-            let l = labels(n);
-            assert_eq!(l.len(), n);
-            for (i, a) in l.iter().enumerate() {
-                assert!(!a.is_empty());
-                assert!(l.iter().enumerate().all(|(j, b)| i == j || !b.starts_with(a.as_str())));
+        for abc in [ABC, "ASDF"] {
+            for n in [0, 1, 2, 14, 15, 27, 196, 197, 1000] {
+                let l = labels(n, abc);
+                assert_eq!(l.len(), n);
+                for (i, a) in l.iter().enumerate() {
+                    assert!(!a.is_empty());
+                    assert!(l.iter().enumerate().all(|(j, b)| i == j || !b.starts_with(a.as_str())));
+                }
             }
         }
-        assert!(labels(14).iter().all(|l| l.len() == 1));
-        assert!(labels(196).iter().all(|l| l.len() <= 2));
+        assert!(labels(14, ABC).iter().all(|l| l.len() == 1));
+        assert!(labels(196, ABC).iter().all(|l| l.len() <= 2));
     }
 
     #[test]
     fn every_label_selects_its_own_element() {
-        for (i, l) in labels(300).iter().enumerate() {
-            let got = type_label(&mut HintMode::new(300), l, NONE);
+        for (i, l) in labels(300, ABC).iter().enumerate() {
+            let got = type_label(&mut HintMode::new(300, ABC), l, NONE);
             assert_eq!(got, Outcome::Run { index: i, action: Action::Click });
         }
     }
@@ -161,25 +174,37 @@ mod tests {
     #[test]
     fn modifiers_and_tab_choose_the_action() {
         let run = |action| Outcome::Run { index: 0, action };
-        let l = &labels(300)[0];
+        let l = &labels(300, ABC)[0];
         let ctrl = Mods { ctrl: true, shift: false };
         let shift = Mods { ctrl: false, shift: true };
-        assert_eq!(type_label(&mut HintMode::new(300), l, ctrl), run(Action::DoubleClick));
-        assert_eq!(type_label(&mut HintMode::new(300), l, shift), run(Action::RightClick));
-        let mut m = HintMode::new(300);
-        m.key(Key::Tab, NONE);
+        assert_eq!(type_label(&mut HintMode::new(300, ABC), l, ctrl), run(Action::DoubleClick));
+        assert_eq!(type_label(&mut HintMode::new(300, ABC), l, shift), run(Action::RightClick));
+        let mut m = HintMode::new(300, ABC);
+        m.key(press(Key::Tab, NONE));
         assert_eq!(type_label(&mut m, l, NONE), run(Action::DoubleClick));
     }
 
     #[test]
+    fn drag_needs_two_different_labels() {
+        let l = labels(300, ABC);
+        let mut m = HintMode::new(300, ABC);
+        (0..3).for_each(|_| assert_eq!(m.key(press(Key::Tab, NONE)), Outcome::Redraw));
+        assert_eq!(m.action(), Action::Drag);
+        assert_eq!(type_label(&mut m, &l[5], NONE), Outcome::Redraw);
+        assert_eq!(m.drag_from(), Some(5));
+        assert_eq!(type_label(&mut m, &l[7], NONE), Outcome::Drag { from: 5, to: 7 });
+    }
+
+    #[test]
     fn wrong_key_is_ignored_and_backspace_undoes() {
-        let mut m = HintMode::new(300);
-        assert_eq!(m.key(Key::Char('Z'), NONE), Outcome::Ignore);
-        let first = labels(300)[299].chars().next().unwrap();
-        assert_eq!(m.key(Key::Char(first), NONE), Outcome::Redraw);
-        assert_eq!(m.key(Key::Backspace, NONE), Outcome::Redraw);
+        let mut m = HintMode::new(300, ABC);
+        assert_eq!(m.key(press(Key::Letter('Z'), NONE)), Outcome::Ignore);
+        let first = labels(300, ABC)[299].chars().next().unwrap();
+        assert_eq!(m.key(press(Key::Letter(first), NONE)), Outcome::Redraw);
+        assert_eq!(m.key(press(Key::Backspace, NONE)), Outcome::Redraw);
         assert_eq!(m.typed(), "");
-        assert_eq!(m.key(Key::Escape, NONE), Outcome::Cancel);
+        assert_eq!(m.key(press(Key::Slash, NONE)), Outcome::Search);
+        assert_eq!(m.key(press(Key::Escape, NONE)), Outcome::Cancel);
     }
 
     #[test]

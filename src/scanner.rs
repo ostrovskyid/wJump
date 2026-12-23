@@ -39,6 +39,7 @@ pub struct Scanner {
     /// Like `cache`, but the elements can be queried further.
     walk_cache: IUIAutomationCacheRequest,
     history: HashMap<isize, History>,
+    scrollable: IUIAutomationCondition,
 }
 
 /// From this many visible children on, each child is bulk-queried instead of walked into.
@@ -98,7 +99,14 @@ impl Scanner {
             let cache = new_cache()?;
             // Only cached values are read, so skip creating a live reference per element.
             cache.SetAutomationElementMode(AutomationElementMode_None)?;
-            Ok(Self { uia, condition, cache, visible, walk_cache, history: HashMap::new() })
+            let scrollable = uia.CreateAndCondition(
+                &visible,
+                &uia.CreatePropertyCondition(
+                    UIA_ScrollVerticallyScrollablePropertyId,
+                    &VARIANT::from(true),
+                )?,
+            )?;
+            Ok(Self { uia, condition, cache, visible, walk_cache, history: HashMap::new(), scrollable })
         }
     }
 
@@ -121,6 +129,20 @@ impl Scanner {
         let mut found = dedup(found);
         found.truncate(MAX_ELEMENTS);
         Ok(found)
+    }
+
+    /// Areas of a window that can be scrolled up and down.
+    pub fn scroll_areas(&self, hwnd: HWND) -> Result<Vec<Element>> {
+        let window = window_rect(hwnd)?;
+        let mut found = Vec::new();
+        unsafe {
+            let root = self.uia.ElementFromHandle(hwnd)?;
+            let all = root.FindAllBuildCache(TreeScope_Subtree, &self.scrollable, &self.cache)?;
+            for i in 0..all.Length()? {
+                found.extend(read(&all.GetElement(i)?, &window));
+            }
+        }
+        Ok(dedup(found))
     }
 
     fn scan_window(&mut self, hwnd: HWND, out: &mut Vec<Element>) -> Result<()> {
@@ -205,7 +227,7 @@ fn is_browser(hwnd: HWND) -> bool {
     matches!(class_name(hwnd).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass")
 }
 
-fn class_name(hwnd: HWND) -> String {
+pub fn class_name(hwnd: HWND) -> String {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
     String::from_utf16_lossy(&class[..n])

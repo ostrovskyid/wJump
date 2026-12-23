@@ -1,6 +1,6 @@
 # wJump
 
-Click anything on a Windows screen with the keyboard. Prototype.
+Click anything on a Windows screen with the keyboard.
 
 Press `Ctrl+;`, then type the letters shown on the item you want.
 
@@ -9,17 +9,44 @@ Press `Ctrl+;`, then type the letters shown on the item you want.
 | label | click |
 | `Ctrl` + last letter | double-click |
 | `Shift` + last letter | right-click |
-| `Tab` | switch the default: click, double-click, right-click |
+| `Tab` | switch: click, double-click, right-click, drag (type the start, then the end) |
+| `/` | search by name, also in closed classic menus; arrows choose, `Enter` clicks |
+| `Space` | read the text on the screen and put hints on it |
 | `Backspace` / `Esc` | undo a letter / cancel |
+
+Press `Ctrl+Shift+;` to scroll: `J` `K` lines, `D` `U` pages, `H` `L` sideways, `G` top,
+`Shift+G` end, `Esc` to stop.
+
+## Settings
+
+Click the wJump icon next to the clock, or start wJump a second time. You can change the hotkeys,
+hint letters, size, colors and where to look, and export or import everything as a file.
+
+Settings are kept in `%APPDATA%\wJump\config.ini`, plain `name = value` lines. Wrong values are
+reported and replaced by defaults. The window needs Microsoft Edge WebView2, which is part of
+Windows 11.
+
+## Build
 
 ```
 cargo build --release
 target\release\wjump.exe            run in the background
+target\release\wjump.exe --settings open the settings
 target\release\wjump.exe --quit     stop it
-target\release\wjump.exe --scan HWND [N]   time N scans of a window
-target\release\wjump.exe --dump HWND       list what was found in a window
+target\release\wjump.exe --help     all options
 ```
 
-Tests: `cargo test`, then `pwsh tests/e2e.ps1` (takes over keyboard and mouse for a few seconds).
+GitHub Actions runs the tests and builds the exe on every push to `main`. To publish a release, set
+the version in `Cargo.toml`, commit, then push a tag with the same version:
 
-Not done yet: see [PLAN.md](PLAN.md). Notes for contributors are in [CLAUDE.md](CLAUDE.md).
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Tests: `cargo test`, `node tests/settings.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
+mouse for about half a minute).
+
+Apps running as administrator can only be clicked if wJump runs as administrator too.
+
+See [PLAN.md](PLAN.md) for what is left. Notes for contributors are in [CLAUDE.md](CLAUDE.md).

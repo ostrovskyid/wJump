@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>wJump settings</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f9;--card:#fff;--line:#e0e3eb;--text:#1b1f2a;--dim:#626a7c;--accent:#2f5fd0;--on-accent:#fff;--field:#fff;--bad:#b3261e;--good:#1a7f4b}
+@media(prefers-color-scheme:dark){:root{--bg:#171a21;--card:#20242e;--line:#333a48;--text:#eaedf5;--dim:#9aa3b8;--accent:#86a8ff;--on-accent:#101523;--field:#171a21;--bad:#ff9b93;--good:#7ddba4}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;height:100vh;display:grid;grid-template-rows:1fr auto;user-select:none}
+main{overflow:auto;padding:20px 24px}
+.wrap{max-width:680px;margin:0 auto;display:grid;gap:20px}
+h2{font-size:14px;font-weight:600;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px}
+.row{display:flex;align-items:center;gap:16px;padding:12px 16px;min-height:56px}
+.row+.row{border-top:1px solid var(--line)}
+.row>label,.row>.label{flex:1;min-width:0}
+small{display:block;color:var(--dim);font-size:12.5px}
+input[type=text],input[type=number],button{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 10px;height:34px}
+input[type=number]{width:76px}
+#letters{width:220px;font-family:Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
+button{cursor:pointer;background:var(--card)}
+button:hover{border-color:var(--dim)}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600;min-width:88px}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.key{min-width:170px;font-weight:600;text-align:center}
+.key.recording{border-color:var(--accent);color:var(--accent);font-weight:400}
+.clear{padding:6px 8px;border-color:transparent;background:none;color:var(--dim)}
+input[type=checkbox]{appearance:none;width:40px;height:22px;border-radius:11px;background:var(--line);border:1px solid var(--dim);position:relative;margin:0;cursor:pointer;flex:none}
+input[type=checkbox]::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--dim)}
+input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
+input[type=checkbox]:checked::after{left:21px;background:var(--on-accent)}
+.colors{display:flex;gap:16px;flex-wrap:wrap}
+.colors label{display:grid;justify-items:center;gap:4px;font-size:12.5px;color:var(--dim)}
+input[type=color]{appearance:none;width:44px;height:30px;padding:0;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:3px}
+input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
+.preview{display:flex;gap:28px;align-items:center;flex-wrap:wrap;padding:18px 16px}
+.preview span{position:relative;border:1px solid var(--line);border-radius:4px;padding:10px 16px 10px 40px;color:var(--dim)}
+.preview b{position:absolute;left:-1px;top:-1px;font-family:Consolas,monospace;border:1px solid #463c14;padding:0 3px;line-height:1.2}
+footer{border-top:1px solid var(--line);background:var(--card);padding:12px 24px;display:flex;gap:8px;align-items:center}
+#status{flex:1;min-width:0;color:var(--dim);white-space:pre-line;max-height:72px;overflow:auto;user-select:text}
+#status.bad{color:var(--bad)}#status.good{color:var(--good)}
+table{border-collapse:collapse;width:100%}
+td{padding:7px 16px;vertical-align:top}tr+tr td{border-top:1px solid var(--line)}
+td:first-child{width:210px;white-space:nowrap}
+kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 6px;background:var(--bg)}
+</style>
+</head>
+<body>
+<main><div class="wrap">
+<section><h2>Shortcuts</h2><div class="card">
+  <div class="row"><div class="label" id="l-hotkey">Show hints<small>Click the button, then press the keys you want</small></div><button class="key" data-key="hotkey" aria-labelledby="l-hotkey"></button></div>
+  <div class="row"><div class="label" id="l-scroll">Scroll with the keyboard</div><button class="clear" id="no-scroll">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll"></button></div>
+</div></section>
+<section><h2>Hints</h2><div class="card">
+  <div class="preview" aria-hidden="true"><span><b data-c="click_color">S</b>Click</span><span><b data-c="double_color">A</b>Double</span><span><b data-c="right_color">D</b>Right</span><span><b data-c="drag_color">F</b>Drag</span></div>
+  <div class="row"><label for="letters">Letters<small>The first ones are used most. At least 4, no repeats</small></label><input type="text" id="letters" maxlength="26" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><label for="font_size">Size</label><input type="number" id="font_size" min="8" max="32"></div>
+  <div class="row"><div class="label">Colors</div><div class="colors">
+    <label><input type="color" id="click_color">Click</label><label><input type="color" id="double_color">Double</label><label><input type="color" id="right_color">Right</label><label><input type="color" id="drag_color">Drag</label><label><input type="color" id="text_color">Text</label></div></div>
+</div></section>
+<section><h2>Where to look</h2><div class="card">
+  <div class="row"><label for="taskbar">Taskbar</label><input type="checkbox" id="taskbar"></div>
+  <div class="row"><label for="other_windows">Other visible windows<small>More hints, so labels get longer</small></label><input type="checkbox" id="other_windows"></div>
+  <div class="row"><label for="menus_in_search">Closed menus, when searching<small>Works in apps with classic Windows menus</small></label><input type="checkbox" id="menus_in_search"></div>
+  <div class="row"><label for="ocr_when_empty">Read text from the screen if an app shows nothing to click<small>Happens on this computer only</small></label><input type="checkbox" id="ocr_when_empty"></div>
+</div></section>
+<section><h2>General</h2><div class="card">
+  <div class="row"><label for="scroll_step">Scroll speed<small>Wheel steps for each press of J or K</small></label><input type="number" id="scroll_step" min="1" max="20"></div>
+  <div class="row"><label for="start_with_windows">Start with Windows</label><input type="checkbox" id="start_with_windows"></div>
+</div></section>
+<section><h2>Keys while hints are showing</h2><div class="card"><table>
+  <tr><td><kbd>Ctrl</kbd> + last letter</td><td>Double-click</td></tr>
+  <tr><td><kbd>Shift</kbd> + last letter</td><td>Right-click</td></tr>
+  <tr><td><kbd>Tab</kbd></td><td>Switch between click, double-click, right-click and drag. For drag, type the start, then the end</td></tr>
+  <tr><td><kbd>/</kbd></td><td>Search by name. <kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>Enter</kbd> clicks</td></tr>
+  <tr><td><kbd>Space</kbd></td><td>Read the text on the screen and put hints on it</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Cancel</td></tr>
+</table></div></section>
+</div></main>
+<footer><div id="status" role="status"></div>
+  <button id="import">Import</button><button id="export">Export</button><button id="reset">Reset</button><button id="save" class="main" disabled>Save</button></footer>
+<script>
+const $ = id => document.getElementById(id);
+const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
+const order = ['hotkey','scroll_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','taskbar','other_windows','menus_in_search','ocr_when_empty','scroll_step','start_with_windows'];
+const keys = {};
+let saved = '', recording = null;
+
+const codes = {Semicolon:';',Equal:'=',Comma:',',Minus:'-',Period:'.',Slash:'/',Backquote:'`',BracketLeft:'[',Backslash:'\\',BracketRight:']',Quote:"'",Space:'space',Tab:'tab',Enter:'enter',Insert:'insert',Delete:'delete',Home:'home',End:'end',PageUp:'pageup',PageDown:'pagedown',ArrowLeft:'left',ArrowUp:'up',ArrowRight:'right',ArrowDown:'down',CapsLock:'capslock',Pause:'pause'};
+const keyName = code => codes[code] ?? (/^(Key|Digit)(.)$/.exec(code)?.[2] ?? /^F\d+$/.exec(code)?.[0] ?? '').toLowerCase();
+const pretty = k => !k || k === 'none' ? 'Off' : k.split('+').map(p => p.length > 1 ? p[0].toUpperCase() + p.slice(1) : p.toUpperCase()).join(' + ');
+
+const value = id => id in keys ? keys[id] : $(id).type === 'checkbox' ? $(id).checked : $(id).value.trim();
+const text = () => order.map(id => `${id} = ${value(id)}`).join('\n');
+
+function status(message, kind = '') { $('status').textContent = message; $('status').className = kind; }
+function refresh() {
+  for (const b of document.querySelectorAll('.key')) if (b !== recording) b.textContent = pretty(keys[b.dataset.key]);
+  $('no-scroll').hidden = keys.scroll_hotkey === 'none';
+  const letters = $('letters').value.toUpperCase();
+  document.querySelectorAll('.preview b').forEach((b, i) => {
+    b.style.background = $(b.dataset.c).value; b.style.color = $('text_color').value;
+    b.style.fontSize = Math.min(32, Math.max(8, $('font_size').value || 13)) + 'px'; b.textContent = letters[i] ?? '?';
+  });
+  const dirty = text() !== saved;
+  $('save').disabled = !dirty; send('dirty', dirty ? '1' : '0');
+}
+function fill(config) {
+  for (const line of config.split('\n')) {
+    const at = line.indexOf('='); if (at < 0 || line.startsWith('#')) continue;
+    const id = line.slice(0, at).trim(), v = line.slice(at + 1).trim();
+    if (id.endsWith('hotkey')) keys[id] = v; else if ($(id)?.type === 'checkbox') $(id).checked = v === 'true'; else if ($(id)) $(id).value = v;
+  }
+}
+function stop() { if (!recording) return; recording.classList.remove('recording'); recording = null; send('pause', '0'); refresh(); }
+
+for (const b of document.querySelectorAll('.key')) {
+  b.onclick = () => { if (recording === b) return; stop(); recording = b; b.classList.add('recording'); b.textContent = 'Press keys, Esc to stop'; send('pause', '1'); };
+  b.onblur = stop;
+}
+addEventListener('keydown', e => {
+  if (!recording) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.code === 'Escape') return stop();
+  const key = keyName(e.code); if (!key) return;
+  const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'win'].filter(Boolean);
+  if (!mods.some(m => m !== 'shift') && !/^f\d+$/.test(key)) return status('Add Ctrl, Alt or Win, so normal typing still works', 'bad');
+  keys[recording.dataset.key] = [...mods, key].join('+'); status(''); stop();
+}, true);
+$('no-scroll').onclick = () => { keys.scroll_hotkey = 'none'; refresh(); };
+document.addEventListener('input', () => { status(''); refresh(); });
+$('save').onclick = () => send('save', text());
+$('export').onclick = () => send('export', text());
+$('import').onclick = () => send('import');
+$('reset').onclick = () => send('reset');
+addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'KeyS' && !recording) { e.preventDefault(); if (!$('save').disabled) $('save').click(); } });
+
+window.chrome?.webview?.addEventListener('message', e => {
+  const at = e.data.indexOf('\n'), kind = e.data.slice(0, at), body = e.data.slice(at + 1);
+  if (kind === 'load') { fill(body); saved = text(); refresh(); }
+  if (kind === 'fill') { fill(body); refresh(); }
+  if (kind === 'saved') { fill(body); saved = text(); refresh(); status('Saved', 'good'); }
+  if (kind === 'good' || kind === 'bad' || kind === 'info') status(body, kind);
+});
+send('ready');
+</script>
+</body>
+</html>

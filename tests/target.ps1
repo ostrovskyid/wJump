@@ -1,6 +1,19 @@
 # Test window: appends every interaction it receives to $Out.
-param([string]$Out, [switch]$Empty)
+param([string]$Out, [switch]$Empty, [switch]$Painted)
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives @'
+using System; using System.IO; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class CommandLog : IMessageFilter {
+    public string Path;
+    [DllImport("user32.dll")] public static extern IntPtr CreateMenu();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string text);
+    [DllImport("user32.dll")] public static extern bool SetMenu(IntPtr window, IntPtr menu);
+    public bool PreFilterMessage(ref Message m) {
+        if (m.Msg == 0x111) File.AppendAllText(Path, "command:" + m.WParam.ToInt64() + "\r\n");
+        return false;
+    }
+}
+'@
 function Note($text) { Add-Content -LiteralPath $Out -Value $text }
 $form = [Windows.Forms.Form]@{ Text = 'wJump test target'; Width = 420; Height = 320; StartPosition = 'CenterScreen'; TopMost = $true }
 $menu = [Windows.Forms.MenuStrip]::new()
@@ -15,14 +28,30 @@ $text.add_TextChanged({ Note "text:$($text.Text)" })
 $button = [Windows.Forms.Button]@{ Text = 'Alpha'; Left = 20; Top = 80; Width = 120; Height = 30 }
 $button.add_Click({ Note 'click:Alpha' })
 $list = [Windows.Forms.ListBox]@{ Left = 20; Top = 130; Width = 200; Height = 100 }
-[void]$list.Items.AddRange(@('One', 'Two', 'Three'))
+[void]$list.Items.AddRange(@('One', 'Two', 'Three') + (4..40 | ForEach-Object { "Item$_" }))
 $list.add_MouseDoubleClick({ Note "double:$($list.Items[$list.IndexFromPoint($_.Location)])" })
 $list.add_MouseUp({ if ($_.Button -eq 'Right') { Note "right:$($list.Items[$list.IndexFromPoint($_.Location)])" } })
-if ($Empty) {
+$list.add_MouseWheel({ Note "wheel:$([Math]::Sign($_.Delta))" })
+$button.add_MouseUp({ if ([Math]::Abs($_.Y) -gt 60) { Note 'drag:Alpha' } })
+if ($Painted) {
+    $form.FormBorderStyle = 'None'
+    $form.BackColor = 'White'
+    $font = [Drawing.Font]::new('Segoe UI', 22)
+    $form.add_Paint({ $_.Graphics.DrawString('Painted words', $font, [Drawing.Brushes]::Black, 60, 120) })
+    $form.add_MouseDown({ Note "painted:$($_.X -gt 60 -and $_.Y -gt 100 -and $_.Y -lt 260)" })
+} elseif ($Empty) {
     $form.FormBorderStyle = 'None'
 } else {
     $form.MainMenuStrip = $menu
     $form.Controls.AddRange(@($text, $button, $list, $menu))
 }
+$form.add_Load({
+    if ($Empty -or $Painted) { return }
+    $bar = [CommandLog]::CreateMenu(); $sub = [CommandLog]::CreateMenu()
+    [void][CommandLog]::AppendMenu($sub, 0, [UIntPtr]::new(4242), "&Hidden command`tCtrl+H")
+    [void][CommandLog]::AppendMenu($bar, 0x10, [UIntPtr]::new([uint64]$sub.ToInt64()), '&Classic')
+    [void][CommandLog]::SetMenu($form.Handle, $bar)
+    [Windows.Forms.Application]::AddMessageFilter([CommandLog]@{ Path = $Out })
+})
 $form.add_Shown({ $form.Activate(); [void]$text.Focus(); Note "hwnd:$($form.Handle)" })
 [void]$form.ShowDialog()
