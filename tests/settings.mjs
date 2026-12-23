@@ -117,9 +117,32 @@ try {
   check('app rules stay apart from the general settings', await js(`document.getElementById('apps').value`) === '[chrome]\nfont_size = 16' && await js(`document.getElementById('font_size').value`) === '20', await js(`document.getElementById('apps').value`));
   check('the running app takes them over', await until(() => loads() > before));
 
+  const open = n => js(`go(pages[${n}])`), shows = () => js(`current.dataset.title`);
+  await open(0); await js(`document.querySelector('nav button').focus()`);
+  await press('KeyS', 'і', 83, 0);
+  check('a letter goes to its page in any keyboard layout', await shows() === 'Leader keys', await shows()); // letters are ASDF...
+  await js(`document.getElementById('key_input').focus()`);
+  await press('KeyG', 'П', 71, 8);
+  check('a command key is pressed, not typed', await js(`document.getElementById('key_input').value`) === 'G');
+  await press('KeyG', 'п', 71, 0);
+  check('a key used twice is shown at once', await js(`document.querySelectorAll('.clash').length`) === 2);
+  await js(`document.getElementById('save').click()`);
+  check('and is not saved', await until(async () => (await status()).includes('same key')) && readFileSync(config, 'utf8') === text, await status());
+  await js(`document.getElementById('key_input').closest('.row').querySelector('.undo').click()`);
+  check('one setting goes back to its default', await js(`document.getElementById('key_input').value`) === 'i' && await js(`document.getElementById('key_hints').value`) === 'g');
+  await js(`document.querySelector('[data-board=q]').click(); document.getElementById('record').click()`);
+  await press('KeyT', 'е', 84, 2);
+  check('a CapsLock key is set on the drawn keyboard', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w q=ctrl+t', await js(`document.getElementById('layer_keys').value`));
+  await js(`document.getElementById('discard').click()`);
+  check('Discard brings the saved settings back', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w' && await js(`document.getElementById('save').disabled`));
+  await js(`document.getElementById('find').value = 'taskbar'; document.getElementById('find').dispatchEvent(new Event('input', { bubbles: true }))`);
+  check('settings can be searched', await js(`all('main .row').filter(r => r.offsetParent).length`) === 1);
+  await open(0);
+
   await set('letters', 'AA');
   await js(`document.getElementById('save').click()`);
   check('a wrong value is explained and not saved', await until(async () => (await js(`document.getElementById('status').className`)) === 'bad') && readFileSync(config, 'utf8') === text, await status());
+  check('and the page goes there', await shows() === 'Behavior' && (await status()).startsWith('Letters: '), await status());
   await js(`document.getElementById('reset').click()`);
   check('Reset fills in the defaults but does not save', await until(async () => await js(`document.getElementById('font_size').value`) === '13') && readFileSync(config, 'utf8') === text);
 

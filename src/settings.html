@@ -5,86 +5,144 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>wJump settings</title>
 <style>
-:root{color-scheme:light dark;--bg:#f5f6f9;--card:#fff;--line:#e0e3eb;--text:#1b1f2a;--dim:#626a7c;--accent:#2f5fd0;--on-accent:#fff;--field:#fff;--bad:#b3261e;--good:#1a7f4b}
-@media(prefers-color-scheme:dark){:root{--bg:#171a21;--card:#20242e;--line:#333a48;--text:#eaedf5;--dim:#9aa3b8;--accent:#86a8ff;--on-accent:#101523;--field:#171a21;--bad:#ff9b93;--good:#7ddba4}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;height:100vh;display:grid;grid-template-rows:1fr auto;user-select:none}
-main{overflow:auto;padding:20px 24px}
-.wrap{max-width:680px;margin:0 auto;display:grid;gap:20px}
-h2{font-size:14px;font-weight:600;margin:0 0 8px}
+:root{color-scheme:light dark;--bg:#f5f6f9;--card:#fff;--line:#e0e3eb;--edge:#8a92a5;--text:#1b1f2a;--dim:#5c6476;--accent:#2f5fd0;--on-accent:#fff;--soft:#e6ecfa;--field:#fff;--bad:#b3261e;--good:#1a7f4b}
+@media(prefers-color-scheme:dark){:root{--bg:#171a21;--card:#20242e;--line:#333a48;--edge:#6f7990;--text:#eaedf5;--dim:#9aa3b8;--accent:#86a8ff;--on-accent:#101523;--soft:#2a3248;--field:#171a21;--bad:#ff9b93;--good:#7ddba4}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;height:100vh;display:grid;grid-template:minmax(0,1fr) auto/216px minmax(0,1fr);user-select:none}
+nav{padding:16px 12px;border-right:1px solid var(--line);overflow:auto;display:flex;flex-direction:column;gap:2px}
+#find{width:100%;margin-bottom:12px}
+nav button{display:flex;align-items:center;gap:12px;width:100%;height:36px;padding:0 10px;border:0;background:none;text-align:left}
+nav button:hover{background:var(--line)}
+nav button[aria-current=page]{background:var(--soft);font-weight:600}
+nav b{flex:none;min-width:20px;padding:0 4px;border:1px solid;font:700 12px/18px Consolas,monospace;text-align:center}
+main{overflow:auto;scrollbar-gutter:stable;padding:24px 28px 32px}
+.page{max-width:700px;margin:0 auto}.finding .page:not([hidden])~.page{margin-top:36px}
+h1{font-size:22px;line-height:1.25;font-weight:600;margin:0}
+.lead{margin:4px 0 20px;color:var(--dim);text-wrap:pretty}
+h2{font-size:14px;font-weight:600;margin:0 0 8px}h2:empty{display:none}
+.group+.group{margin-top:24px}
+.path{margin:-4px 0 8px;color:var(--dim);font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px}
-.row{display:flex;align-items:center;gap:16px;padding:12px 16px;min-height:56px}
-.row+.row{border-top:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:54px}
+.row:not([hidden])~.row{border-top:1px solid var(--line)}
 .row>label,.row>.label{flex:1;min-width:0}
+.row.stack{flex-direction:column;align-items:stretch;padding:16px}
+.row.bare{padding:0;min-height:0}
+.row.fixed{min-height:40px;padding:6px 16px}.keys{width:170px;color:var(--dim)}
+.row.wrong{box-shadow:inset 3px 0 var(--bad)}
 small{display:block;color:var(--dim);font-size:12.5px}
-input[type=text],input[type=number],select,button{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 10px;height:34px}
+small.clash{color:var(--bad)}
+input[type=text],input[type=search],input[type=number],select,button{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 10px;height:34px}
+input[type=text],input[type=search],input[type=number],select,textarea{border-color:var(--edge)}
+input:invalid{border-color:var(--bad)}
 input[type=number]{width:76px}
 input.font,select{width:220px}
-textarea{font:13px/1.5 Consolas,monospace;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 10px;width:300px;resize:vertical}
-.tall{align-items:flex-start}
-.commands{display:grid;grid-template-columns:1fr 1fr;gap:10px 28px;padding:14px 16px}
-.commands label{display:flex;align-items:center;gap:12px}
-.commands input{width:44px;flex:none;text-align:center;font-family:Consolas,monospace;font-weight:600}
-@media(max-width:560px){.commands{grid-template-columns:1fr}}
-input[type=range]{width:180px;accent-color:var(--accent)}
-output{width:44px;text-align:right;font-variant-numeric:tabular-nums}
-#themes{display:flex;gap:8px;flex-wrap:wrap}
-#bar-preview{overflow:hidden;padding:4px;border:1px solid}
-#bar-preview p{margin:0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#hint-preview{min-height:92px}
-#letters{width:220px;font-family:Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
+textarea{font:13px/1.5 Consolas,monospace;color:inherit;background:var(--field);border:1px solid var(--edge);border-radius:6px;padding:8px 10px;width:100%;resize:vertical}
+::placeholder{color:var(--dim)}
 button{cursor:pointer;background:var(--card)}
-button:hover{border-color:var(--dim)}
+button:hover{border-color:var(--edge)}
 button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600;min-width:88px}
 button:disabled{opacity:.45;cursor:default}
+button.quiet{padding:6px 8px;border-color:transparent;background:none;color:var(--dim)}
+button.quiet:hover{color:var(--text)}
+button.undo{width:30px;height:30px;padding:0;font-size:16px;line-height:1;flex:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .key{min-width:170px;font-weight:600;text-align:center}
-.key.recording{border-color:var(--accent);color:var(--accent);font-weight:400}
-.clear{padding:6px 8px;border-color:transparent;background:none;color:var(--dim)}
-input[type=checkbox]{appearance:none;width:40px;height:22px;border-radius:11px;background:var(--line);border:1px solid var(--dim);position:relative;margin:0;cursor:pointer;flex:none}
-input[type=checkbox]::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--dim)}
+.recording,.recording:hover{border-color:var(--accent);color:var(--accent);font-weight:400}
+kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 6px;background:var(--bg);color:var(--text)}
+.commands{display:grid;grid-template-columns:1fr 1fr;padding:6px 0}
+.commands .row{border:0!important;min-height:44px;padding:4px 16px;gap:8px}
+.commands label{order:1}.commands .undo{order:2}
+.cap{position:relative;flex:none}
+.cap input{width:58px;text-align:center;font:600 14px Consolas,monospace;text-transform:uppercase;border-bottom-width:3px;cursor:pointer;caret-color:transparent}
+.cap input:focus{border-color:var(--accent);color:var(--accent);outline:0}
+.cap.shift input{padding-left:24px}
+.cap.shift::before{content:"\21E7";position:absolute;left:9px;top:5px;color:var(--dim);font-size:16px;line-height:22px}
+input[type=range]{width:180px;accent-color:var(--accent)}
+output{width:44px;text-align:right;font-variant-numeric:tabular-nums}
+#letters{width:220px;font-family:Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
+input[type=checkbox]{appearance:none;width:40px;height:22px;border-radius:11px;background:var(--field);border:1px solid var(--edge);position:relative;margin:0;cursor:pointer;flex:none}
+input[type=checkbox]::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--edge)}
 input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
 input[type=checkbox]:checked::after{left:21px;background:var(--on-accent)}
-.colors{display:flex;gap:16px;flex-wrap:wrap}
+.colors{display:flex;gap:14px;flex-wrap:wrap}
 .colors label{display:grid;justify-items:center;gap:4px;font-size:12.5px;color:var(--dim)}
-input[type=color]{appearance:none;width:44px;height:30px;padding:0;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}
+input[type=color]{appearance:none;width:44px;height:30px;padding:0;border:1px solid var(--edge);border-radius:6px;background:none;cursor:pointer}
 input[type=color]::-webkit-color-swatch-wrapper{padding:3px}
 input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
-.preview{display:flex;gap:28px;align-items:center;flex-wrap:wrap;padding:18px 16px}
-.preview span{position:relative;border:1px solid var(--line);border-radius:4px;padding:14px 32px;color:var(--dim)}
-.preview b{position:absolute;border:1px solid;line-height:1.2}
-footer{border-top:1px solid var(--line);background:var(--card);padding:12px 24px;display:flex;gap:8px;align-items:center}
+.stage{position:sticky;top:-24px;z-index:1;display:grid;grid-template-columns:auto minmax(0,1fr);gap:24px;height:212px;margin-bottom:24px;padding:16px;background:var(--card);border:1px solid var(--edge);border-radius:8px;overflow:hidden}
+#hint-preview{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-content:center}
+#hint-preview span{position:relative;border:1px solid var(--line);border-radius:4px;padding:18px 0;width:104px;text-align:center;color:var(--dim)}
+#hint-preview b{position:absolute;border:1px solid;line-height:1.2}
+#bar-stage{display:grid;min-height:0}
+#bar-preview{overflow:hidden;padding:4px;border:1px solid;justify-self:center}
+#bar-preview p{margin:0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#themes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+#themes button{height:auto;padding:10px;display:grid;gap:8px;text-align:left}
+#themes i{display:flex;gap:4px;padding:8px;border:1px solid var(--line)}
+#themes i span{width:16px;height:16px;border:1px solid}
+#board{display:grid;grid-template-columns:repeat(60,minmax(0,1fr));gap:4px}
+#board button,#board div{height:46px;padding:3px 1px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;line-height:1.15;color:var(--dim);border-radius:5px;overflow:hidden}
+#board div{border:1px dashed var(--line)}
+#board div.caps{border:1px solid var(--accent);color:var(--accent);font-weight:600}
+#board button.used{background:var(--soft);color:var(--text)}
+#board button strong{font-weight:600}
+#board button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}
+#edit{display:flex;align-items:center;gap:8px;margin-top:14px;min-height:34px;flex-wrap:wrap}
+#edit p{margin:0;flex:1;color:var(--dim)}
+#edit p b{color:var(--text)}
+summary{padding:12px 16px;border-top:1px solid var(--line);cursor:pointer;color:var(--dim)}
+details .row{border:0!important;padding-top:0!important}details label{margin-bottom:8px;color:var(--dim)}
+#nothing{max-width:700px;margin:0 auto;color:var(--dim)}
+footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);padding:12px 20px;display:flex;gap:8px;align-items:center}
 #status{flex:1;min-width:0;color:var(--dim);white-space:pre-line;max-height:72px;overflow:auto;user-select:text}
 #status.bad{color:var(--bad)}#status.good{color:var(--good)}
-table{border-collapse:collapse;width:100%}
-td{padding:7px 16px;vertical-align:top}tr+tr td{border-top:1px solid var(--line)}
-td:first-child{width:210px;white-space:nowrap}
-kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 6px;background:var(--bg)}
+.finding .stage,.finding #themes~*{display:none}
+@media(max-width:760px){body{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)}nav{flex-direction:row;flex-wrap:wrap;border:0;border-bottom:1px solid var(--line);padding:10px 12px}#find{margin:0 0 6px}nav button{width:auto}main{padding:16px}.commands,#themes{grid-template-columns:1fr 1fr}.stage{top:-16px}}
+@media(max-width:560px){.commands{grid-template-columns:1fr}.stage{grid-template-columns:1fr}#bar-stage{display:none}}
 </style>
 </head>
 <body>
-<main><div class="wrap">
-<section><h2>Shortcuts</h2><div class="card">
-  <div class="row"><div class="label" id="l-hotkey">Show hints<small>Click the button, then press the keys you want</small></div><button class="key" data-key="hotkey" aria-labelledby="l-hotkey"></button></div>
-  <div class="row"><div class="label" id="l-scroll">Scroll with the keyboard</div><button class="clear" id="no-scroll">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll"></button></div>
-  <div class="row"><div class="label" id="l-switch">Switch windows<small>Press it twice for the previous window</small></div><button class="clear" id="no-switch">Turn off</button><button class="key" data-key="switch_hotkey" aria-labelledby="l-switch"></button></div>
-  <div class="row"><div class="label" id="l-leader">Leader key<small>Press it, then one of the keys below</small></div><button class="clear" id="no-leader">Turn off</button><button class="key" data-key="leader" aria-labelledby="l-leader"></button></div>
+<nav aria-label="Pages"><input type="search" id="find" placeholder="Find a setting  /" aria-label="Find a setting" spellcheck="false" autocomplete="off"></nav>
+<main>
+<article class="page" id="page-shortcuts" data-title="Shortcuts" hidden><h1>Shortcuts</h1><p class="lead">These work everywhere in Windows. Choose one, then press the keys you want.</p>
+<section class="group"><h2>Start something</h2><div class="card">
+  <div class="row"><div class="label" id="l-hotkey">Show hints<small>Letters appear on everything you can click</small></div><button class="key" data-key="hotkey" aria-labelledby="l-hotkey"></button></div>
+  <div class="row"><div class="label" id="l-switch_hotkey">Switch windows<small>Press it twice for the previous window</small></div><button class="quiet" data-off="switch_hotkey">Turn off</button><button class="key" data-key="switch_hotkey" aria-labelledby="l-switch_hotkey"></button></div>
+  <div class="row"><div class="label" id="l-leader">Leader key<small>Press it, then a key from the Leader keys page</small></div><button class="quiet" data-off="leader">Turn off</button><button class="key" data-key="leader" aria-labelledby="l-leader"></button></div>
+  <div class="row"><div class="label" id="l-scroll_hotkey">Scroll with the keyboard</div><button class="quiet" data-off="scroll_hotkey">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll_hotkey"></button></div>
 </div></section>
-<section><h2>Theme</h2><div class="card"><div class="row"><div class="label">Start from a ready-made look<small>Changes only colors, corners and opacity below</small></div><div id="themes"></div></div></div></section>
-<section><h2>Hints</h2><div class="card">
-  <div class="preview" id="hint-preview" aria-hidden="true"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div>
-  <div class="row"><label for="letters">Letters<small>The first ones are used most. At least 4, no repeats</small></label><input type="text" id="letters" maxlength="26" spellcheck="false" autocomplete="off"></div>
+<section class="group"><h2>While hints are showing</h2><div class="card">
+  <div class="row fixed"><div class="keys"><kbd>Ctrl</kbd> + last letter</div><div class="label">Double-click</div></div>
+  <div class="row fixed"><div class="keys"><kbd>Shift</kbd> + last letter</div><div class="label">Right-click</div></div>
+  <div class="row fixed"><div class="keys"><kbd>Tab</kbd></div><div class="label">Switch between click, double-click, right-click and drag</div></div>
+  <div class="row fixed"><div class="keys"><kbd>/</kbd></div><div class="label">Search by name</div></div>
+  <div class="row fixed"><div class="keys"><kbd>Space</kbd></div><div class="label">Read the text on the screen and put hints on it</div></div>
+  <div class="row fixed"><div class="keys"><kbd>?</kbd></div><div class="label">Show every key</div></div>
+  <div class="row fixed"><div class="keys"><kbd>Esc</kbd></div><div class="label">Cancel</div></div>
+</div></section>
+</article>
+<article class="page" id="page-leader" data-title="Leader keys" hidden><h1>Leader keys</h1><p class="lead">Choose a key, then press a new one. Hold Shift for a second set of keys.</p>
+<section class="group"><h2>First key</h2><p class="path" id="path-main"></p><div class="card" id="main-keys">
+</div></section>
+<section class="group"><h2>Windows</h2><p class="path" id="path-window"></p><div class="card" id="window-keys">
+</div></section>
+<section class="group"><h2>Desktops</h2><p class="path" id="path-desktop"></p><div class="card" id="desktop-keys">
+</div></section>
+</article>
+<article class="page" id="page-look" data-title="Look" hidden><h1>Look</h1><p class="lead">Start from a theme, then change what you like. The preview shows it right away.</p>
+<div class="stage" aria-hidden="true"><div id="hint-preview"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div><div id="bar-stage"><div id="bar-preview"><p>Settings</p><p class="selected">Save as</p><p>Send</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div></div>
+<section class="group"><h2>Theme</h2><div id="themes" class="row bare" data-words="theme classic dark light contrast colors"></div></section>
+<section class="group"><h2>Hints</h2><div class="card">
   <div class="row"><label for="hint_place">Position on the item</label><select id="hint_place"><option value="top-left">Top left</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="center">Center</option></select></div>
   <div class="row"><label for="hint_font">Font</label><input type="text" class="font" id="hint_font" list="fonts" maxlength="31" spellcheck="false" autocomplete="off"></div>
   <div class="row"><label for="font_size">Size</label><input type="number" id="font_size" min="8" max="32"></div>
   <div class="row"><label for="hint_bold">Bold</label><input type="checkbox" id="hint_bold"></div>
   <div class="row"><label for="hint_corners">Round corners</label><input type="range" id="hint_corners" min="0" max="12"><output data-for="hint_corners" data-unit=""></output></div>
   <div class="row"><label for="hint_opacity">Opacity</label><input type="range" id="hint_opacity" min="30" max="100"><output data-for="hint_opacity" data-unit="%"></output></div>
-  <div class="row"><div class="label">Colors</div><div class="colors">
-    <label><input type="color" id="click_color">Click</label><label><input type="color" id="double_color">Double</label><label><input type="color" id="right_color">Right</label><label><input type="color" id="drag_color">Drag</label><label><input type="color" id="text_color">Text</label><label><input type="color" id="border_color">Border</label></div></div>
+  <div class="row"><div class="label">Colors</div><div class="colors"><label><input type="color" id="click_color">Click</label><label><input type="color" id="double_color">Double</label><label><input type="color" id="right_color">Right</label><label><input type="color" id="drag_color">Drag</label><label><input type="color" id="text_color">Text</label><label><input type="color" id="border_color">Border</label></div></div>
 </div></section>
-<section><h2>Search bar</h2><div class="card">
-  <div class="preview" aria-hidden="true"><div id="bar-preview"><p>Settings</p><p class="selected">Save as</p><p>Send</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div>
+<section class="group"><h2>Search bar</h2><div class="card">
   <div class="row"><label for="bar_place">Position in the window<small>Messages and the scroll bar appear here too</small></label><select id="bar_place"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select></div>
   <div class="row"><label for="bar_width">Width</label><input type="number" id="bar_width" min="250" max="1200"></div>
   <div class="row"><label for="bar_rows">Results shown</label><input type="number" id="bar_rows" min="1" max="20"></div>
@@ -92,45 +150,54 @@ kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-botto
   <div class="row"><label for="bar_font_size">Size</label><input type="number" id="bar_font_size" min="10" max="32"></div>
   <div class="row"><label for="bar_corners">Round corners</label><input type="range" id="bar_corners" min="0" max="20"><output data-for="bar_corners" data-unit=""></output></div>
   <div class="row"><label for="bar_opacity">Opacity</label><input type="range" id="bar_opacity" min="30" max="100"><output data-for="bar_opacity" data-unit="%"></output></div>
-  <div class="row"><div class="label">Colors</div><div class="colors">
-    <label><input type="color" id="bar_color">Background</label><label><input type="color" id="bar_text_color">Text</label><label><input type="color" id="bar_selected_color">Selected</label><label><input type="color" id="outline_color">Match outline</label></div></div>
+  <div class="row"><div class="label">Colors</div><div class="colors"><label><input type="color" id="bar_color">Background</label><label><input type="color" id="bar_text_color">Text</label><label><input type="color" id="bar_selected_color">Selected</label><label><input type="color" id="outline_color">Match outline</label></div></div>
 </div></section>
-<section><h2>Where to look</h2><div class="card">
+</article>
+<article class="page" id="page-layer" data-title="CapsLock layer" hidden><h1>CapsLock layer</h1><p class="lead">Hold CapsLock to give other keys a second meaning. Tap it for Esc. Insert + CapsLock is the usual CapsLock.</p>
+<section class="group"><h2></h2><div class="card">
+  <div class="row"><label for="layer">Use CapsLock as an extra key</label><input type="checkbox" id="layer"></div>
+</div></section>
+<section class="group"><h2>What keys do while CapsLock is held</h2><div class="card"><div class="row stack" data-words="capslock keyboard keys layer google arrows"><div id="board"></div><div id="edit"></div></div>
+  <details><summary>Edit as text</summary><div class="row stack"><label for="layer_keys">One entry for each key, such as q=ctrl+w. Write g=google to look up the selected text</label><textarea id="layer_keys" rows="6" spellcheck="false"></textarea></div></details></div></section>
+</article>
+<article class="page" id="page-behavior" data-title="Behavior" hidden><h1>Behavior</h1><p class="lead">What gets hints, and what happens after a click.</p>
+<section class="group"><h2>Hints</h2><div class="card">
+  <div class="row"><label for="letters">Letters<small>The first ones are used most. At least 4, no repeats</small></label><input type="text" id="letters" maxlength="26" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><label for="menu_hints">Show hints again when a menu opens<small>After a hint opens a menu, or after a right-click</small></label><input type="checkbox" id="menu_hints"></div>
+</div></section>
+<section class="group"><h2>Where to look</h2><div class="card">
   <div class="row"><label for="taskbar">Taskbar</label><input type="checkbox" id="taskbar"></div>
   <div class="row"><label for="other_windows">Other visible windows<small>More hints, so labels get longer</small></label><input type="checkbox" id="other_windows"></div>
   <div class="row"><label for="menus_in_search">Closed menus, when searching<small>Works in apps with classic Windows menus</small></label><input type="checkbox" id="menus_in_search"></div>
   <div class="row"><label for="ocr_when_empty">Read text from the screen if an app shows nothing to click<small>Happens on this computer only</small></label><input type="checkbox" id="ocr_when_empty"></div>
 </div></section>
-<section><h2>Keys after the leader</h2><div class="card"><div class="commands" id="main-keys"></div></div></section>
-<section><h2>Window keys, after the leader and the key for Windows</h2><div class="card"><div class="commands" id="window-keys"></div></div></section>
-<section><h2>Desktop keys, after the leader and the key for Desktops</h2><div class="card"><div class="commands" id="desktop-keys"></div></div></section>
-<section><h2>CapsLock layer</h2><div class="card">
-  <div class="row"><label for="layer">Use CapsLock as an extra key<small>Hold it for the keys below, tap it for Esc. Insert + CapsLock is the usual CapsLock</small></label><input type="checkbox" id="layer"></div>
-  <div class="row tall"><label for="layer_keys">Keys<small>Key = what it does, such as q=ctrl+w. google looks up the selected text in your browser. Keys go by their place on a US keyboard, so they work in every layout</small></label><textarea id="layer_keys" rows="8" spellcheck="false"></textarea></div>
-</div></section>
-<section><h2>Apps</h2><div class="card">
-  <div class="row"><label for="off_in">Turn wJump off in these apps<small>Program names with commas between them, such as game.exe, mstsc.exe</small></label><input type="text" class="font" id="off_in" spellcheck="false" autocomplete="off"></div>
-  <div class="row tall"><label for="apps">Different settings in some apps<small>The program in brackets, then settings as in the exported file</small></label><textarea id="apps" rows="6" spellcheck="false" placeholder="[chrome.exe]&#10;font_size = 16&#10;hint_place = center"></textarea></div>
-</div></section>
-<section><h2>General</h2><div class="card">
-  <div class="row"><label for="menu_hints">Show hints again when a menu opens<small>After a hint opens a menu, or after a right-click</small></label><input type="checkbox" id="menu_hints"></div>
+<section class="group"><h2>Scrolling</h2><div class="card">
   <div class="row"><label for="scroll_step">Scroll speed<small>Wheel steps for each press of J or K</small></label><input type="number" id="scroll_step" min="1" max="20"></div>
+</div></section>
+</article>
+<article class="page" id="page-apps" data-title="Apps" hidden><h1>Apps</h1><p class="lead">Turn wJump off in some apps, or let it look and work differently there.</p>
+<section class="group"><h2></h2><div class="card">
+  <div class="row"><label for="off_in">Turn wJump off in these apps<small>Program names with commas between them</small></label><input type="text" class="font" id="off_in" spellcheck="false" autocomplete="off" placeholder="game.exe, mstsc.exe"></div>
+  <div class="row stack"><label for="apps">Different settings in some apps<small>The program in brackets, then settings as in an exported file</small></label><textarea id="apps" rows="8" spellcheck="false" placeholder="[chrome.exe]&#10;font_size = 16&#10;hint_place = center"></textarea></div>
+</div></section>
+</article>
+<article class="page" id="page-general" data-title="General" hidden><h1>General</h1><p class="lead">Starting wJump, and moving your settings to another computer.</p>
+<section class="group"><h2></h2><div class="card">
   <div class="row"><label for="start_with_windows">Start with Windows</label><input type="checkbox" id="start_with_windows"></div>
 </div></section>
-<section><h2>Keys while hints are showing</h2><div class="card"><table>
-  <tr><td><kbd>Ctrl</kbd> + last letter</td><td>Double-click</td></tr>
-  <tr><td><kbd>Shift</kbd> + last letter</td><td>Right-click</td></tr>
-  <tr><td><kbd>Tab</kbd></td><td>Switch between click, double-click, right-click and drag. For drag, type the start, then the end</td></tr>
-  <tr><td><kbd>/</kbd></td><td>Search by name. <kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>Enter</kbd> clicks</td></tr>
-  <tr><td><kbd>Space</kbd></td><td>Read the text on the screen and put hints on it</td></tr>
-  <tr><td><kbd>Esc</kbd></td><td>Cancel</td></tr>
-</table></div></section>
-</div></main>
+<section class="group"><h2>Settings file</h2><div class="card">
+  <div class="row"><div class="label">Save a copy<small>Writes what this window shows to a file</small></div><button id="export">Export</button></div>
+  <div class="row"><div class="label">Use a copy<small>Nothing changes until you save</small></div><button id="import">Import</button></div>
+  <div class="row"><div class="label">Start over<small>Fills in the defaults. Nothing changes until you save</small></div><button id="reset">Reset everything</button></div>
+</div></section>
+</article>
+<p id="nothing" hidden></p>
+</main>
 <datalist id="fonts"><option value="Consolas"><option value="Cascadia Mono"><option value="Cascadia Code"><option value="Courier New"><option value="Segoe UI"><option value="Segoe UI Semibold"><option value="Segoe UI Black"><option value="Arial"><option value="Bahnschrift"><option value="Calibri"><option value="Tahoma"><option value="Trebuchet MS"><option value="Verdana"></datalist>
-<footer><div id="status" role="status"></div>
-  <button id="import">Import</button><button id="export">Export</button><button id="reset">Reset</button><button id="save" class="main" disabled>Save</button></footer>
+<footer><div id="status" role="status"></div><button id="discard" disabled>Discard</button><button id="save" class="main" disabled>Save</button></footer>
 <script>
-const $ = id => document.getElementById(id);
+const $ = id => document.getElementById(id), all = (what, from = document) => [...from.querySelectorAll(what)];
+const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
 const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_place','outline_color','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','taskbar','other_windows','menus_in_search','ocr_when_empty','menu_hints','scroll_step','start_with_windows','off_in'];
 const keys = {};
@@ -140,24 +207,43 @@ const commands = {
   'window-keys': [['key_focus_left','Window on the left'],['key_focus_down','Window below'],['key_focus_up','Window above'],['key_focus_right','Window on the right'],['key_snap_left','Left half'],['key_snap_right','Right half'],['key_top_left','Top left quarter'],['key_top_right','Top right quarter'],['key_bottom_left','Bottom left quarter'],['key_bottom_right','Bottom right quarter'],['key_left_third','Left third'],['key_middle_third','Middle third'],['key_right_third','Right third'],['key_center','Center'],['key_next_screen','To the other screen'],['key_maximize','Maximize or restore'],['key_minimize','Minimize'],['key_close','Close'],['key_mark','Mark with a letter']],
   'desktop-keys': [['key_desktop_left','Desktop on the left'],['key_desktop_right','Desktop on the right'],['key_take_left','Take the window to the left'],['key_take_right','Take the window to the right'],['key_add_desktop','New desktop'],['key_close_desktop','Close this desktop']],
 };
-for (const [box, list] of Object.entries(commands)) for (const [id, name] of list) {
-  const label = document.createElement('label'), input = document.createElement('input');
-  Object.assign(input, { type: 'text', id, maxLength: 1, autocomplete: 'off', spellcheck: false });
-  input.onfocus = () => input.select();
-  label.append(input, name); document.getElementById(box).append(label); order.push(id);
+for (const [box, list] of Object.entries(commands)) {
+  $(box).classList.add('commands');
+  for (const [id, name] of list) {
+    const input = make('input', { type: 'text', id, maxLength: 1, autocomplete: 'off', spellcheck: false });
+    input.onfocus = () => input.select();
+    input.onkeydown = e => {
+      if (e.ctrlKey || e.altKey || e.metaKey || (e.key.length > 1 && !/^(Key|Quote|Slash|Period)/.test(e.code))) return;
+      e.preventDefault(); // by its place on the keyboard, so it works in every layout
+      const key = keyName(e.code);
+      if (!/^[a-z'/.]$/.test(key)) return status("Only letters, ' / and the period can be used here", 'bad');
+      input.value = e.shiftKey && /[a-z]/.test(key) ? key.toUpperCase() : key;
+      input.dispatchEvent(new Event('input', { bubbles: true })); input.select();
+    };
+    const label = make('label', { htmlFor: id }, name);
+    $(box).append(make('div', { className: 'row' }, make('span', { className: 'cap' }, input), label)); order.push(id);
+  }
 }
-let saved = '', recording = null;
+let saved = '', loaded = '', defaults = {}, recording = null, saving = false;
 
-const codes = {Semicolon:';',Equal:'=',Comma:',',Minus:'-',Period:'.',Slash:'/',Backquote:'`',BracketLeft:'[',Backslash:'\\',BracketRight:']',Quote:"'",Space:'space',Tab:'tab',Enter:'enter',Insert:'insert',Delete:'delete',Home:'home',End:'end',PageUp:'pageup',PageDown:'pagedown',ArrowLeft:'left',ArrowUp:'up',ArrowRight:'right',ArrowDown:'down',CapsLock:'capslock',Pause:'pause'};
+const codes = {Semicolon:';',Equal:'=',Comma:',',Minus:'-',Period:'.',Slash:'/',Backquote:'`',BracketLeft:'[',Backslash:'\\',BracketRight:']',Quote:"'",Space:'space',Tab:'tab',Enter:'enter',Backspace:'backspace',Insert:'insert',Delete:'delete',Home:'home',End:'end',PageUp:'pageup',PageDown:'pagedown',ArrowLeft:'left',ArrowUp:'up',ArrowRight:'right',ArrowDown:'down',CapsLock:'capslock',Pause:'pause',ContextMenu:'menu'};
 const keyName = code => codes[code] ?? (/^(Key|Digit)(.)$/.exec(code)?.[2] ?? /^F\d+$/.exec(code)?.[0] ?? '').toLowerCase();
-const pretty = k => !k || k === 'none' ? 'Off' : k.split('+').map(p => p.length > 1 ? p[0].toUpperCase() + p.slice(1) : p.toUpperCase()).join(' + ');
+const title = p => p.length > 1 ? p[0].toUpperCase() + p.slice(1) : p.toUpperCase();
+const pretty = k => !k || k === 'none' ? 'Off' : k.split('+').map(title).join(' + ');
 
 const value = id => id in keys ? keys[id] : $(id).type === 'checkbox' ? $(id).checked : $(id).value.trim().replace(/\s+/g, ' ');
+const put = (id, v) => { if (isHotkey(id)) keys[id] = v; else if ($(id)?.type === 'checkbox') $(id).checked = v === 'true'; else if ($(id)) $(id).value = v; };
+const isHotkey = id => id.endsWith('hotkey') || id === 'leader';
 const text = () => order.map(id => `${id} = ${value(id)}`).join('\n') + '\n' + $('apps').value.trim();
+const changed = id => id in defaults && String(value(id)).toLowerCase() !== defaults[id].toLowerCase()
+  || id.startsWith('key_') && id in defaults && value(id) !== defaults[id]; // there a capital means Shift
 
-function status(message, kind = '') { $('status').textContent = message; $('status').className = kind; }
+let note = '';
+function status(message, kind = '') { note = message; $('status').textContent = message; $('status').className = kind; }
 const size = (id, min, max, usual) => Math.min(max, Math.max(min, $(id).value || usual)) + 'px';
 const family = id => `"${$(id).value.replace(/["\\]/g, '')}", sans-serif`;
+// The pages answer to the first hint letters. Fewer than there are pages is allowed, so others follow.
+const pageLetters = () => [...new Set($('letters').value.toUpperCase().replace(/[^A-Z]/g, '') + 'SADFJKLEW')];
 function preview() {
   const letters = $('letters').value.toUpperCase(), v = id => $(id).value;
   document.querySelectorAll('#hint-preview b').forEach((b, i) => {
@@ -180,24 +266,63 @@ function preview() {
   });
   Object.assign(bar.querySelector('.selected').style, { background: v('bar_selected_color'), borderRadius: Math.max(0, corners - 4) + 'px' });
   if (v('bar_place') === 'bottom') bar.append(query); else bar.prepend(query);
+  bar.style.alignSelf = { top: 'start', bottom: 'end' }[v('bar_place')] ?? 'center';
+  // The pages have hints too, in the same look.
+  all('nav b').forEach((b, i) => { Object.assign(b.style, { background: v('click_color'), color: v('text_color'), borderColor: v('border_color'), borderRadius: v('hint_corners') / 2 + 'px' }); b.textContent = pageLetters()[i]; });
+}
+
+// Every row gets a way back to the default, shown only when it was changed.
+const undos = [];
+for (const row of all('.row')) {
+  const ids = [...all('[id]', row).map(e => e.id), ...all('[data-key]', row).map(e => e.dataset.key)].filter(id => order.includes(id));
+  if (!ids.length) continue;
+  const b = make('button', { className: 'quiet undo', textContent: '\u21BA', hidden: true });
+  b.onclick = () => { ids.forEach(id => put(id, defaults[id])); status(''); refresh(); };
+  const label = row.querySelector('label,.label');
+  if (row.classList.contains('stack')) label?.append(b); else label.after(b);
+  undos.push({ b, ids, name: label?.firstChild.textContent });
+}
+function checkKeys() {
+  for (const box of Object.keys(commands)) {
+    const seen = {};
+    for (const input of all('input', $(box))) (seen[input.value] ??= []).push(input);
+    for (const input of all('input', $(box))) {
+      const row = input.closest('.row'), label = row.querySelector('label'), other = seen[input.value].find(i => i !== input);
+      input.parentNode.classList.toggle('shift', /[A-Z]/.test(input.value));
+      row.classList.toggle('wrong', !!other); label.querySelector('.clash')?.remove();
+      if (other) label.append(make('small', { className: 'clash', textContent: `Same key as "${other.closest('.row').querySelector('label').firstChild.textContent}"` }));
+    }
+  }
+  const cap = k => make('kbd', { textContent: k }), leader = keys.leader === 'none' ? null : pretty(keys.leader);
+  const path = (id, ...then) => $(id).replaceChildren(...(leader ? ['Press ', cap(leader), ...then.flatMap(k => [', then ', cap(title(value(k)))]), ', then one of these'] : ['Works once a leader key is set on the Shortcuts page']));
+  path('path-main'); path('path-window', 'key_windows'); path('path-desktop', 'key_desktops');
 }
 function refresh() {
-  for (const b of document.querySelectorAll('.key')) if (b !== recording) b.textContent = pretty(keys[b.dataset.key]);
-  $('no-scroll').hidden = keys.scroll_hotkey === 'none'; $('no-leader').hidden = keys.leader === 'none'; $('no-switch').hidden = keys.switch_hotkey === 'none';
-  for (const o of document.querySelectorAll('output')) o.textContent = $(o.dataset.for).value + o.dataset.unit;
-  preview();
+  for (const b of all('.key')) if (b !== recording) b.textContent = pretty(keys[b.dataset.key]);
+  for (const b of all('[data-off]')) b.hidden = keys[b.dataset.off] === 'none';
+  for (const o of all('output')) o.textContent = $(o.dataset.for).value + o.dataset.unit;
+  for (const { b, ids, name } of undos) {
+    b.hidden = !ids.some(changed);
+    const usual = ids.length === 1 && defaults[ids[0]]?.length < 20 ? `: ${isHotkey(ids[0]) ? pretty(defaults[ids[0]]) : { true: 'on', false: 'off' }[defaults[ids[0]]] ?? defaults[ids[0]]}` : '';
+    b.title = 'Back to default' + usual; b.setAttribute('aria-label', `${name}: back to default${usual}`);
+  }
+  preview(); checkKeys(); drawBoard();
   const dirty = text() !== saved;
-  $('save').disabled = !dirty; send('dirty', dirty ? '1' : '0');
+  $('save').disabled = $('discard').disabled = !dirty; send('dirty', dirty ? '1' : '0');
+  if (!note) $('status').textContent = dirty ? 'Unsaved changes' : '';
+}
+function read(config) {
+  const out = {};
+  for (const line of config.split('\n')) {
+    const at = line.indexOf('='); if (at > 0 && !line.startsWith('#')) out[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return out;
 }
 function fill(config) {
   // From the first [app] on, everything is about single apps.
   const at = config.search(/^\[/m), general = at < 0 ? config : config.slice(0, at);
   $('apps').value = at < 0 ? '' : config.slice(at).trim();
-  for (const line of general.split('\n')) {
-    const at = line.indexOf('='); if (at < 0 || line.startsWith('#')) continue;
-    const id = line.slice(0, at).trim(), v = line.slice(at + 1).trim();
-    if (id.endsWith('hotkey') || id === 'leader') keys[id] = v; else if ($(id)?.type === 'checkbox') $(id).checked = v === 'true'; else if ($(id)) $(id).value = v;
-  }
+  for (const [id, v] of Object.entries(read(general))) put(id, v);
 }
 // click, double, right, drag, hint text, border, match outline, bar, bar text, selected, hint corners, bar corners
 const themes = {
@@ -208,42 +333,152 @@ const themes = {
 };
 const themed = ['click_color','double_color','right_color','drag_color','text_color','border_color','outline_color','bar_color','bar_text_color','bar_selected_color','hint_corners','bar_corners'];
 for (const [name, values] of Object.entries(themes)) {
-  const b = document.createElement('button'); b.textContent = name;
+  const [click, double, right, drag, , border, , bar, , selected, , round] = values;
+  const look = make('i', { style: `background:${bar};border-radius:${round}px` }, ...[click, double, right, drag, selected].map(c => make('span', { style: `background:${c};border-color:${border};border-radius:${values[10] / 2}px` })));
+  const b = make('button', {}, look, name);
   b.onclick = () => { themed.forEach((id, i) => $(id).value = values[i]); $('hint_opacity').value = $('bar_opacity').value = 100; status(name + ' theme chosen. Save to use it', 'info'); refresh(); };
   $('themes').append(b);
 }
-function stop() { if (!recording) return; recording.classList.remove('recording'); recording = null; send('pause', '0'); refresh(); }
 
-for (const b of document.querySelectorAll('.key')) {
-  b.onclick = () => { if (recording === b) return; stop(); recording = b; b.classList.add('recording'); b.textContent = 'Press keys, Esc to stop'; send('pause', '1'); };
-  b.onblur = stop;
+// The CapsLock layer as a keyboard. The text field below it holds what is saved.
+const plain = s => [...s].map(k => [k, 4]);
+const board = [
+  [...plain('`1234567890-='), ['backspace', 8]], [['tab', 6], ...plain('qwertyuiop[]'), ['\\', 6]],
+  [[null, 7, 'CapsLock', 'caps'], ...plain("asdfghjkl;'"), ['enter', 9]], [[null, 9, 'Shift'], ...plain('zxcvbnm,./'), ['rshift', 11]],
+  [[null, 15, ''], ['space', 26], [null, 19, '']],
+];
+const names = { backspace: 'Backspace', tab: 'Tab', enter: 'Enter', rshift: 'Right Shift', space: 'Space' };
+const short = { left: '\u2190', right: '\u2192', up: '\u2191', down: '\u2193', backspace: 'Bksp', enter: 'Enter', delete: 'Del', pageup: 'PgUp', pagedown: 'PgDn' };
+let chosen = null;
+const entries = () => $('layer_keys').value.toLowerCase().split(/\s+/).filter(Boolean).map(p => { const at = p.indexOf('=', 1); return at < 0 ? [p, null] : [p.slice(0, at), p.slice(at + 1)]; });
+const meaning = action => action === 'google' ? 'Google the selected text' : pretty(action);
+function assign(action) {
+  const rest = entries(), at = rest.findIndex(e => e[0] === chosen);
+  if (at >= 0) rest.splice(at, 1, ...(action ? [[chosen, action]] : [])); else if (action) rest.push([chosen, action]);
+  $('layer_keys').value = rest.map(([k, a]) => a === null ? k : `${k}=${a}`).join(' ');
+  status(''); refresh();
 }
+for (const [key, width, name, kind] of board.flat()) {
+  const e = key === null ? make('div', { textContent: name, className: kind ?? '' }) : make('button');
+  if (key !== null) { e.dataset.board = key; e.onclick = () => { stop(); chosen = key; refresh(); $('record').focus(); }; }
+  else if (!name) e.style.visibility = 'hidden';
+  e.style.gridColumn = 'span ' + width; $('board').append(e);
+}
+const record = make('button', { id: 'record', textContent: 'Press new keys' }), google = make('button', { textContent: 'Google' }), clear = make('button', { textContent: 'Clear', className: 'quiet' }), says = make('p');
+google.title = 'Look up the selected text in your browser';
+record.onclick = () => start(record); record.onblur = () => stop();
+google.onclick = () => assign('google'); clear.onclick = () => assign(null);
+$('edit').append(says, record, google, clear);
+function drawBoard() {
+  const map = Object.fromEntries(entries());
+  for (const b of all('[data-board]')) {
+    const key = b.dataset.board, action = map[key], name = names[key] ?? key.toUpperCase();
+    const shown = action === 'google' ? 'Google' : action?.split('+').map(p => short[p] ?? title(p)).join(' ');
+    b.className = action ? 'used' : ''; b.setAttribute('aria-pressed', key === chosen);
+    b.title = action ? `${name}: ${meaning(action)}` : name; b.setAttribute('aria-label', b.title);
+    b.replaceChildren(...(action ? [name === 'Right Shift' ? 'Shift' : name, make('strong', { textContent: shown })] : [name === 'Right Shift' ? 'Shift' : name]));
+  }
+  for (const b of [record, google, clear]) b.hidden = !chosen;
+  clear.disabled = !map[chosen];
+  if (record !== recording) record.textContent = 'Press new keys';
+  if (!chosen) says.textContent = 'Choose a key to change what it does';
+  else says.replaceChildren(make('b', { textContent: `CapsLock + ${names[chosen] ?? chosen.toUpperCase()}` }), map[chosen] ? `:  ${meaning(map[chosen])}` : ':  nothing yet');
+}
+
+function start(b) { if (recording === b) return; stop(); recording = b; b.classList.add('recording'); b.textContent = 'Press keys, Esc to stop'; send('pause', '1'); }
+function stop() { if (!recording) return; recording.classList.remove('recording'); recording = null; send('pause', '0'); refresh(); }
+for (const b of all('.key')) { b.onclick = () => start(b); b.onblur = stop; }
 addEventListener('keydown', e => {
   if (!recording) return;
   e.preventDefault(); e.stopPropagation();
   if (e.code === 'Escape') return stop();
   const key = keyName(e.code); if (!key) return;
-  const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'win'].filter(Boolean);
-  if (!mods.some(m => m !== 'shift') && !/^f\d+$/.test(key)) return status('Add Ctrl, Alt or Win, so normal typing still works', 'bad');
-  keys[recording.dataset.key] = [...mods, key].join('+'); status(''); stop();
+  const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'win'].filter(Boolean), pressed = [...mods, key].join('+');
+  recorded(pressed, mods, key);
 }, true);
-$('no-switch').onclick = () => { keys.switch_hotkey = 'none'; refresh(); };
-$('no-leader').onclick = () => { keys.leader = 'none'; refresh(); };
-$('no-scroll').onclick = () => { keys.scroll_hotkey = 'none'; refresh(); };
+function recorded(pressed, mods, key) {
+  if (recording === record) { stop(); return assign(pressed); }
+  if (pressed === 'alt+f4') return status('Alt + F4 closes windows, so it can\'t start something', 'bad');
+  if (!mods.some(m => m !== 'shift') && !/^f\d+$/.test(key)) return status('Add Ctrl, Alt or Win, so normal typing still works', 'bad');
+  keys[recording.dataset.key] = pressed; status(''); stop();
+}
+for (const b of all('[data-off]')) b.onclick = () => { keys[b.dataset.off] = 'none'; status(''); refresh(); };
+
+// Pages, and searching through all of them.
+const pages = all('.page');
+let current = pages[0];
+for (const page of pages) {
+  const b = make('button', {}, make('b', { ariaHidden: 'true' }), page.dataset.title);
+  b.onclick = () => go(page); page.link = b; document.querySelector('nav').append(b);
+}
+function go(page) { $('find').value = ''; current = page; showPages(); document.querySelector('main').scrollTop = 0; }
+function showPages() {
+  const words = $('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean), finding = words.length > 0;
+  const has = s => words.every(w => s.toLowerCase().includes(w));
+  document.body.classList.toggle('finding', finding);
+  let any = false;
+  for (const page of pages) {
+    let found = false;
+    for (const group of all('.group', page)) {
+      const heading = page.dataset.title + ' ' + group.querySelector('h2').textContent + ' ';
+      let inside = false;
+      for (const row of all('.row', group)) {
+        const hit = !finding || has(heading + row.textContent + ' ' + (row.dataset.words ?? ''));
+        row.hidden = !hit; inside ||= hit;
+      }
+      group.hidden = !inside; found ||= inside;
+    }
+    page.hidden = finding ? !found : page !== current; any ||= !page.hidden;
+    if (!finding && page === current) page.link.setAttribute('aria-current', 'page'); else page.link.removeAttribute('aria-current');
+  }
+  $('nothing').hidden = any; $('nothing').textContent = `No setting matches "${$('find').value.trim()}"`;
+}
+const control = id => order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
+const labelOf = id => id === 'layer_keys' ? 'CapsLock keys' : control(id)?.closest('.row').querySelector('label,.label').firstChild.textContent;
+function reveal(id) {
+  const e = control(id); if (!e) return;
+  go(e.closest('.page')); const details = e.closest('details'); if (details) details.open = true;
+  e.closest('.row').scrollIntoView({ block: 'center' }); e.focus();
+}
+$('find').oninput = e => { e.stopPropagation(); showPages(); };
+$('find').onkeydown = e => {
+  if (e.key === 'Escape') { go(current); current.link.focus(); }
+  if (e.key === 'Enter') all('main .row:not([hidden]) :is(input,select,button:not(.undo),textarea)').find(c => c.offsetParent)?.focus();
+};
+addEventListener('keydown', e => {
+  if (e.ctrlKey && e.code === 'KeyS') { e.preventDefault(); if (!$('save').disabled) $('save').click(); return; }
+  if (e.ctrlKey && e.code === 'KeyF') { e.preventDefault(); $('find').focus(); return; }
+  if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+  const at = e.target;
+  if (at.parentNode === document.querySelector('nav') && at !== $('find') && /^Arrow(Up|Down)$/.test(e.code)) {
+    const next = e.code === 'ArrowDown' ? at.nextElementSibling : at.previousElementSibling;
+    if (next) { e.preventDefault(); next.focus(); } return;
+  }
+  if (at.matches?.('textarea,select,input:not([type=checkbox],[type=range],[type=color])')) return;
+  if (e.code === 'Slash') { e.preventDefault(); $('find').focus(); return; }
+  const letter = /^Key(.)$/.exec(e.code)?.[1], page = letter && pages[pageLetters().indexOf(letter)];
+  if (page) { go(page); page.link.focus(); }
+});
+
 document.addEventListener('input', () => { status(''); refresh(); });
-$('save').onclick = () => send('save', text());
+$('save').onclick = () => { saving = true; send('save', text()); };
+$('discard').onclick = () => { fill(loaded); status(''); refresh(); };
 $('export').onclick = () => send('export', text());
 $('import').onclick = () => send('import');
 $('reset').onclick = () => send('reset');
-addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'KeyS' && !recording) { e.preventDefault(); if (!$('save').disabled) $('save').click(); } });
 
 window.chrome?.webview?.addEventListener('message', e => {
   const at = e.data.indexOf('\n'), kind = e.data.slice(0, at), body = e.data.slice(at + 1);
-  if (kind === 'load') { fill(body); saved = text(); refresh(); }
+  if (kind === 'pressed' && recording) recorded(body, ['alt'], 'f4');
+  if (kind === 'defaults') defaults = read(body);
+  if (kind === 'load' || kind === 'saved') { fill(body); loaded = body; saved = text(); status(kind === 'saved' ? 'Saved' : '', 'good'); refresh(); }
   if (kind === 'fill') { fill(body); refresh(); }
-  if (kind === 'saved') { fill(body); saved = text(); refresh(); status('Saved', 'good'); }
-  if (kind === 'good' || kind === 'bad' || kind === 'info') status(body, kind);
+  if (kind === 'good' || kind === 'bad' || kind === 'info') status(kind === 'bad' ? body.replace(/^\w+(?=: )/gm, id => labelOf(id) ?? id) : body, kind);
+  // Go to the setting that kept it from being saved.
+  if (kind === 'bad' && saving) reveal(document.querySelector('.wrong input')?.id ?? body.split(':')[0]);
+  if (kind === 'bad' || kind === 'saved') saving = false;
 });
+showPages(); current.link.focus();
 send('ready');
 </script>
 </body>

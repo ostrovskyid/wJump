@@ -110,6 +110,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others.
 - **Opened menus:** nothing is shown and no keys are captured until the menu is found, so a click
   that opens nothing never swallows typing.
+- **Settings page:** `Alt+F4` never reaches the page, so `settings.rs` catches it while a shortcut is being
+  recorded. Error texts start with the setting's name (`letters: …`); the page uses it to jump there.
 - **Leader commands:** a new one goes into `COMMANDS` in `commands.rs` and the list in `settings.html`
   (a test compares them).
 - **Per-app rules:** `App.base` is the file, `App.config` is what applies in the current app. Hotkeys

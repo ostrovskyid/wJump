@@ -105,6 +105,9 @@ Click the wJump icon next to the clock, or start wJump a second time. You can ch
 hint letters, the look of the hints and the search bar (themes, colors, fonts, position, corners,
 opacity) and where to look, and export or import everything as a file.
 
+The window works without a mouse: press the letter shown next to a page to open it, `/` to find a
+setting and `Ctrl+S` to save.
+
 wJump can be turned off in chosen apps, and an app can have its own settings:
 
 ```

@@ -32,6 +32,8 @@ struct State {
     view: ICoreWebView2,
     inbox: Vec<String>,
     unsaved: bool,
+    /// The page waits for the keys of a shortcut.
+    recording: bool,
 }
 
 thread_local!(static STATE: RefCell<Option<State>> = const { RefCell::new(None) });
@@ -51,7 +53,7 @@ pub fn run(path: PathBuf) -> Result<()> {
         let hwnd = create_window()?;
         match create_view(hwnd) {
             Ok((controller, view)) => {
-                STATE.set(Some(State { path, controller, view: view.clone(), inbox: vec![], unsaved: false }));
+                STATE.set(Some(State { path, controller, view: view.clone(), inbox: vec![], unsaved: false, recording: false }));
                 resize(hwnd);
                 view.NavigateToString(&HSTRING::from(PAGE))?;
             }
@@ -128,7 +130,7 @@ unsafe fn create_window() -> Result<HWND> {
     let px = |v: i32| v * GetDpiForWindow(hwnd) as i32 / 96;
     let mut area = RECT::default();
     let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-    let (w, h) = (px(780).min(area.right - area.left), px(780).min(area.bottom - area.top));
+    let (w, h) = (px(980).min(area.right - area.left), px(780).min(area.bottom - area.top));
     let (x, y) = ((area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2);
     SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER)?;
     Ok(hwnd)
@@ -205,6 +207,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 handle(hwnd, kind, body);
             }
         }
+        // Alt+F4, which the page is waiting for. Without a mouse position it can't be the X button.
+        WM_SYSCOMMAND if wp.0 as u32 & 0xFFF0 == SC_CLOSE && lp.0 == 0 && is_recording() => reply("pressed", "alt+f4"),
         WM_CLOSE => {
             let unsaved = STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.unsaved));
             let ask = || {
@@ -226,6 +230,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     LRESULT(0)
 }
 
+fn is_recording() -> bool {
+    STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.recording))
+}
+
 fn reply(kind: &str, body: &str) {
     let view = STATE.with_borrow(|s| s.as_ref().map(|s| s.view.clone()));
     if let Some(view) = view {
@@ -238,6 +246,7 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
     match kind {
         "ready" => {
             let (config, problems) = files::load(&path);
+            reply("defaults", &Config::default().to_string());
             reply("load", &config.to_string());
             if !problems.is_empty() {
                 reply("bad", &format!("Ignored in your settings file:\n{}", problems.join("\n")));
@@ -248,7 +257,15 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
                 s.unsaved = body == "1";
             }
         }),
-        "pause" => tell_app(MSG_PAUSE, (body == "1") as usize),
+        "pause" => {
+            let on = body == "1";
+            STATE.with_borrow_mut(|s| {
+                if let Some(s) = s {
+                    s.recording = on;
+                }
+            });
+            tell_app(MSG_PAUSE, on as usize);
+        }
         "reset" => {
             reply("fill", &Config::default().to_string());
             reply("info", "Defaults restored. Save to keep them");
