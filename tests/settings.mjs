@@ -45,6 +45,25 @@ Start-Sleep -Milliseconds 400
   const p = spawn('pwsh', ['-NoProfile', '-Command', script]); let out = '';
   p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); p.on('close', () => done(out.trim()));
 });
+// Whether the page is really drawn in the window. Its contents answer to the test even when it is not.
+const pageVisible = pid => new Promise(done => {
+  const script = `
+Add-Type -Namespace V -Name U -MemberDefinition @'
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+public static bool Page(uint pid) {
+  for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "wJumpSettings", null)) != IntPtr.Zero;) {
+    uint p; GetWindowThreadProcessId(h, out p);
+    if (p == pid) return IsWindowVisible(FindWindowEx(h, IntPtr.Zero, "Chrome_WidgetWin_0", null));
+  }
+  return false;
+}
+'@
+[V.U]::Page(${pid})`;
+  const p = spawn('pwsh', ['-NoProfile', '-Command', script]); let out = '';
+  p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); p.on('close', () => done(out.trim() === 'True'));
+});
 let failed = 0;
 const check = (what, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${ok ? '' : '  ' + detail}`); if (!ok) failed++; };
 
@@ -77,6 +96,7 @@ try {
 
   check('the form shows the saved settings', await until(() => js(`document.getElementById('font_size').value==='17' && document.getElementById('letters').value==='ASDFGHJKL'`)));
   console.log(`      opened in ${Date.now() - opened} ms`);
+  check('the page is visible in the window', await pageVisible(win.pid));
   check('Save is off until something changes', await js(`document.getElementById('save').disabled`));
 
   await js(`document.querySelector('[data-key=hotkey]').focus(); document.querySelector('[data-key=hotkey]').click()`);

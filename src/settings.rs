@@ -64,6 +64,8 @@ pub fn run(path: PathBuf) -> Result<()> {
             }
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
+        // The view was created in a hidden window, and stays hidden until told otherwise.
+        STATE.with_borrow(|s| s.as_ref().map_or(Ok(()), |s| s.controller.SetIsVisible(true)))?;
         let _ = SetForegroundWindow(hwnd);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

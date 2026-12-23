@@ -6,10 +6,10 @@ A feature gets in only if it helps to find or click something. Speed comes befor
 
 ## Where we are
 
-All stages are written. 37 unit tests and 14 checks of the settings window pass.
+All stages are written. 37 unit tests, 15 checks of the settings window and the 19 checks of
+`tests/e2e.ps1` with real keys and clicks pass.
 
-**Still to run:** `tests/e2e.ps1` with its new checks. It needs an unlocked screen. Items marked
-"(written)" below are not ticked until it passes.
+Items still marked "(written)" have not been tried on a real desktop yet.
 
 Measured on 2026-12-23 (`--scan`, release build, warm runs):
 
@@ -70,18 +70,18 @@ The first scan of a slow page still takes the "before" time.
 
 ## 3. Search
 
-- [ ] (written) `/` while hints are showing, type part of a name, matches are outlined and listed
-- [ ] (written) `Enter` clicks the selected match; Ctrl / Shift choose double or right click
+- [x] `/` while hints are showing, type part of a name, matches are outlined and listed
+- [x] `Enter` clicks the selected match; Ctrl / Shift choose double or right click
 - [x] Best match first: whole name, then start of a word, then anywhere
 - [ ] (written) Typed text follows the active keyboard layout, so Cyrillic names can be found
-- [ ] (written) Entries of closed classic menus are found and run. Modern apps create menu entries
+- [x] Entries of closed classic menus are found and run. Modern apps create menu entries
       only when the menu opens, so theirs can't be found
 
 **Done when** a visible named item can be clicked by typing 2-4 letters of its name.
 
 ## 4. Whole screen
 
-- [ ] (written) Include the taskbar. The active window waits at most 60 ms for it
+- [x] Include the taskbar. The active window waits at most 60 ms for it
 - [ ] (written) Optionally include other visible windows, skipping covered elements
 
 **Done when** switching apps through the taskbar works, and hints for the active window are
@@ -96,9 +96,9 @@ not slower than before.
 
 ## 6. More ways to act
 
-- [ ] (written) Scroll mode with its own hotkey: `j`/`k`, half pages, top and end
-- [ ] (written) Drag: `Tab` to drag, then the start hint and the end hint
-- [ ] (written) OCR: automatic when a window has nothing to click, or on demand with `Space`
+- [x] Scroll mode with its own hotkey: `j`/`k`, half pages, top and end
+- [x] Drag: `Tab` to drag, then the start hint and the end hint
+- [x] OCR: automatic when a window has nothing to click, or on demand with `Space`
 
 ## Not planned
 
