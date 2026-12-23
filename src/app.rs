@@ -2,12 +2,12 @@
 
 use crate::config::{Config, Hotkey};
 use crate::keyboard::{self, Keyboard};
-use crate::model::{Action, Find, Rect};
+use crate::model::{Action, Element, Find, Rect};
 use crate::overlay::{Item, Overlay, Row};
 use crate::scanner::window_rect;
 use crate::session::{Effect, Mode, Session};
 use crate::tray::{self, Choice, Tray};
-use crate::worker::{self, Reply, Request, MSG_SCANNED};
+use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
 use crate::{action, desktop, files, menus, settings};
 use std::fs::File;
 use std::io::Write;
@@ -42,6 +42,17 @@ struct Running {
     target: HWND,
     started: Instant,
     badges: Vec<Rect>,
+    /// What was on the screen before the menu opened that these hints are for.
+    behind: Vec<Element>,
+}
+
+/// Waiting for a menu after a click. Nothing is shown and no keys are taken meanwhile.
+struct Opening {
+    scan: u32,
+    target: HWND,
+    window: Rect,
+    started: Instant,
+    before: Vec<Element>,
 }
 
 struct App {
@@ -53,6 +64,7 @@ struct App {
     requests: Sender<Request>,
     replies: Receiver<Reply>,
     running: Option<Running>,
+    opening: Option<Opening>,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
     next_scan: u32,
@@ -73,6 +85,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         requests,
         replies,
         running: None,
+        opening: None,
         paused: false,
         next_scan: 0,
         log,
@@ -207,6 +220,7 @@ impl App {
             return self.end();
         }
         self.hide_message();
+        self.opening = None;
         let target = unsafe { GetForegroundWindow() };
         let Ok(window) = window_rect(target) else { return };
         if desktop::is_out_of_reach(target) {
@@ -217,7 +231,7 @@ impl App {
             return self.log(&format!("keyboard hook failed: {e}"));
         }
         let session = Session::new(window);
-        self.running = Some(Running { session, target, started: Instant::now(), badges: vec![] });
+        self.running = Some(Running { session, target, started: Instant::now(), badges: vec![], behind: vec![] });
         self.request(find);
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
     }
@@ -225,13 +239,19 @@ impl App {
     /// Asks the worker for targets; the session waits meanwhile.
     fn request(&mut self, find: Find) {
         let Some(r) = &mut self.running else { return };
-        self.next_scan += 1;
-        r.session.wait_for(self.next_scan);
+        r.session.wait_for(self.next_scan + 1);
         r.started = Instant::now();
+        let target = r.target;
+        self.send(target, find, None);
+    }
+
+    fn send(&mut self, target: HWND, find: Find, click: Option<MenuClick>) {
+        self.next_scan += 1;
         let _ = self.requests.send(Request {
             session: self.next_scan,
-            target: r.target.0 as isize,
+            target: target.0 as isize,
             find,
+            click,
             taskbar: self.config.taskbar,
             other_windows: self.config.other_windows,
             menus: self.config.menus_in_search,
@@ -239,10 +259,47 @@ impl App {
         });
     }
 
+    /// Clicks, then has the worker look for the menu this opens.
+    fn open_menu(&mut self, action: Action, at: (i32, i32)) {
+        let Some(mut r) = self.running.take() else { return };
+        self.end();
+        let result = action::click(action, at);
+        self.log(&format!("{action:?} {result:?}"));
+        let Ok(window) = window_rect(r.target) else { return };
+        if result.is_err() || !self.config.menu_hints {
+            return;
+        }
+        let mut before = r.behind;
+        before.append(&mut r.session.elements);
+        let click = MenuClick { at, before: before.clone(), strict: action == Action::RightClick };
+        self.send(r.target, Find::Opened, Some(click));
+        self.opening =
+            Some(Opening { scan: self.next_scan, target: r.target, window, started: Instant::now(), before });
+    }
+
+    /// The menu is open: starts a session for its items.
+    fn opened(&mut self, scan: u32, empty: bool) {
+        let Some(o) = self.opening.take_if(|o| o.scan == scan) else { return };
+        if empty || self.running.is_some() || !desktop::is_active(o.target) {
+            return;
+        }
+        if let Err(e) = self.keyboard.capture() {
+            return self.log(&format!("keyboard hook failed: {e}"));
+        }
+        let mut session = Session::new(o.window);
+        session.wait_for(scan);
+        self.running =
+            Some(Running { session, target: o.target, started: o.started, badges: vec![], behind: o.before });
+        unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
+    }
+
     fn scanned(&mut self) {
         while let Ok(Reply { session: scan, find, found }) = self.replies.try_recv() {
             if let Err(e) = &found {
                 self.log(&format!("scan failed: {e}"));
+            }
+            if find == Find::Opened {
+                self.opened(scan, found.as_ref().map_or(true, |f| f.elements.is_empty()));
             }
             let Some(r) = &mut self.running else { continue };
             let started = r.started;
@@ -280,6 +337,7 @@ impl App {
                 let result = action::click(action, at);
                 self.log(&format!("{action:?} {result:?}"));
             }
+            Effect::OpenMenu(action, at) => self.open_menu(action, at),
             Effect::Drag(from, to) => {
                 self.end();
                 action::drag(from, to);
@@ -391,7 +449,7 @@ impl App {
     /// Drops the hints when the user switches windows or a scan hangs.
     fn watch(&mut self) {
         let Some(r) = &self.running else { return };
-        let moved_on = unsafe { GetForegroundWindow() } != r.target;
+        let moved_on = !desktop::is_active(r.target);
         let stuck = matches!(r.session.mode, Mode::Scanning(_)) && r.started.elapsed() > SCAN_TIMEOUT;
         if moved_on {
             self.log("window changed");
@@ -403,6 +461,7 @@ impl App {
 
     fn end(&mut self) {
         self.running = None;
+        self.opening = None;
         self.overlay.hide();
         self.keyboard.release();
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), WATCH_TIMER) };

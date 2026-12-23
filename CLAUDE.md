@@ -44,6 +44,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/hints.rs` | labels, key handling, badge placement. No Windows code |
 | `src/scanner.rs` | finds elements through UI Automation |
 | `src/strategy.rs` | picks full scan or skip-hidden scan per browser window. No Windows code |
+| `src/opened.rs` | which items appeared after a click that opened a menu. No Windows code |
 | `src/keyboard.rs` | keyboard hook, installed only while hints are showing |
 | `src/overlay.rs` | the window that draws the badges |
 | `src/input.rs` | what a key press is. No Windows code |
@@ -85,6 +86,8 @@ A new mode belongs next to `hints.rs`: pure logic with unit tests. A new setting
   active window must pass `desktop::is_on_top`.
 - **Privacy:** element names can be private. Never write them to the log; only `--dump` prints them.
 - **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others.
+- **Opened menus:** nothing is shown and no keys are captured until the menu is found, so a click
+  that opens nothing never swallows typing.
 - **OCR:** hide the overlay first, or our own hints get read.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding
   another.

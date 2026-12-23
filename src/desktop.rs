@@ -57,6 +57,14 @@ pub fn is_on_top(hwnd: HWND, (x, y): (i32, i32)) -> bool {
     unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == hwnd }
 }
 
+/// True if the user is still in this window, or in a menu or dialog that belongs to it.
+pub fn is_active(hwnd: HWND) -> bool {
+    unsafe {
+        let active = GetForegroundWindow();
+        active == hwnd || (!active.is_invalid() && GetAncestor(active, GA_ROOTOWNER) == hwnd)
+    }
+}
+
 /// True if the window's app runs as administrator and wJump does not. Windows then blocks our clicks,
 /// and doesn't show us its keys, so letters typed for a hint would land in the app.
 pub fn is_out_of_reach(hwnd: HWND) -> bool {

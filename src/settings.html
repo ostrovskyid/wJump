@@ -69,6 +69,7 @@ kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-botto
   <div class="row"><label for="ocr_when_empty">Read text from the screen if an app shows nothing to click<small>Happens on this computer only</small></label><input type="checkbox" id="ocr_when_empty"></div>
 </div></section>
 <section><h2>General</h2><div class="card">
+  <div class="row"><label for="menu_hints">Show hints again when a menu opens<small>After a hint opens a menu, or after a right-click</small></label><input type="checkbox" id="menu_hints"></div>
   <div class="row"><label for="scroll_step">Scroll speed<small>Wheel steps for each press of J or K</small></label><input type="number" id="scroll_step" min="1" max="20"></div>
   <div class="row"><label for="start_with_windows">Start with Windows</label><input type="checkbox" id="start_with_windows"></div>
 </div></section>
@@ -86,7 +87,7 @@ kbd{font:600 12.5px Consolas,monospace;border:1px solid var(--line);border-botto
 <script>
 const $ = id => document.getElementById(id);
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['hotkey','scroll_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','taskbar','other_windows','menus_in_search','ocr_when_empty','scroll_step','start_with_windows'];
+const order = ['hotkey','scroll_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','taskbar','other_windows','menus_in_search','ocr_when_empty','menu_hints','scroll_step','start_with_windows'];
 const keys = {};
 let saved = '', recording = null;
 

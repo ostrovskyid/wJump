@@ -6,7 +6,7 @@ A feature gets in only if it helps to find or click something. Speed comes befor
 
 ## Where we are
 
-All stages are written. 37 unit tests, 15 checks of the settings window and the 19 checks of
+All stages are written. 46 unit tests, 15 checks of the settings window and the 23 checks of
 `tests/e2e.ps1` with real keys and clicks pass.
 
 Items still marked "(written)" have not been tried on a real desktop yet.
@@ -98,6 +98,8 @@ not slower than before.
 
 - [x] Scroll mode with its own hotkey: `j`/`k`, half pages, top and end
 - [x] Drag: `Tab` to drag, then the start hint and the end hint
+- [x] Hints again by themselves when a hint opens a menu, or after a right-click. Only the
+      new items get them
 - [x] OCR: automatic when a window has nothing to click, or on demand with `Space`
 
 ## Not planned

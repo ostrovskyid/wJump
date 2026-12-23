@@ -29,6 +29,8 @@ Press `Ctrl+;`, then type the letters shown on the item you want.
 | `Space` | read the text on the screen and put hints on it |
 | `Backspace` / `Esc` | undo a letter / cancel |
 
+When a hint opens a menu, its items get hints by themselves. The same happens after a right-click.
+
 Press `Ctrl+Shift+;` to scroll: `J` `K` lines, `D` `U` pages, `H` `L` sideways, `G` top,
 `Shift+G` end, `Esc` to stop.
 

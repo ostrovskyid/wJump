@@ -100,10 +100,24 @@ try {
     $l = LabelOf 'Three'; Hints; Tap $TAB; TypeLabel $l
     Check 'Tab switches to double-click' (Saw 'double:Three')
 
-    $l = LabelOf 'FileMenu'; Hints; TypeLabel $l
+    # The hints that come by themselves are only on the new items, so the labels are S, A, ...
+    $l = LabelOf 'FileMenu'; $n = ShownCount; Hints; TypeLabel $l
     Check 'hint opens a menu' (Saw 'menu:opened')
+    WaitShown ($n + 1)
+    Check 'the opened menu gets hints by itself, and only the menu' ((@(Lines $log) -like 'shown*')[-1] -like 'shown Opened elements=1 *')
+    Tap ([byte][char]'S')
+    Check 'hint clicks inside the opened menu' (Saw 'menu:OpenItem')
+    $l = LabelOf 'Alpha'; $n = ShownCount; Hints; TypeLabel $l $SHIFT; WaitShown ($n + 1)
+    Tap ([byte][char]'A')
+    Check 'a right-click menu gets hints too' (Saw 'context:Second')
+
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`nmenu_hints = false"
+    $l = LabelOf 'FileMenu'; $n = ShownCount; Hints; TypeLabel $l
+    Start-Sleep -Milliseconds 1200
+    Check 'no hints by themselves when that is turned off' ((ShownCount) -eq $n + 1)
     $l = LabelOf 'OpenItem'; Hints; TypeLabel $l
-    Check 'hint clicks inside the open menu' (Saw 'menu:OpenItem')
+    Check 'the hotkey puts hints on an open menu' (WaitFor { @((Lines $events) -eq 'menu:OpenItem').Count -eq 2 } 1500)
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
 
     $l = LabelOf 'Editor'; Hints; TypeLabel $l; Start-Sleep -Milliseconds 100
     $clicks = @(Lines $events).Count

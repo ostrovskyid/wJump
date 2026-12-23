@@ -1,9 +1,10 @@
 //! Background threads that look for targets, so a hanging app can't block the keyboard.
 
 use crate::model::{dedup, Element, Find, Found};
+use crate::opened::{self, Change};
 use crate::scanner::{window_rect, Scanner};
 use crate::{desktop, menus, ocr};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -16,8 +17,12 @@ pub const MSG_SCANNED: u32 = WM_APP + 10;
 /// How long the active window's hints may wait for the taskbar and other windows.
 const GRACE: Duration = Duration::from_millis(60);
 const HELPERS: usize = 2;
+/// How long to look for a menu after a click, and the pause before each look.
+const MENU_WAIT: Duration = Duration::from_millis(900);
+const MENU_PAUSE: Duration = Duration::from_millis(30);
+/// Items not marked as a menu may be buttons shown on hover, with the menu still to come.
+const MAYBE_WAIT: Duration = Duration::from_millis(300);
 
-#[derive(Clone, Copy)]
 pub struct Request {
     pub session: u32,
     pub target: isize,
@@ -26,6 +31,16 @@ pub struct Request {
     pub other_windows: bool,
     pub menus: bool,
     pub ocr_when_empty: bool,
+    /// For `Find::Opened`.
+    pub click: Option<MenuClick>,
+}
+
+/// A click that may open a menu.
+pub struct MenuClick {
+    pub at: (i32, i32),
+    pub before: Vec<Element>,
+    /// Accept only items marked as a menu.
+    pub strict: bool,
 }
 
 pub struct Reply {
@@ -57,20 +72,58 @@ fn coordinator(work: Receiver<Request>, done: Sender<Reply>, ui_thread: u32) {
     let mut scanner = new_scanner();
     let (extra_done, extras) = channel();
     let helpers: Vec<_> = (0..HELPERS).map(|_| helper(extra_done.clone())).collect();
-    while let Ok(mut req) = work.recv() {
+    let mut next = None;
+    while let Some(mut req) = next.take().or_else(|| work.recv().ok()) {
         // Only the newest request matters.
         while let Ok(newer) = work.try_recv() {
             req = newer;
         }
-        let found = match &mut scanner {
-            Ok(s) => find(s, req, &helpers, &extras),
-            Err(e) => Err(e.clone()),
+        let found = match (&mut scanner, &req.click) {
+            (Ok(s), Some(click)) => match wait_for_menu(s, HWND(req.target as _), click, &work) {
+                Ok(elements) => Ok(Found { elements, menu: vec![] }),
+                Err(newer) => {
+                    next = Some(newer);
+                    continue;
+                }
+            },
+            (Ok(s), None) => find(s, &req, &helpers, &extras),
+            (Err(e), _) => Err(e.clone()),
         };
         if done.send(Reply { session: req.session, find: req.find, found }).is_err() {
             return;
         }
         let _ = unsafe { PostThreadMessageW(ui_thread, MSG_SCANNED, WPARAM(0), LPARAM(0)) };
     }
+}
+
+/// Looks until a menu has opened and stands still. Empty if none did; a newer request ends it.
+fn wait_for_menu(
+    scanner: &mut Scanner,
+    target: HWND,
+    click: &MenuClick,
+    work: &Receiver<Request>,
+) -> std::result::Result<Vec<Element>, Request> {
+    let start = Instant::now();
+    let mut last = vec![];
+    while start.elapsed() < MENU_WAIT {
+        match work.recv_timeout(MENU_PAUSE) {
+            Ok(newer) => return Err(newer),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        // The app may be busy opening the menu; the next look can work.
+        let now = scanner.scan(target).unwrap_or_default();
+        let (items, wait) = match opened::change(&click.before, now, click.at) {
+            Change::Menu(items) => (items, Duration::ZERO),
+            Change::Maybe(items) if !click.strict => (items, MAYBE_WAIT),
+            _ => (vec![], Duration::ZERO),
+        };
+        if !items.is_empty() && start.elapsed() >= wait && opened::is_settled(&last, &items) {
+            return Ok(items);
+        }
+        last = items;
+    }
+    Ok(last)
 }
 
 /// Scans extra windows. Each helper has its own scanner, because they belong to one thread.
@@ -90,7 +143,7 @@ fn helper(done: Sender<Extra>) -> Sender<(u32, usize, isize)> {
 
 fn find(
     scanner: &mut Scanner,
-    req: Request,
+    req: &Request,
     helpers: &[Sender<(u32, usize, isize)>],
     extras: &Receiver<Extra>,
 ) -> Result<Found> {
@@ -98,7 +151,7 @@ fn find(
     match req.find {
         Find::ScrollAreas => return Ok(Found { elements: scanner.scroll_areas(target)?, menu: vec![] }),
         Find::Text => return Ok(Found { elements: ocr::read(window_rect(target)?)?, menu: vec![] }),
-        Find::Clickable => {}
+        Find::Clickable | Find::Opened => {}
     }
 
     let mut others = if req.taskbar { desktop::taskbars() } else { vec![] };

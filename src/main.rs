@@ -11,6 +11,7 @@ mod keyboard;
 mod menus;
 mod model;
 mod ocr;
+mod opened;
 mod overlay;
 mod scanner;
 mod scroll;

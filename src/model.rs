@@ -32,6 +32,15 @@ impl Rect {
         );
         (r.width() > 0 && r.height() > 0).then_some(r)
     }
+    /// Practically the same area.
+    pub fn is_near(&self, o: &Rect) -> bool {
+        const TOLERANCE: i32 = 4;
+        let near = |a: i32, b: i32| (a - b).abs() <= TOLERANCE;
+        near(self.left, o.left)
+            && near(self.top, o.top)
+            && near(self.right, o.right)
+            && near(self.bottom, o.bottom)
+    }
     pub fn union(&self, o: &Rect) -> Rect {
         Rect::new(
             self.left.min(o.left),
@@ -49,6 +58,8 @@ pub struct Element {
     pub name: String,
     pub kind: i32,
     pub invokable: bool,
+    /// It says that it opens something, and that this is closed now.
+    pub opens_menu: bool,
 }
 
 /// An entry of a menu that is not open. It has no place on the screen, only a command.
@@ -65,6 +76,8 @@ pub enum Find {
     Clickable,
     ScrollAreas,
     Text,
+    /// The items of a menu that a click just opened.
+    Opened,
 }
 
 #[derive(Default)]
@@ -103,16 +116,9 @@ impl Action {
 
 /// Drops elements covering practically the same area (e.g. a list item and the link filling it).
 pub fn dedup(elements: Vec<Element>) -> Vec<Element> {
-    const TOLERANCE: i32 = 4;
-    let near = |a: i32, b: i32| (a - b).abs() <= TOLERANCE;
     let mut out: Vec<Element> = Vec::with_capacity(elements.len());
     for e in elements {
-        let twin = out.iter_mut().find(|o| {
-            near(o.rect.left, e.rect.left)
-                && near(o.rect.top, e.rect.top)
-                && near(o.rect.right, e.rect.right)
-                && near(o.rect.bottom, e.rect.bottom)
-        });
+        let twin = out.iter_mut().find(|o| o.rect.is_near(&e.rect));
         match twin {
             Some(t) if t.name.is_empty() => *t = e,
             Some(_) => {}
@@ -127,7 +133,7 @@ mod tests {
     use super::*;
 
     fn el(l: i32, name: &str) -> Element {
-        Element { rect: Rect::new(l, 0, l + 50, 20), name: name.into(), kind: 0, invokable: true }
+        Element { rect: Rect::new(l, 0, l + 50, 20), name: name.into(), kind: 0, invokable: true, opens_menu: false }
     }
 
     #[test]

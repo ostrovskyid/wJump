@@ -90,6 +90,7 @@ impl Scanner {
                     UIA_ControlTypePropertyId,
                     UIA_IsInvokePatternAvailablePropertyId,
                     UIA_IsEnabledPropertyId,
+                    UIA_ExpandCollapseExpandCollapseStatePropertyId,
                 ] {
                     cache.AddProperty(p)?;
                 }
@@ -209,13 +210,24 @@ impl Scanner {
 fn read(e: &IUIAutomationElement, window: &Rect) -> Option<Element> {
     unsafe {
         let rect = to_rect(e.CachedBoundingRectangle().ok()?).intersect(window)?;
+        let kind = e.CachedControlType().unwrap_or_default();
         (rect.width() >= 4 && rect.height() >= 4).then(|| Element {
             rect,
             name: e.CachedName().map(|n| n.to_string()).unwrap_or_default(),
-            kind: e.CachedControlType().map(|t| t.0).unwrap_or_default(),
+            kind: kind.0,
             invokable: cached_bool(e, UIA_IsInvokePatternAvailablePropertyId),
+            opens_menu: !UNFOLDS.contains(&kind) && is_collapsed(e),
         })
     }
+}
+
+/// Things that are "collapsed" too, but unfold in place instead of opening a menu.
+const UNFOLDS: &[UIA_CONTROLTYPE_ID] =
+    &[UIA_TreeItemControlTypeId, UIA_ListItemControlTypeId, UIA_DataItemControlTypeId, UIA_EditControlTypeId];
+
+fn is_collapsed(e: &IUIAutomationElement) -> bool {
+    let state = unsafe { e.GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId) };
+    state.and_then(|v| i32::try_from(&v)).is_ok_and(|s| s == ExpandCollapseState_Collapsed.0)
 }
 
 fn cached_bool(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {

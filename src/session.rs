@@ -27,6 +27,8 @@ pub enum Effect {
     /// Close everything and show why.
     Fail(&'static str),
     Click(Action, (i32, i32)),
+    /// A click that probably opens a menu, whose items get hints next.
+    OpenMenu(Action, (i32, i32)),
     Drag((i32, i32), (i32, i32)),
     RunMenu(u32),
     /// Put the cursor into the scroll area and draw.
@@ -40,7 +42,7 @@ pub enum Effect {
 impl Effect {
     fn is_final(&self) -> bool {
         use Effect::*;
-        matches!(self, End | Fail(_) | Click(..) | Drag(..) | RunMenu(_))
+        matches!(self, End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_))
     }
 }
 
@@ -94,7 +96,7 @@ impl Session {
             // Not knowing the scroll areas is fine, the middle of the window usually works.
             (None, Find::ScrollAreas) => Found::default(),
             (None, Find::Text) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable) => return Effect::Fail("This window can't be read"),
+            (None, Find::Clickable | Find::Opened) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -180,7 +182,9 @@ impl Session {
     /// The items are the elements on the screen, followed by the entries of closed menus.
     fn run(&self, index: usize, action: Action) -> Option<Effect> {
         if let Some(e) = self.elements.get(index) {
-            return Some(Effect::Click(action, e.rect.center()));
+            let menu = action == Action::RightClick || (action == Action::Click && e.opens_menu);
+            let effect = if menu { Effect::OpenMenu } else { Effect::Click };
+            return Some(effect(action, e.rect.center()));
         }
         self.menu.get(index - self.elements.len()).map(|m| Effect::RunMenu(m.command))
     }
@@ -210,6 +214,7 @@ mod tests {
             name: n.to_string(),
             kind: 0,
             invokable: true,
+            opens_menu: n.ends_with("..."),
         };
         Found {
             elements: names.iter().enumerate().map(element).collect(),
@@ -255,9 +260,24 @@ mod tests {
     #[test]
     fn a_hint_clicks_its_element() {
         assert_eq!(keys(&mut clickable(&["One", "Two"], &[]), "s"), [Click(Action::Click, (110, 10))]);
-        assert_eq!(keys(&mut clickable(&["One", "Two"], &[]), "S"), [Click(Action::RightClick, (110, 10))]);
+        assert_eq!(keys(&mut clickable(&["One", "Two"], &[]), "S"), [OpenMenu(Action::RightClick, (110, 10))]);
         let tab = keys(&mut clickable(&["One", "Two"], &[]), "\ta");
         assert_eq!(tab, [Redraw, Click(Action::DoubleClick, (10, 10))]);
+    }
+
+    #[test]
+    fn a_menu_button_opens_a_menu_only_when_clicked() {
+        let more = || clickable(&["One", "More..."], &[]);
+        assert_eq!(keys(&mut more(), "s"), [OpenMenu(Action::Click, (110, 10))]);
+        assert_eq!(keys(&mut more(), "/more\n").last(), Some(&OpenMenu(Action::Click, (110, 10))));
+        assert_eq!(keys(&mut more(), "\ts"), [Redraw, Click(Action::DoubleClick, (110, 10))]);
+    }
+
+    #[test]
+    fn hints_on_an_opened_menu_work_like_the_first_ones() {
+        let (mut s, effects) = showing(Find::Opened, found(&["Rename", "More..."], &[]));
+        assert_eq!(effects, [PlaceHints]);
+        assert_eq!(keys(&mut s, "s"), [OpenMenu(Action::Click, (110, 10))]);
     }
 
     #[test]

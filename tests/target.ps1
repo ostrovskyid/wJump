@@ -27,6 +27,9 @@ $text = [Windows.Forms.TextBox]@{ Left = 20; Top = 40; Width = 200; AccessibleNa
 $text.add_TextChanged({ Note "text:$($text.Text)" })
 $button = [Windows.Forms.Button]@{ Text = 'Alpha'; Left = 20; Top = 80; Width = 120; Height = 30 }
 $button.add_Click({ Note 'click:Alpha' })
+$context = [Windows.Forms.ContextMenuStrip]::new()
+foreach ($name in 'First', 'Second') { $context.Items.Add($name).add_Click({ Note "context:$($this.Text)" }) }
+$button.ContextMenuStrip = $context
 $list = [Windows.Forms.ListBox]@{ Left = 20; Top = 130; Width = 200; Height = 100 }
 [void]$list.Items.AddRange(@('One', 'Two', 'Three') + (4..40 | ForEach-Object { "Item$_" }))
 $list.add_MouseDoubleClick({ Note "double:$($list.Items[$list.IndexFromPoint($_.Location)])" })

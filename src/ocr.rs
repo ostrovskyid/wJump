@@ -48,7 +48,7 @@ fn group(words: Vec<(Rect, String)>) -> Vec<Element> {
                 e.rect = e.rect.union(&rect);
                 e.name = format!("{} {text}", e.name);
             }
-            _ => out.push(Element { rect, name: text, kind: 0, invokable: false }),
+            _ => out.push(Element { rect, name: text, kind: 0, invokable: false, opens_menu: false }),
         }
     }
     out
