@@ -20,6 +20,7 @@ target\release\wjump.exe --scan HWND 5    # time 5 scans of a window
 target\release\wjump.exe --dump HWND      # list hint, name, type, position
 target\release\wjump.exe --inputs HWND    # text fields, with timing
 target\release\wjump.exe --menus HWND     # entries of closed classic menus
+target\release\wjump.exe --tabs HWND      # tabs of a browser window, with timing
 target\release\wjump.exe --ocr HWND       # text read from a window, with timing
 target\release\wjump.exe --quit
 ```
@@ -66,6 +67,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/desktop.rs` | which windows exist, what covers what, focus and snap, elevated apps |
 | `src/virtual_desktop.rs` | Windows' virtual desktops: list, go, move a window |
 | `src/menus.rs`, `src/ocr.rs` | closed classic menus, text on the screen |
+| `src/tabs.rs` | tabs of all browser windows, on a thread of its own |
 | `src/tray.rs` | tray icon and its menu |
 | `src/action.rs` | mouse input, selecting text, clipboard |
 | `src/session.rs` | what keys and scan results lead to, for a whole session. No Windows code |
@@ -114,6 +116,9 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   come from `base`. Windows tells us about the active app only while `off_in` is used.
 - **Window switcher:** the list is built on the UI thread, so it may only use calls that never wait
   for an app (`GetWindowText` from another process reads a stored copy). Never add a scan to it.
+- **Browser tabs:** they join the palette when found (`add_tabs`); the list never waits for them. The walk
+  must not enter a page (`Document`): pages are huge and have tabs of their own. Tabs are selected by the
+  element that was found, never by position.
 - **Repeat:** always finds the item again by name and type, menu entries by their path, not their number. Never click a remembered position: after
   the first click something else can be there.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.

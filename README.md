@@ -57,7 +57,13 @@ It does not work in apps that run as administrator, unless wJump does too.
 
 Press `Ctrl+'` for a list of open windows, the last used first. Each has a letter: press it to go
 there. A window keeps its letter while it is open, and a mark you set becomes its letter. Press
-`Ctrl+'` twice for the previous window. `Up`, `Down` and `Enter` work too, and `/` searches by name.
+`Ctrl+'` twice for the previous window. `Up`, `Down` and `Enter` work too, and `/` searches by name,
+also through the tabs of all Chrome, Edge and Firefox windows.
+
+### Searching
+
+Every search is fuzzy: type parts of words in any order (`as sav` finds "Save as") or leave letters out
+(`ntpd` finds "Notepad"). Exact matches come first.
 
 ### Leader key
 
@@ -69,7 +75,7 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `i` | go to the text field; hints if there are several |
 | `.` | repeat the last action on the same item |
 | `b` | switch windows, same as `Ctrl+'` |
-| `p` | find an open window or a wJump action by name |
+| `p` | find an open window, a browser tab or a wJump action by name |
 | `r` | click several items, one after another, until `Esc` |
 | `y`, hint | copy the text of an item |
 | `v`, two hints | select from one word to another and copy |

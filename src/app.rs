@@ -10,6 +10,7 @@ use crate::session::{Effect, Mode, Session};
 use crate::repeat::Done;
 use crate::switcher::{self, Switcher};
 use crate::virtual_desktop::{self, Desktops};
+use crate::tabs::{Tabs, MSG_TABS};
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
 use crate::{action, desktop, files, help, layer_hook, menus, mouse, settings};
@@ -81,6 +82,7 @@ struct App {
     tray: Tray,
     requests: Sender<Request>,
     replies: Receiver<Reply>,
+    tabs: Tabs,
     running: Option<Running>,
     opening: Option<Opening>,
     /// The settings window is recording a hotkey, so ours are off.
@@ -115,6 +117,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         tray,
         requests,
         replies,
+        tabs: Tabs::start(unsafe { GetCurrentThreadId() }),
         running: None,
         opening: None,
         paused: false,
@@ -160,6 +163,7 @@ impl App {
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
             MSG_ACTIVE => self.active_changed(),
             MSG_SCANNED => self.scanned(),
+            MSG_TABS => self.tabs_found(),
             // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
             keyboard::MSG_KEY if self.switch_again(msg) => {}
             keyboard::MSG_KEY if self.is_hotkey(msg) => self.end(),
@@ -465,6 +469,9 @@ impl App {
 
     fn send(&mut self, target: HWND, find: Find, click: Option<MenuClick>) {
         self.next_scan += 1;
+        if find == Find::Palette {
+            self.tabs.find(self.next_scan, target);
+        }
         let _ = self.requests.send(Request {
             session: self.next_scan,
             target: target.0 as isize,
@@ -509,6 +516,17 @@ impl App {
         self.running =
             Some(Running { session, target: o.target, started: o.started, badges: vec![], behind: o.before });
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
+    }
+
+    fn tabs_found(&mut self) {
+        while let Ok((scan, tabs)) = self.tabs.found.try_recv() {
+            let Some(r) = &mut self.running else { continue };
+            let (count, ms) = (tabs.len(), r.started.elapsed().as_secs_f64() * 1000.0);
+            if let Some(effect) = r.session.add_tabs(scan, tabs) {
+                self.apply(effect);
+            }
+            self.log(&format!("tabs={count} total_ms={ms:.1}"));
+        }
     }
 
     fn scanned(&mut self) {
@@ -612,6 +630,12 @@ impl App {
                 self.end();
                 let result = desktop::focus(HWND(window as _));
                 self.log(&format!("window {result:?}"));
+            }
+            Effect::GoToTab(window, index) => {
+                self.end();
+                let result = desktop::focus(HWND(window as _));
+                self.tabs.select(index);
+                self.log(&format!("tab {result:?}"));
             }
             Effect::SetMark(letter) => {
                 self.end();

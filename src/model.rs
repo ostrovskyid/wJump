@@ -77,6 +77,8 @@ pub enum Run {
     Menu(u32),
     /// Go to this window.
     Window(isize),
+    /// Go to a tab in this window. The number counts through the last search for tabs.
+    Tab { window: isize, index: usize },
     Command(Command),
 }
 

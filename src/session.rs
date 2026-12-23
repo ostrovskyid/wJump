@@ -45,6 +45,8 @@ pub enum Effect {
     OpenMenu(Action, (i32, i32)),
     Drag((i32, i32), (i32, i32)),
     RunMenu(u32),
+    /// Go to a window and show the tab with this number.
+    GoToTab(isize, usize),
     /// Put the cursor into the scroll area and draw.
     StartScroll((i32, i32)),
     ScrollVertical(i32),
@@ -79,7 +81,7 @@ impl Effect {
         use Effect::*;
         matches!(
             self,
-            End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | Window(_) | FocusWindow(_)
+            End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
                 | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | ClickHereAndEnd
         )
     }
@@ -108,6 +110,8 @@ pub struct Session {
     find: Find,
     /// What was just done, to be remembered.
     pub done: Option<Done>,
+    /// Tabs that were found before the list they belong to was ready.
+    early: Vec<MenuItem>,
 }
 
 impl Session {
@@ -126,6 +130,7 @@ impl Session {
             repeating: false,
             find: Find::Clickable,
             done: None,
+            early: vec![],
         }
     }
 
@@ -206,7 +211,27 @@ impl Session {
 
     pub fn wait_for(&mut self, scan: u32) {
         self.scan = scan;
+        self.early.clear();
         self.mode = Mode::Scanning(vec![]);
+    }
+
+    /// Adds tabs to the search they were looked up for. Nobody waits for them.
+    pub fn add_tabs(&mut self, scan: u32, tabs: Vec<MenuItem>) -> Option<Effect> {
+        if scan != self.scan {
+            return None;
+        }
+        match &mut self.mode {
+            Mode::Scanning(_) => {
+                self.early.extend(tabs);
+                None
+            }
+            Mode::Search(search) if self.find == Find::Palette => {
+                search.add(tabs.iter().map(|t| t.path.clone()));
+                self.menu.extend(tabs);
+                Some(Effect::Redraw)
+            }
+            _ => None,
+        }
     }
 
     /// Takes a scan result, then replays the keys typed while waiting for it.
@@ -243,6 +268,7 @@ impl Session {
         };
         self.elements = found.elements;
         self.menu = found.menu;
+        self.menu.append(&mut self.early);
         self.find = find;
         if std::mem::take(&mut self.repeating) {
             return self.do_again().unwrap_or(Effect::Fail("That item is no longer here"));
@@ -417,6 +443,7 @@ impl Session {
                 Effect::RunMenu(id)
             }
             Run::Window(window) => Effect::FocusWindow(window),
+            Run::Tab { window, index } => Effect::GoToTab(window, index),
             Run::Command(command) => self.command(command),
         })
     }
@@ -688,6 +715,27 @@ mod tests {
         assert_eq!(leader_then("p", Find::Palette, items(), "\n"), [FocusWindow(5)]);
         assert_eq!(leader_then("p", Find::Palette, items(), "snap\n").last(), Some(&Window(Command::SnapLeft)));
         assert_eq!(leader_then("p", Find::Palette, items(), "scr\n").last(), Some(&Scan(Find::ScrollAreas)));
+    }
+
+    #[test]
+    fn tabs_join_the_palette_whenever_they_come() {
+        let tab = |path: &str, index| MenuItem { path: path.into(), run: Run::Tab { window: 5, index } };
+        let open = |early: Vec<MenuItem>| {
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+            assert_eq!(keys(&mut s, "p"), [Scan(Find::Palette)]);
+            s.wait_for(1);
+            assert_eq!(s.add_tabs(1, early), None);
+            s.scanned(1, Find::Palette, Some(found(&[], &[("Notes", 7)])), LETTERS, STEP);
+            s
+        };
+        let mut s = open(vec![tab("Mail", 0)]);
+        assert_eq!(keys(&mut s, "mail\n").last(), Some(&GoToTab(5, 0)));
+        let mut s = open(vec![]);
+        keys(&mut s, "ma");
+        assert_eq!(s.add_tabs(0, vec![tab("Old", 0)]), None, "they belong to an earlier search");
+        assert_eq!(s.add_tabs(1, vec![tab("News", 0), tab("Mail", 1)]), Some(Redraw));
+        assert_eq!(keys(&mut s, "\n"), [GoToTab(5, 1)]);
+        assert_eq!(after_leader("").0.add_tabs(0, vec![tab("Mail", 0)]), None, "not while something else shows");
     }
 
     #[test]

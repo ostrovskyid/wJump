@@ -28,6 +28,7 @@ mod session;
 mod settings;
 mod strategy;
 mod switcher;
+mod tabs;
 mod tray;
 mod virtual_desktop;
 mod worker;
@@ -56,6 +57,7 @@ const USAGE: &str = "wJump - click anything with the keyboard
   wjump --dump HWND        list hint, name, type and position of every element found
   wjump --inputs HWND      time a search for text fields and list their positions
   wjump --menus HWND       list the entries of closed classic menus
+  wjump --tabs HWND        list the tabs of a browser window, with timing
   wjump --ocr HWND         list the text read from a window";
 
 fn main() -> Result<()> {
@@ -101,6 +103,14 @@ fn main() -> Result<()> {
         }
         ["--menus", hwnd] => {
             menus::read(window(hwnd)).iter().for_each(|m| println!("{:?}\t{}", m.run, m.path));
+            Ok(())
+        }
+        ["--tabs", hwnd] => {
+            init_com()?;
+            let start = Instant::now();
+            let found = tabs::Reader::new()?.tabs(window(hwnd))?;
+            println!("ms={:.1} tabs={}", start.elapsed().as_secs_f64() * 1000.0, found.len());
+            found.iter().for_each(|(name, _)| println!("{name}"));
             Ok(())
         }
         ["--ocr", hwnd] => {

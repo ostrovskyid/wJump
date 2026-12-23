@@ -22,21 +22,67 @@ pub struct Search {
     list_all: bool,
 }
 
-/// Lower is better; None means no match.
-fn rank(name: &str, query: &str) -> Option<u8> {
+/// How well a name matches. Lower is better: first the kind of match, then how scattered it is.
+type Rank = (u8, u32);
+
+/// None means no match. Both are lowercase.
+fn rank(name: &str, query: &str) -> Option<Rank> {
     // For a menu path such as "File > Save", the last part is the name.
     let last = name.rsplit(" > ").next().unwrap_or(name);
     if last == query {
-        return Some(0);
+        return Some((0, 0));
     }
     if last.starts_with(query) {
-        return Some(1);
+        return Some((1, 0));
     }
-    let word_start = |(i, _): (usize, &str)| i == 0 || !name[..i].ends_with(char::is_alphanumeric);
-    if name.match_indices(query).any(word_start) {
-        return Some(2);
+    let word_start = |i: usize| i == 0 || !name[..i].ends_with(char::is_alphanumeric);
+    if name.match_indices(query).any(|(i, _)| word_start(i)) {
+        return Some((2, 0));
     }
-    name.contains(query).then_some(3)
+    if name.contains(query) {
+        return Some((3, 0));
+    }
+    // Every word somewhere, in any order. Those inside a word count less.
+    let inside = |w: &str| {
+        let mut found = name.match_indices(w).map(|(i, _)| !word_start(i) as u32);
+        found.next().map(|first| found.fold(first, u32::min))
+    };
+    if let Some(cost) = query.split_whitespace().map(inside).sum() {
+        return Some((4, cost));
+    }
+    let letters: Vec<char> = name.chars().collect();
+    query.split_whitespace().map(|w| scattered(&letters, w)).sum::<Option<u32>>().map(|cost| (5, cost))
+}
+
+/// Finds the letters of `word` in this order with others between them, as "ntpd" in "notepad".
+/// Returns how scattered they are, or None if too much, because in a long name nearly any letters
+/// can be found somewhere.
+fn scattered(name: &[char], word: &str) -> Option<u32> {
+    const NEW_WORD: u32 = 1;
+    const GAP: u32 = 3;
+    let starts_word = |i: usize| i == 0 || !name[i - 1].is_alphanumeric();
+    // The cost of the best way to end at each letter of the name.
+    let mut costs: Vec<Option<u32>> = vec![];
+    for (n, letter) in word.chars().enumerate() {
+        let mut next = vec![None; name.len()];
+        // The best place before this one, and what skipping up to here adds to it.
+        let (mut best, mut skipping) = (None::<u32>, None::<u32>);
+        for i in 0..name.len() {
+            let before = if i > 0 { costs.get(i - 1).copied().flatten() } else { None };
+            if name[i] == letter {
+                next[i] = if n == 0 {
+                    Some(if starts_word(i) { 0 } else { GAP })
+                } else {
+                    let new_word = best.filter(|_| starts_word(i)).map(|c| c + NEW_WORD);
+                    [before, new_word, skipping.map(|c| c + GAP)].into_iter().flatten().min()
+                };
+            }
+            best = best.into_iter().chain(before).min();
+            skipping = skipping.into_iter().chain(before).min().map(|c| c + 1);
+        }
+        costs = next;
+    }
+    costs.into_iter().flatten().min().filter(|&c| c <= GAP * word.chars().count() as u32)
 }
 
 impl Search {
@@ -51,6 +97,13 @@ impl Search {
     }
     pub fn lists_all(&self) -> bool {
         self.list_all
+    }
+    /// Adds items that were found later. What the user has chosen meanwhile stays chosen.
+    pub fn add(&mut self, names: impl Iterator<Item = String>) {
+        let chosen = self.matches.get(self.selected).copied().filter(|_| self.selected > 0);
+        self.names.extend(names.map(|n| n.to_lowercase()));
+        self.refresh();
+        self.selected = chosen.and_then(|c| self.matches.iter().position(|&m| m == c)).unwrap_or(0);
     }
     pub fn query(&self) -> &str {
         &self.query
@@ -138,6 +191,46 @@ mod tests {
         assert_eq!(search(&names, "save").matches(), [3, 2, 1, 0]);
         assert!(search(&names, "zzz").matches().is_empty());
         assert!(search(&names, "").matches().is_empty());
+    }
+
+    #[test]
+    fn words_match_in_any_order_and_parts_are_enough() {
+        let names = ["Open", "Save as", "Unsaved assets"];
+        assert_eq!(search(&names, "as save").matches(), [1, 2]);
+        assert_eq!(search(&names, "sa as").matches(), [1, 2]);
+        assert!(search(&names, "save close").matches().is_empty());
+    }
+
+    #[test]
+    fn letters_may_be_left_out() {
+        for (query, name) in [
+            ("ntpd", "notepad"),
+            ("clse", "Close the window"),
+            ("gthb", "wJump - GitHub"),
+            ("svas", "Save as"),
+            ("wcl", "Windows > Close"),
+            ("збрт", "Зберегти"),
+            ("sttngs opn", "Open Settings"),
+        ] {
+            assert_eq!(search(&[name], query).matches(), [0], "{query} in {name}");
+        }
+        assert!(search(&["Save"], "evas").matches().is_empty(), "the order counts");
+        let long = "some sentence that contains rather many letters of all kinds";
+        assert!(search(&[long], "mchk").matches().is_empty(), "too scattered");
+    }
+
+    #[test]
+    fn exact_matches_come_before_fuzzy_ones() {
+        assert_eq!(search(&["Set a view", "Unsaved", "Save"], "sav").matches(), [2, 1, 0]);
+        assert_eq!(search(&["sxaxv", "Slave"], "sav").matches(), [1, 0]);
+    }
+
+    #[test]
+    fn items_added_later_keep_the_choice() {
+        let mut s = search(&["Save as", "Save all"], "save");
+        s.key(press(Key::Down, None));
+        s.add(["Save".to_string()].into_iter());
+        assert_eq!((s.matches(), s.selected()), (&[2, 0, 1][..], 2));
     }
 
     #[test]

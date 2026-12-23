@@ -6,7 +6,7 @@ A feature gets in only if it replaces reaching for the mouse. Speed comes before
 
 ## Where we are
 
-All stages are written. 98 unit tests, 17 checks of the settings window and the checks of
+All stages are written. 103 unit tests, 17 checks of the settings window and the checks of
 `tests/e2e.ps1` with real keys and clicks pass (2026-12-23).
 
 Items still marked "(written)" have not been tried on a real desktop yet.
@@ -172,13 +172,21 @@ Replaces an AutoHotkey script. Off by default.
 - [x] Google the selected text, and put the clipboard back
 - [ ] (written) Insert + CapsLock is the usual CapsLock
 
+## 16. Better search
+
+Replaces Fluent Search. Raycast stays for apps, files and the clipboard.
+
+- [x] Fuzzy in every search: parts of words in any order, or letters left out (about 1 ms for 1500 names)
+- [x] Browser tabs in the window search, also of minimized windows. Tried in Chrome (about 60 ms a window)
+- [ ] (written) The same in Edge and Firefox
+
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 
 ## Not planned
 
 Only if a real need shows up: custom key sequences that send shortcuts, scripting, macros, launching
-apps, searching files, clipboard history, Vim editing in every app, tab search (skipped 2026-12-23).
+apps, searching files, clipboard history, Vim editing in every app.
 
 **Windows only for now** (decided 2026-12-23). No cross-platform layer until a second system is wanted.
 

@@ -279,7 +279,7 @@ fn cached_bool(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {
 }
 
 /// Chromium (also Electron apps) and Firefox windows.
-fn is_browser(hwnd: HWND) -> bool {
+pub fn is_browser(hwnd: HWND) -> bool {
     matches!(class_name(hwnd).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass")
 }
 
