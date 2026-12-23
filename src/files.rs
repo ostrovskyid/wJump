@@ -23,13 +23,18 @@ pub fn webview_data() -> PathBuf {
     folder("LOCALAPPDATA").join("settings-window")
 }
 
-/// Reads the settings. A missing file means defaults.
-pub fn load(path: &Path) -> (Config, Vec<String>) {
+/// Reads the settings, and what is wrong with them. A missing file means defaults.
+pub fn read(path: &Path) -> io::Result<(Config, Vec<String>)> {
     match std::fs::read(path) {
-        Ok(bytes) => Config::parse(&String::from_utf8_lossy(&bytes)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (Config::default(), vec![]),
-        Err(e) => (Config::default(), vec![format!("{}: {e}", path.display())]),
+        Ok(bytes) => Ok(Config::parse(&String::from_utf8_lossy(&bytes))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((Config::default(), vec![])),
+        Err(e) => Err(e),
     }
+}
+
+/// The same, with defaults for a file that can't be read.
+pub fn load(path: &Path) -> (Config, Vec<String>) {
+    read(path).unwrap_or_else(|e| (Config::default(), vec![format!("{}: {e}", path.display())]))
 }
 
 /// Writes to a temporary file first, so a crash can't leave half a config.
@@ -78,6 +83,9 @@ mod tests {
         save(&path, &config).unwrap();
         save(&path, &config).unwrap();
         assert_eq!(load(&path), (config, vec![]));
+        // A folder can't be read as a file. That must not pass for "no settings yet".
+        assert!(read(&dir).is_err());
+        assert_eq!(load(&dir).1.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

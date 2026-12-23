@@ -144,10 +144,12 @@ impl Session {
             Command::Input => scan(Action::Click, Find::Inputs),
             Command::Repeat => match self.repeat {
                 None => Effect::Fail("Nothing to repeat in this window"),
-                Some(Done::Menu(id)) => Effect::RunMenu(id),
-                Some(Done::Item { find, .. }) => {
+                Some(ref done) => {
                     self.repeating = true;
-                    Effect::Scan(find)
+                    Effect::Scan(match done {
+                        Done::Menu { .. } => Find::Menus,
+                        Done::Item { find, .. } => *find,
+                    })
                 }
             },
             Command::Copy => scan(Action::Copy, Find::Clickable),
@@ -237,7 +239,7 @@ impl Session {
             // Not knowing the scroll areas is fine, the middle of the window usually works.
             (None, Find::ScrollAreas) => Found::default(),
             (None, Find::Text | Find::Words) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Inputs | Find::Opened | Find::Palette) => return Effect::Fail("This window can't be read"),
+            (None, Find::Clickable | Find::Inputs | Find::Opened | Find::Palette | Find::Menus) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -271,8 +273,10 @@ impl Session {
 
     fn do_again(&mut self) -> Option<Effect> {
         let last = self.repeat.take()?;
-        let index = last.locate(&self.elements, self.window)?;
-        let Done::Item { action, .. } = last else { return None };
+        let (index, action) = match last {
+            Done::Item { action, .. } => (last.locate(&self.elements, self.window)?, action),
+            Done::Menu { .. } => (self.elements.len() + last.locate_entry(&self.menu)?, Action::Click),
+        };
         self.run(index, action)
     }
 
@@ -406,9 +410,10 @@ impl Session {
             let effect = if menu { Effect::OpenMenu } else { Effect::Click };
             return Some(effect(action, e.rect.center()));
         }
-        Some(match self.menu.get(index - self.elements.len())?.run {
+        let entry = self.menu.get(index - self.elements.len())?;
+        Some(match entry.run {
             Run::Menu(id) => {
-                self.done = Some(Done::Menu(id));
+                self.done = Some(Done::Menu { path: entry.path.clone(), id });
                 Effect::RunMenu(id)
             }
             Run::Window(window) => Effect::FocusWindow(window),
@@ -730,10 +735,20 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_command_is_repeated_without_a_scan() {
-        let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
-        s.repeat = Some(Done::Menu(42));
-        assert_eq!(keys(&mut s, "."), [RunMenu(42)]);
+    fn a_menu_command_is_repeated_only_if_it_is_still_the_same() {
+        let mut s = clickable(&["One"], &[("File > 1 notes.txt", 42), ("File > 2 todo.txt", 43)]);
+        assert_eq!(keys(&mut s, "/notes\n").last(), Some(&RunMenu(42)));
+        let done = s.done.take();
+        let again = |menu: &[(&str, u32)]| {
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default());
+            s.repeat = done.clone();
+            assert_eq!(keys(&mut s, "."), [Scan(Find::Menus)]);
+            s.wait_for(1);
+            s.scanned(1, Find::Menus, Some(found(&[], menu)), LETTERS, STEP)
+        };
+        assert_eq!(again(&[("File > 1 notes.txt", 42)]), [RunMenu(42)]);
+        assert_eq!(again(&[("File > 1 todo.txt", 42), ("File > 1 notes.txt", 50)]), [RunMenu(50)]);
+        assert!(matches!(again(&[("File > 1 todo.txt", 42)])[..], [Fail(_)]), "the number means another file now");
     }
 
     #[test]

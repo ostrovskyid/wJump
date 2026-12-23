@@ -87,6 +87,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   a hook instead of a focused window.
 - **Hook:** keep the callback tiny, it delays every keystroke on the system. It must also stay
   installed until swallowed keys are released, otherwise they leak into the app.
+- **Message boxes** run on a thread of their own (`alert`). A box or menu on the UI thread loses the messages
+  posted to that thread, such as new settings.
 - **UI thread:** scans never run on it; an app can hang for seconds. Stale results are dropped
   by session id.
 - **CapsLock layer:** its hook sees every key, so never lock `LAYER` while sending keys and never do slow
@@ -112,7 +114,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   come from `base`. Windows tells us about the active app only while `off_in` is used.
 - **Window switcher:** the list is built on the UI thread, so it may only use calls that never wait
   for an app (`GetWindowText` from another process reads a stored copy). Never add a scan to it.
-- **Repeat:** always finds the item again by name and type. Never click a remembered position: after
+- **Repeat:** always finds the item again by name and type, menu entries by their path, not their number. Never click a remembered position: after
   the first click something else can be there.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.
   Always ask for them by their exact id, so an unknown Windows version fails cleanly. Never guess ids.

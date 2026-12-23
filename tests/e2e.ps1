@@ -83,9 +83,12 @@ function OpenTarget([string[]]$extra) {
 }
 function FocusTarget {
     # Windows gives focus only to the program behind the latest input; 0xE8 is a key no app uses.
-    Tap 0xE8
-    [void][W.U]::SetForegroundWindow($hwnd)
-    [void](WaitFor { [W.U]::GetForegroundWindow() -eq $hwnd })
+    # Asked again if refused: a window that is just closing can still hold on to the focus.
+    foreach ($try in 1..5) {
+        Tap 0xE8
+        [void][W.U]::SetForegroundWindow($hwnd)
+        if (WaitFor { [W.U]::GetForegroundWindow() -eq $hwnd } 600) { return }
+    }
 }
 function OverlayVisible { [W.U]::IsWindowVisible([W.U]::FindWindow('wJumpOverlay', [NullString]::Value)) }
 
@@ -167,6 +170,38 @@ try {
     Check 'search by name clicks the match' (WaitFor { @((Lines $events) -eq 'click:Alpha').Count -eq 2 } 1500)
     Hints; Tap $SLASH; TypeText 'hidden'; Tap $ENTER
     Check 'search runs an entry of a closed menu' (Saw 'command:4242')
+    Leader '.'
+    Check 'leader, . repeats a menu command' (WaitFor { (Count 'command:4242') -eq 2 } 2000)
+
+    # AltGr is Ctrl with the right Alt. Many layouts have nothing on this key, but it must not cancel.
+    function AltGr($vk) {
+        Down 0xA2; [W.U]::keybd_event(0xA5, 0, 1, [UIntPtr]::Zero); if ($vk) { Tap $vk }; Start-Sleep -Milliseconds 60
+        [W.U]::keybd_event(0xA5, 0, 3, [UIntPtr]::Zero); Up 0xA2
+    }
+    # Launchers such as Fluent Search can open on Ctrl+Alt, which rightly ends the search.
+    AltGr; $taken = WaitFor { (Active) -ne $hwnd } 500; FocusTarget
+    if ($taken) { 'SKIP  AltGr does not close the search (another program opens on Ctrl+Alt)' } else {
+        $n = Count 'click:Alpha'; Hints; Tap $SLASH; TypeText 'alp'; AltGr 0x7B; Start-Sleep -Milliseconds 100
+        $still = OverlayVisible; if ($still) { Tap $ENTER }
+        Check 'AltGr does not close the search' ($still -and (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500))
+    }
+
+    Hints; [void][W.U]::PostMessage([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), 0x8015, 0, 0x205)
+    $menu = WaitFor { [W.U]::IsWindowVisible([W.U]::FindWindow('#32768', [NullString]::Value)) } 1500
+    Tap $ESC
+    Check 'the tray menu gets the keys while hints are showing' ($menu -and (WaitFor { -not [W.U]::IsWindowVisible([W.U]::FindWindow('#32768', [NullString]::Value)) } 1500))
+    if ($menu) { [void][W.U]::PostMessage([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), 0x1F, 0, 0) }
+    FocusTarget
+
+    Reload 'font_size = 900'
+    $box = [IntPtr]::Zero
+    [void](WaitFor { $script:box = [W.U]::FindWindow('#32770', 'wJump'); $script:box -ne 0 } 1500)
+    $loads = @((Lines $log) -eq 'settings loaded').Count
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
+    Check 'settings are taken over while a warning is open' ($script:box -ne 0 -and @((Lines $log) -eq 'settings loaded').Count -eq $loads + 1)
+    [void][W.U]::PostMessage($script:box, 0x10, 0, 0)
+    Check 'the warning can be closed' (WaitFor { -not [W.U]::IsWindow($script:box) } 1500)
+    FocusTarget
 
     $from = LabelOf 'Alpha'; $to = LabelOf 'Three'
     Hints; 1..3 | ForEach-Object { Tap $TAB }; TypeLabel $from; Start-Sleep -Milliseconds 50; TypeLabel $to

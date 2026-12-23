@@ -141,8 +141,13 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// On a thread of its own: while a box is open, its thread drops the messages meant for us, such as
+/// the one that tells about new settings.
 fn alert(text: &str) {
-    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("wJump"), MB_ICONWARNING | MB_SETFOREGROUND) };
+    let text = HSTRING::from(text);
+    std::thread::spawn(move || unsafe {
+        MessageBoxW(None, &text, w!("wJump"), MB_ICONWARNING | MB_SETFOREGROUND);
+    });
 }
 
 impl App {
@@ -184,14 +189,26 @@ impl App {
 
     fn reload(&mut self) {
         self.end();
-        let (config, problems) = files::load(&self.config_path);
-        self.base = config.clone();
-        self.config = config;
+        let read = files::read(&self.config_path);
+        let problems = match &read {
+            Ok((config, problems)) => {
+                self.base = config.clone();
+                problems.clone()
+            }
+            Err(e) => {
+                alert(&format!("The settings could not be read, so nothing was changed.\n\n{}: {e}", self.config_path.display()));
+                vec![]
+            }
+        };
+        self.config = self.base.clone();
         self.overlay.set_look(&self.config);
         self.watch_active();
         self.log("settings loaded");
-        if let Err(e) = files::apply_start_with_windows(&self.config_path, &self.config) {
-            self.log(&format!("start with Windows: {e}"));
+        // Not knowing the settings is no reason to stop starting with Windows.
+        if read.is_ok() {
+            if let Err(e) = files::apply_start_with_windows(&self.config_path, &self.config) {
+                self.log(&format!("start with Windows: {e}"));
+            }
         }
         self.layer = None; // its keys may be different now
         self.take_hotkeys();
@@ -307,7 +324,13 @@ impl App {
     fn tray_event(&mut self, mouse: u32) {
         let choice = match mouse {
             WM_LBUTTONUP => Some(Choice::Settings),
-            WM_RBUTTONUP => self.tray.menu(),
+            WM_RBUTTONUP => {
+                self.end(); // or the hints would keep the keys from the menu
+                let choice = self.tray.menu();
+                // The message for this may have come while the menu was open, which drops it.
+                self.keyboard.unhook_if_idle();
+                choice
+            }
             _ => None,
         };
         match choice {

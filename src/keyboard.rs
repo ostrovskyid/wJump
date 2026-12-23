@@ -11,7 +11,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// wparam = virtual key, lparam = bit 0 ctrl, bit 1 shift, bit 2 auto-repeat.
+/// wparam = virtual key, lparam = bit 0 ctrl, bit 1 shift, bit 2 auto-repeat, bit 3 AltGr.
 pub const MSG_KEY: u32 = WM_APP + 1;
 /// Alt/Win combination pressed: the user is going elsewhere.
 pub const MSG_CANCEL: u32 = WM_APP + 2;
@@ -119,13 +119,15 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, was_down: bool) -> bool {
     if win && vk == VK_SPACE {
         return false; // switching the keyboard layout, useful while searching
     }
-    if alt || win {
+    // AltGr is how some layouts type letters. Windows reports it as Ctrl with the right Alt.
+    let altgr = is_down(VK_RMENU) && is_down(VK_CONTROL);
+    if (alt && !altgr) || win {
         post(MSG_CANCEL, 0, 0);
         return false;
     }
     let repeat = (held.load(Relaxed) && was_down) || slot.swap(true, Relaxed);
-    let ctrl = CTRL_ARMED.load(Relaxed) && is_down(VK_CONTROL);
-    let flags = ctrl as isize | (is_down(VK_SHIFT) as isize) << 1 | (repeat as isize) << 2;
+    let ctrl = !altgr && CTRL_ARMED.load(Relaxed) && is_down(VK_CONTROL);
+    let flags = ctrl as isize | (is_down(VK_SHIFT) as isize) << 1 | (repeat as isize) << 2 | (altgr as isize) << 3;
     post(MSG_KEY, vk.0 as usize, flags);
     true
 }
@@ -134,8 +136,11 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, was_down: bool) -> bool {
 pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
     let vk = VIRTUAL_KEY(wparam.0 as u16);
     let mods = Mods { ctrl: lparam.0 & 1 != 0, shift: lparam.0 & 2 != 0 };
-    let text = if mods.ctrl { None } else { typed_text(vk, mods.shift, target) };
+    let altgr = lparam.0 & 8 != 0;
+    let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(target, None)) };
+    let text = if mods.ctrl { None } else { typed_text(vk, mods.shift, altgr, layout) };
     let key = match vk {
+        _ if altgr && text != Some('/') => Key::Other, // it counts for its character only
         VK_ESCAPE => Key::Escape,
         VK_BACK => Key::Backspace,
         VK_TAB => Key::Tab,
@@ -155,15 +160,18 @@ pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
     Press { key, text, mods, repeat: lparam.0 & 4 != 0 }
 }
 
-/// The character a key types in the layout the target window uses.
-fn typed_text(vk: VIRTUAL_KEY, shift: bool, target: HWND) -> Option<char> {
+/// The character a key types in a keyboard layout.
+fn typed_text(vk: VIRTUAL_KEY, shift: bool, altgr: bool, layout: HKL) -> Option<char> {
     /// Leaves the system's dead-key state alone.
     const NO_SIDE_EFFECTS: u32 = 4;
     unsafe {
-        let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, None));
         let mut state = [0u8; 256];
         if shift {
             state[VK_SHIFT.0 as usize] = 0x80;
+        }
+        if altgr {
+            state[VK_CONTROL.0 as usize] = 0x80;
+            state[VK_MENU.0 as usize] = 0x80;
         }
         state[VK_CAPITAL.0 as usize] = (GetKeyState(VK_CAPITAL.0 as i32) & 1) as u8;
         let scan = MapVirtualKeyExW(vk.0 as u32, MAPVK_VK_TO_VSC, Some(layout));
@@ -177,6 +185,24 @@ fn typed_text(vk: VIRTUAL_KEY, shift: bool, target: HWND) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checks the layouts installed here, so it depends on the computer how much this covers.
+    #[test]
+    fn characters_behind_altgr_are_typed() {
+        const ALTGR: i16 = 6; // Ctrl and Alt
+        let mut layouts = [HKL::default(); 32];
+        let n = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) } as usize;
+        for &layout in &layouts[..n] {
+            for c in ['ґ', 'ą', 'ł', '@', '€', '{'] {
+                let found = unsafe { VkKeyScanExW(c as u16, layout) };
+                if found != -1 && found >> 8 == ALTGR {
+                    let vk = VIRTUAL_KEY(found as u16 & 0xFF);
+                    assert_eq!(typed_text(vk, false, true, layout), Some(c));
+                    println!("{layout:?} types {c} with AltGr");
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_keys_taken_from_the_app_are_kept_from_going_up() {

@@ -110,6 +110,8 @@ pub enum Find {
     Inputs,
     /// Open windows, wJump's own commands and closed menus, by name.
     Palette,
+    /// The entries of closed classic menus, to repeat one.
+    Menus,
     /// The items of a menu that a click just opened.
     Opened,
 }

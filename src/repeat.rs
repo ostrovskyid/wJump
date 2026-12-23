@@ -1,12 +1,13 @@
 //! Doing the last action again on the same item. The item is looked up anew, never clicked by its old
 //! position alone: something else could be there by now. No Windows code.
 
-use crate::model::{Action, Element, Find, Rect};
+use crate::model::{Action, Element, Find, MenuItem, Rect, Run};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Done {
-    /// The entry of a closed classic menu.
-    Menu(u32),
+    /// The entry of a closed classic menu. Its number alone could mean something else by now, as in
+    /// a list of recent files.
+    Menu { path: String, id: u32 },
     Item { action: Action, find: Find, name: String, kind: i32, offset: (i32, i32) },
 }
 
@@ -19,6 +20,14 @@ impl Done {
         // The menu is closed by then, so look at the window itself.
         let find = if find == Find::Opened { Find::Clickable } else { find };
         Done::Item { action, find, name: e.name.clone(), kind: e.kind, offset: offset(e, window) }
+    }
+
+    /// Which menu entry it is now.
+    pub fn locate_entry(&self, menu: &[MenuItem]) -> Option<usize> {
+        let Done::Menu { path, id } = self else { return None };
+        let same = |m: &MenuItem| m.path == *path;
+        let exact = menu.iter().position(|m| same(m) && m.run == Run::Menu(*id));
+        exact.or_else(|| menu.iter().position(same))
     }
 
     /// Where the item is now. Of several with the same name, the one closest to the old place.

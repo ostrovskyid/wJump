@@ -87,6 +87,7 @@ fn parse_app(v: &str) -> Result<String, String> {
 const VK_SEMICOLON: u16 = 0xBA;
 const VK_SPACE: u16 = 0x20;
 const VK_QUOTE: u16 = 0xDE;
+const VK_CAPSLOCK: u16 = 0x14;
 
 impl Default for Config {
     fn default() -> Self {
@@ -140,7 +141,7 @@ const NAMED_KEYS: &[(&str, u16)] = &[
     (";", VK_SEMICOLON), ("=", 0xBB), (",", 0xBC), ("-", 0xBD), (".", 0xBE), ("/", 0xBF), ("`", 0xC0),
     ("[", 0xDB), ("\\", 0xDC), ("]", 0xDD), ("'", VK_QUOTE), ("space", 0x20), ("tab", 0x09), ("enter", 0x0D),
     ("insert", 0x2D), ("delete", 0x2E), ("home", 0x24), ("end", 0x23), ("pageup", 0x21), ("pagedown", 0x22),
-    ("left", 0x25), ("up", 0x26), ("right", 0x27), ("down", 0x28), ("capslock", 0x14), ("pause", 0x13),
+    ("left", 0x25), ("up", 0x26), ("right", 0x27), ("down", 0x28), ("capslock", VK_CAPSLOCK), ("pause", 0x13),
     ("backspace", 0x08), ("esc", 0x1B), ("menu", 0x5D),
 ];
 
@@ -321,6 +322,11 @@ impl Config {
             problems.push("switch_hotkey: is the same as another hotkey".into());
             c.switch_hotkey = None;
         }
+        let hotkeys = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey];
+        if let Some(k) = hotkeys.into_iter().flatten().find(|k| c.layer && k.vk == VK_CAPSLOCK) {
+            problems.push(format!("layer: CapsLock is already part of the hotkey {k}"));
+            c.layer = false;
+        }
         if let Some((a, b)) = c.keys.clash() {
             problems.push(format!("\"{}\" and \"{}\" have the same key", a.label, b.label));
             c.keys = Keys::default();
@@ -492,6 +498,9 @@ mod tests {
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("layer_keys = h=nope\n[chrome]\nlayer = on");
         assert_eq!((c.layer_keys, problems.len()), (layer::Map::default(), 2));
+        let (c, problems) = Config::parse("leader = ctrl+capslock\nlayer = on");
+        assert_eq!((c.layer, problems.len()), (false, 1), "the layer would take the key from the hotkey");
+        assert!(Config::parse("leader = ctrl+capslock").1.is_empty());
     }
 
     #[test]

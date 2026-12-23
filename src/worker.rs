@@ -171,6 +171,7 @@ fn find(
         Find::Inputs => return Ok(Found { elements: scanner.text_fields(target)?, menu: vec![] }),
         Find::Text => return Ok(Found { elements: ocr::read(window_rect(target)?, false)?, menu: vec![] }),
         Find::Words => return Ok(Found { elements: ocr::read(window_rect(target)?, true)?, menu: vec![] }),
+        Find::Menus => return Ok(Found { elements: vec![], menu: menus::read(target) }),
         Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus) }),
         Find::Clickable | Find::Opened => {}
     }

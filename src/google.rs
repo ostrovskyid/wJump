@@ -1,6 +1,7 @@
 //! Looks up the selected text. It is copied for that, and the clipboard is put back afterwards.
 
 use crate::{action, overlay};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 use windows::core::{w, Error, Result, HSTRING};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
@@ -11,34 +12,47 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_SHOWNORMAL};
 
 const COPY_MS: u64 = 1000;
+/// Putting the clipboard back is worth waiting for.
+const RESTORE_MS: u64 = 10_000;
 const STEP_MS: u64 = 20;
 /// Longer than any sensible search, and short enough for every browser.
 const LONGEST: usize = 500;
 
+/// A second lookup meanwhile would take the selected text for what the user had on the clipboard.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
 pub fn search_selection() {
-    std::thread::spawn(|| -> Result<()> {
-        // Without a copy to put back, the clipboard isn't touched.
-        let before = Clipboard::open()?.save();
-        let number = unsafe { GetClipboardSequenceNumber() };
-        action::copy_selection()?;
-        if !wait_until(|| unsafe { GetClipboardSequenceNumber() } != number) {
-            return Ok(()); // nothing was selected
-        }
-        // Some apps put one format after the other on it.
-        std::thread::sleep(Duration::from_millis(STEP_MS * 2));
-        let clipboard = Clipboard::open()?;
-        let text = clipboard.text();
-        let restored = clipboard.restore(before);
-        drop(clipboard);
-        if let Some(address) = text.as_deref().and_then(address) {
+    if BUSY.swap(true, Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let text = copied_selection();
+        BUSY.store(false, Relaxed);
+        if let Some(address) = text.ok().flatten().as_deref().and_then(address) {
             unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(address), None, None, SW_SHOWNORMAL) };
         }
-        restored
     });
 }
 
-fn wait_until(done: impl Fn() -> bool) -> bool {
-    (0..COPY_MS / STEP_MS).any(|_| {
+/// None if nothing is selected. Leaves the clipboard as it was.
+fn copied_selection() -> Result<Option<String>> {
+    // Without a copy to put back, the clipboard isn't touched.
+    let before = Clipboard::open(COPY_MS)?.save();
+    let number = unsafe { GetClipboardSequenceNumber() };
+    action::copy_selection()?;
+    if !wait_until(COPY_MS, || unsafe { GetClipboardSequenceNumber() } != number) {
+        return Ok(None);
+    }
+    // Some apps put one format after the other on it.
+    std::thread::sleep(Duration::from_millis(STEP_MS * 2));
+    let clipboard = Clipboard::open(RESTORE_MS)?;
+    let text = clipboard.text();
+    clipboard.restore(before)?;
+    Ok(text)
+}
+
+fn wait_until(ms: u64, done: impl Fn() -> bool) -> bool {
+    (0..ms / STEP_MS).any(|_| {
         std::thread::sleep(Duration::from_millis(STEP_MS));
         done()
     })
@@ -65,12 +79,13 @@ type Saved = Vec<(u32, Vec<u8>)>;
 struct Clipboard;
 
 impl Clipboard {
-    fn open() -> Result<Self> {
+    /// Tries for a while.
+    fn open(ms: u64) -> Result<Self> {
         // Windows wants a window as the owner of what is put there.
         let owner = unsafe { FindWindowW(overlay::CLASS, None) }.unwrap_or_default();
         let open = || unsafe { OpenClipboard((!owner.is_invalid()).then_some(owner)) };
         // Other programs have it open for a moment after every change.
-        if open().is_ok() || wait_until(|| open().is_ok()) {
+        if open().is_ok() || wait_until(ms, || open().is_ok()) {
             Ok(Self)
         } else {
             Err(Error::from_thread())
@@ -110,10 +125,12 @@ impl Clipboard {
         unsafe {
             EmptyClipboard()?;
             for (format, bytes) in saved {
-                let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))?;
+                // One format that fails must not cost the others.
+                let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) else { continue };
                 let to = GlobalLock(memory).cast::<u8>();
                 if to.is_null() {
-                    return Err(Error::from_thread());
+                    let _ = GlobalFree(Some(memory));
+                    continue;
                 }
                 to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
                 let _ = GlobalUnlock(memory);

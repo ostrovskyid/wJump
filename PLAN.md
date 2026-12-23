@@ -6,7 +6,7 @@ A feature gets in only if it replaces reaching for the mouse. Speed comes before
 
 ## Where we are
 
-All stages are written. 97 unit tests, 17 checks of the settings window and the checks of
+All stages are written. 98 unit tests, 17 checks of the settings window and the checks of
 `tests/e2e.ps1` with real keys and clicks pass (2026-12-23).
 
 Items still marked "(written)" have not been tried on a real desktop yet.
