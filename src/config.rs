@@ -53,6 +53,8 @@ pub struct Config {
     pub other_windows: bool,
     pub menus_in_search: bool,
     pub ocr_when_empty: bool,
+    /// Letters typed over hints search by name; with Shift they choose a hint.
+    pub type_names: bool,
     pub menu_hints: bool,
     pub scroll_step: i32,
     pub start_with_windows: bool,
@@ -129,6 +131,7 @@ impl Default for Config {
             other_windows: false,
             menus_in_search: true,
             ocr_when_empty: true,
+            type_names: false,
             menu_hints: true,
             scroll_step: 3,
             start_with_windows: false,
@@ -423,6 +426,7 @@ impl Config {
             "other_windows" => self.other_windows = parse_bool(v)?,
             "menus_in_search" => self.menus_in_search = parse_bool(v)?,
             "ocr_when_empty" => self.ocr_when_empty = parse_bool(v)?,
+            "type_names" => self.type_names = parse_bool(v)?,
             "menu_hints" => self.menu_hints = parse_bool(v)?,
             "scroll_step" => self.scroll_step = parse_number(v, 1, 20)?,
             "layer" => self.layer = parse_bool(v)?,
@@ -463,6 +467,7 @@ impl std::fmt::Display for Config {
         writeln!(f, "bar_corners = {}\nbar_opacity = {}\n", self.bar_corners, self.bar_opacity)?;
         writeln!(f, "taskbar = {}\nother_windows = {}", self.taskbar, self.other_windows)?;
         writeln!(f, "menus_in_search = {}\nocr_when_empty = {}", self.menus_in_search, self.ocr_when_empty)?;
+        writeln!(f, "type_names = {}", self.type_names)?;
         writeln!(f, "menu_hints = {}\n", self.menu_hints)?;
         writeln!(f, "scroll_step = {}\nstart_with_windows = {}", self.scroll_step, self.start_with_windows)?;
         writeln!(f, "layer = {}\nlayer_keys = {}", self.layer, self.layer_keys)?;

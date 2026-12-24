@@ -34,6 +34,11 @@ impl Key {
 }
 
 impl Press {
+    /// True if it adds a character to a text.
+    pub fn types(&self) -> bool {
+        self.text.is_some_and(|c| !c.is_control())
+    }
+
     /// The key as the leader sees it: lowercase, or uppercase with Shift.
     pub fn command_key(&self) -> Option<char> {
         match self.key {

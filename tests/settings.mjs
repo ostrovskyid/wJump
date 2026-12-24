@@ -147,6 +147,13 @@ try {
   check('Discard brings the saved settings back', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w' && await js(`document.getElementById('save').disabled`));
   await js(`document.getElementById('find').value = 'taskbar'; document.getElementById('find').dispatchEvent(new Event('input', { bubbles: true }))`);
   check('settings can be searched', await js(`all('main .row').filter(r => r.offsetParent).length`) === 1);
+  const search = async words => { await set('find', words); return js(`all('main .row').filter(r => r.offsetParent).map(r => r.textContent.trim()).join('; ')`); };
+  check('by other words', (await search('startup')).startsWith('Start with Windows') && (await search('transparent')).startsWith('Opacity'), await search('startup'));
+  check('with typing mistakes', (await search('opasity')).startsWith('Opacity') && (await search('tasbkar')).startsWith('Taskbar'), await search('opasity'));
+  check('by the keys that are set', (await search('ctrl+alt+j')).startsWith('Show hints') && (await js(`document.getElementById('found').textContent`)).startsWith('1 found'), await search('ctrl+alt+j'));
+  check('nonsense finds nothing', await search('xyzzyx') === '' && await js(`!document.getElementById('nothing').hidden`), await search('xyzzyx'));
+  await js(`document.getElementById('find').focus()`); await press('Escape', 'Escape', 27, 0);
+  check('Esc leaves the search', await js(`document.getElementById('find').value === '' && !document.body.classList.contains('finding')`));
   await open(0);
 
   await set('letters', 'AA');

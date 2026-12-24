@@ -8,9 +8,14 @@
 :root{color-scheme:light dark;--bg:#f5f6f9;--card:#fff;--line:#e0e3eb;--edge:#8a92a5;--text:#1b1f2a;--dim:#5c6476;--accent:#2f5fd0;--on-accent:#fff;--soft:#e6ecfa;--field:#fff;--bad:#b3261e;--good:#1a7f4b}
 @media(prefers-color-scheme:dark){:root{--bg:#171a21;--card:#20242e;--line:#333a48;--edge:#6f7990;--text:#eaedf5;--dim:#9aa3b8;--accent:#86a8ff;--on-accent:#101523;--soft:#2a3248;--field:#171a21;--bad:#ff9b93;--good:#7ddba4}}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;height:100vh;display:grid;grid-template:minmax(0,1fr) auto/216px minmax(0,1fr);user-select:none}
-nav{padding:16px 12px;border-right:1px solid var(--line);overflow:auto;display:flex;flex-direction:column;gap:2px}
-#find{width:100%;margin-bottom:12px}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;height:100vh;display:grid;grid-template:auto minmax(0,1fr) auto/216px minmax(0,1fr);user-select:none}
+nav{grid-row:1/3;padding:16px 12px;border-right:1px solid var(--line);overflow:auto;display:flex;flex-direction:column;gap:2px}
+#search{padding:16px 28px 14px;border-bottom:1px solid var(--line);scrollbar-gutter:stable;overflow:hidden}
+#search div{position:relative;max-width:700px;margin:0 auto}
+#find{width:100%;height:40px;padding:0 150px 0 14px;font-size:15px}
+#find::-webkit-search-cancel-button{display:none}
+#search p{position:absolute;right:12px;top:0;margin:0;line-height:40px;color:var(--dim);font-size:13px;pointer-events:none}
+::highlight(found){background:#ffdd57;color:#141414}
 nav button{display:flex;align-items:center;gap:12px;width:100%;height:36px;padding:0 10px;border:0;background:none;text-align:left}
 nav button:hover{background:var(--line)}
 nav button[aria-current=page]{background:var(--soft);font-weight:600}
@@ -98,13 +103,14 @@ details .row{border:0!important;padding-top:0!important}details label{margin-bot
 footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);padding:12px 20px;display:flex;gap:8px;align-items:center}
 #status{flex:1;min-width:0;color:var(--dim);white-space:pre-line;max-height:72px;overflow:auto;user-select:text}
 #status.bad{color:var(--bad)}#status.good{color:var(--good)}
-.finding .stage,.finding #themes~*{display:none}
-@media(max-width:760px){body{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)}nav{flex-direction:row;flex-wrap:wrap;border:0;border-bottom:1px solid var(--line);padding:10px 12px}#find{margin:0 0 6px}nav button{width:auto}main{padding:16px}.commands,#themes{grid-template-columns:1fr 1fr}.stage{top:-16px}}
+.finding .stage,.finding #themes~*,.finding .lead{display:none}.finding h1{margin-bottom:12px}
+@media(max-width:760px){body{grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr)}#search{padding:10px 16px}nav{grid-row:auto;flex-direction:row;flex-wrap:wrap;border:0;border-bottom:1px solid var(--line);padding:10px 12px}nav button{width:auto}main{padding:16px}.commands,#themes{grid-template-columns:1fr 1fr}.stage{top:-16px}}
 @media(max-width:560px){.commands{grid-template-columns:1fr}.stage{grid-template-columns:1fr}#bar-stage{display:none}}
 </style>
 </head>
 <body>
-<nav aria-label="Pages"><input type="search" id="find" placeholder="Find a setting  /" aria-label="Find a setting" spellcheck="false" autocomplete="off"></nav>
+<nav aria-label="Pages"></nav>
+<div id="search" role="search"><div><input type="search" id="find" placeholder="Search settings" aria-label="Search settings" spellcheck="false" autocomplete="off"><p id="found" role="status"></p></div></div>
 <main>
 <article class="page" id="page-shortcuts" data-title="Shortcuts" hidden><h1>Shortcuts</h1><p class="lead">These work everywhere in Windows. Choose one, then press the keys you want.</p>
 <section class="group"><h2>Start something</h2><div class="card">
@@ -114,10 +120,10 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><div class="label" id="l-scroll_hotkey">Scroll with the keyboard</div><button class="quiet" data-off="scroll_hotkey">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll_hotkey"></button></div>
 </div></section>
 <section class="group"><h2>While hints are showing</h2><div class="card">
-  <div class="row fixed"><div class="keys"><kbd>Ctrl</kbd> + last letter</div><div class="label">Double-click</div></div>
-  <div class="row fixed"><div class="keys"><kbd>Shift</kbd> + last letter</div><div class="label">Right-click</div></div>
+  <div class="row fixed"><div class="keys"><kbd>Ctrl</kbd> + <span class="which"></span></div><div class="label">Double-click</div></div>
+  <div class="row fixed"><div class="keys"><kbd>Shift</kbd> + <span class="which"></span></div><div class="label" id="with-shift"></div></div>
   <div class="row fixed"><div class="keys"><kbd>Tab</kbd></div><div class="label">Switch between click, double-click, right-click and drag</div></div>
-  <div class="row fixed"><div class="keys"><kbd>/</kbd></div><div class="label">Search by name</div></div>
+  <div class="row fixed"><div class="keys"><kbd id="to-search"></kbd></div><div class="label">Search by name</div></div>
   <div class="row fixed"><div class="keys"><kbd>Space</kbd></div><div class="label">Read the text on the screen and put hints on it</div></div>
   <div class="row fixed"><div class="keys"><kbd>?</kbd></div><div class="label">Show every key</div></div>
   <div class="row fixed"><div class="keys"><kbd>Esc</kbd></div><div class="label">Cancel</div></div>
@@ -168,6 +174,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 <article class="page" id="page-behavior" data-title="Behavior" hidden><h1>Behavior</h1><p class="lead">What gets hints, and what happens after a click.</p>
 <section class="group"><h2>Hints</h2><div class="card">
   <div class="row"><label for="letters">Letters<small>The first ones are used most. At least 4, no repeats</small></label><input type="text" id="letters" maxlength="26" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><label for="type_names">Search as soon as you type<small>Hints then need Shift for the first letter. Enter clicks the best match</small></label><input type="checkbox" id="type_names"></div>
   <div class="row"><label for="menu_hints">Show hints again when a menu opens<small>After a hint opens a menu, or after a right-click</small></label><input type="checkbox" id="menu_hints"></div>
 </div></section>
 <section class="group"><h2>Where to look</h2><div class="card">
@@ -204,7 +211,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 const $ = id => document.getElementById(id), all = (what, from = document) => [...from.querySelectorAll(what)];
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_place','outline_color','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','taskbar','other_windows','menus_in_search','ocr_when_empty','menu_hints','scroll_step','start_with_windows','off_in'];
+const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_place','outline_color','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','scroll_step','start_with_windows','off_in'];
 const keys = {};
 // The same list as in commands.rs. A capital means with Shift.
 const commands = {
@@ -332,6 +339,9 @@ function refresh() {
     const usual = ids.length === 1 && defaults[ids[0]]?.length < 20 ? `: ${isHotkey(ids[0]) ? pretty(defaults[ids[0]]) : { true: 'on', false: 'off' }[defaults[ids[0]]] ?? defaults[ids[0]]}` : '';
     b.title = 'Back to default' + usual; b.setAttribute('aria-label', `${name}: back to default${usual}`);
   }
+  const typing = $('type_names').checked;
+  for (const e of all('.which')) e.textContent = typing ? 'letters of a hint' : 'last letter';
+  $('with-shift').textContent = typing ? 'Click' : 'Right-click'; $('to-search').textContent = typing ? 'A - Z' : '/';
   preview(); checkKeys(); drawBoard(); $('no-sequence').style.visibility = all('.sequence').length ? 'hidden' : '';
   const dirty = text() !== saved;
   $('save').disabled = $('discard').disabled = !dirty; send('dirty', dirty ? '1' : '0');
@@ -442,25 +452,85 @@ for (const page of pages) {
   b.onclick = () => go(page); page.link = b; document.querySelector('nav').append(b);
 }
 function go(page) { $('find').value = ''; current = page; showPages(); document.querySelector('main').scrollTop = 0; }
+// Other words people may look for.
+const alsoCalled = {
+  start_with_windows: 'autostart startup boot login launch', off_in: 'disable exclude ignore blacklist block games', apps: 'per app rules override',
+  hint_opacity: 'transparent transparency', bar_opacity: 'transparent transparency', font_size: 'font bigger smaller text zoom', bar_font_size: 'font bigger smaller text zoom',
+  hint_corners: 'radius rounded', bar_corners: 'radius rounded', bar_rows: 'number of lines', click_color: 'colour theme', bar_color: 'colour theme',
+  letters: 'alphabet characters labels home row', type_names: 'homerow type names immediately instant filter', ocr_when_empty: 'ocr recognize image', menu_hints: 'popup dropdown submenu context',
+  other_windows: 'screen monitor all', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
+  key_layout: 'keyboard language ukrainian russian english', key_mouse: 'cursor pointer', key_copy: 'yank clipboard', key_link: 'url clipboard', key_select: 'clipboard mark', key_palette: 'command palette launcher tabs',
+  export: 'backup file share', import: 'restore file load', reset: 'defaults', add: 'macro sequence snippet custom automation',
+};
+// All that a setting can be found by, with what is chosen now.
+function wordsOf(row) {
+  const parts = [row.textContent, row.dataset.words ?? ''];
+  for (const e of all('[id],[data-key]', row)) {
+    const id = e.dataset.key ?? e.id;
+    parts.push(alsoCalled[id] ?? '', keys[id] ?? '', e.matches('textarea,input[type=text]') ? e.value : '');
+  }
+  if (row.contains($('board'))) for (const [key, action] of entries()) parts.push(`capslock+${key} ${action ? `${action} ${meaning(action)}` : ''}`);
+  return parts.join(' ').toLowerCase();
+}
+// How many letters have to change, with two swapped letters as one.
+function typos(a, b) {
+  const d = [...Array(a.length + 1)].map((_, i) => [i]);
+  for (let j = 0; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] !== b[j - 1]));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+function nearly(word, text) {
+  if (word.length < 4) return false;
+  const most = word.length < 8 ? 1 : 2;
+  return text.split(/[^\p{L}\d]+/u).some(t => [-1, 0, 1].some(n => t.length >= word.length + n && typos(word, t.slice(0, word.length + n)) <= most));
+}
+function highlight(words) {
+  if (!window.Highlight) return;
+  const ranges = [];
+  for (const e of words.length ? all('main :is(h2,.label,label,.keys,summary,#board button)') : []) {
+    if (!e.offsetParent) continue;
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) for (const w of words) {
+      const text = walk.currentNode.data.toLowerCase();
+      for (let at = text.indexOf(w); at >= 0; at = text.indexOf(w, at + w.length)) {
+        const r = new Range(); r.setStart(walk.currentNode, at); r.setEnd(walk.currentNode, at + w.length); ranges.push(r);
+      }
+    }
+  }
+  CSS.highlights.set('found', new Highlight(...ranges));
+}
 function showPages() {
   const words = $('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean), finding = words.length > 0;
-  const has = s => words.every(w => s.toLowerCase().includes(w));
+  const texts = new Map(finding ? all('.page .row').map(row => {
+    const group = row.closest('.group');
+    return [row, `${row.closest('.page').dataset.title} ${group.querySelector('h2').textContent} `.toLowerCase() + wordsOf(row)];
+  }) : []);
+  // Typing mistakes are only forgiven if nothing matches as typed.
+  const exact = s => words.every(w => s.includes(w)), any_exact = [...texts.values()].some(exact);
+  const has = any_exact ? exact : s => words.every(w => s.includes(w) || nearly(w, s));
   document.body.classList.toggle('finding', finding);
-  let any = false;
+  let any = false, count = 0;
   for (const page of pages) {
     let found = false;
     for (const group of all('.group', page)) {
-      const heading = page.dataset.title + ' ' + group.querySelector('h2').textContent + ' ';
       let inside = false;
       for (const row of all('.row', group)) {
-        const hit = !finding || has(heading + row.textContent + ' ' + (row.dataset.words ?? ''));
-        row.hidden = !hit; inside ||= hit;
+        const details = row.closest('details');
+        // The keys as text say the same as the drawn keyboard above them.
+        const hit = !finding || (has(texts.get(row)) && !(details && inside));
+        row.hidden = !hit; inside ||= hit; count += finding && hit;
+        if (details) { details.hidden = !hit; if (finding) details.open = hit; }
       }
       group.hidden = !inside; found ||= inside;
     }
     page.hidden = finding ? !found : page !== current; any ||= !page.hidden;
     if (!finding && page === current) page.link.setAttribute('aria-current', 'page'); else page.link.removeAttribute('aria-current');
   }
+  $('found').textContent = finding ? `${count} found, Esc to close` : '/  or  Ctrl + F';
+  highlight(words);
   $('nothing').hidden = any; $('nothing').textContent = `No setting matches "${$('find').value.trim()}"`;
 }
 const control = id => id === 'sequence' ? document.querySelector('#sequences .wrong input') ?? all('.sequence input')[0] ?? $('add') : order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
@@ -472,8 +542,8 @@ function reveal(id) {
 }
 $('find').oninput = e => { e.stopPropagation(); showPages(); };
 $('find').onkeydown = e => {
-  if (e.key === 'Escape') { go(current); current.link.focus(); }
-  if (e.key === 'Enter') all('main .row:not([hidden]) :is(input,select,button:not(.undo),textarea)').find(c => c.offsetParent)?.focus();
+  if (e.key === 'Escape') { e.preventDefault(); go(current); current.link.focus(); }
+  if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); all('main .row:not([hidden]) :is(input,select,button:not(.undo),textarea)').find(c => c.offsetParent)?.focus(); }
 };
 addEventListener('keydown', e => {
   if (e.ctrlKey && e.code === 'KeyS') { e.preventDefault(); if (!$('save').disabled) $('save').click(); return; }

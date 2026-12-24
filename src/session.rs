@@ -5,7 +5,7 @@ use crate::commands::{Command, Group, Keys};
 use crate::grid::{self, Grid};
 use crate::help;
 use crate::hints::{self, HintMode};
-use crate::input::{Key, Press};
+use crate::input::{Key, Mods, Press};
 use crate::model::{Action, Element, Find, Found, MenuItem, Rect, Run};
 use crate::mouse;
 use crate::repeat::Done;
@@ -17,8 +17,8 @@ use crate::virtual_desktop::To;
 pub enum Mode {
     /// Waiting for a scan; keys typed meanwhile are kept.
     Scanning(Vec<Press>),
-    /// Hints on clickable things, or on scroll areas to choose one.
-    Hints { mode: HintMode, purpose: Find },
+    /// Hints on clickable things, or on scroll areas to choose one. With `names`, typing searches at once.
+    Hints { mode: HintMode, purpose: Find, names: Option<Search> },
     Search(Search),
     /// Scrolling the element with this number, or the window if there is none.
     Scroll(usize),
@@ -119,6 +119,8 @@ pub struct Session {
     action: Action,
     /// Start with search instead of hints.
     search_first: bool,
+    /// Typing over hints searches by name, and Shift is for the hints.
+    pub type_names: bool,
     /// After a click, show hints again.
     pub several: bool,
     /// What `Command::Repeat` does, if this window has something to repeat.
@@ -148,6 +150,7 @@ impl Session {
             sequences: vec![],
             action: Action::Click,
             search_first: false,
+            type_names: false,
             several: false,
             repeat: None,
             repeating: false,
@@ -370,7 +373,8 @@ impl Session {
             }
             _ => {
                 let mode = HintMode::new(labels(find, &self.elements)).start_with(self.action);
-                self.mode = Mode::Hints { mode, purpose: find };
+                let names = (self.type_names && find != Find::ScrollAreas).then(|| self.search(self.action));
+                self.mode = Mode::Hints { mode, purpose: find, names };
                 Effect::PlaceHints
             }
         }
@@ -385,11 +389,50 @@ impl Session {
         self.run(index, action)
     }
 
-    fn start_search(&mut self, action: Action) -> Effect {
+    fn search(&self, action: Action) -> Search {
         let names = self.elements.iter().map(|e| e.name.clone());
         let paths = self.menu.iter().map(|m| m.path.clone());
-        self.mode = Mode::Search(Search::new(names.chain(paths), action));
+        Search::new(names.chain(paths), action)
+    }
+
+    fn start_search(&mut self, action: Action) -> Effect {
+        self.mode = Mode::Search(self.search(action));
         Effect::Redraw
+    }
+
+    /// A key over hints where typing searches. None if it means the same as without that.
+    fn type_name(&mut self, press: Press) -> Option<Option<Effect>> {
+        let Mode::Hints { mode, names: Some(search), .. } = &mut self.mode else { return None };
+        if mode.action().takes_two() {
+            return None;
+        }
+        let searching = !search.query().is_empty();
+        // Shift is only needed for the first letter of a hint. Ctrl types nothing, so it is for hints too.
+        let in_hint = !mode.typed().is_empty() && matches!(press.key, Key::Letter(_) | Key::Backspace);
+        let for_hint = matches!(press.key, Key::Letter(_)) && (press.mods.shift || press.mods.ctrl);
+        if in_hint || for_hint {
+            let mods = Mods { shift: false, ..press.mods };
+            return Some(match mode.key(Press { mods, ..press }) {
+                // Those that don't match are not shown.
+                hints::Outcome::Run { index, .. } if searching && !search.matches().contains(&index) => None,
+                hints::Outcome::Run { index, action } => self.run(index, action),
+                hints::Outcome::Redraw => Some(Effect::Redraw),
+                _ => None,
+            });
+        }
+        if !searching && (press.key == Key::Space || !press.types()) {
+            return None;
+        }
+        if press.key == Key::Slash && !searching {
+            return None; // the search as it always was
+        }
+        let action = mode.action().with(press.mods);
+        Some(match search.key(press) {
+            search::Outcome::Ignore => None,
+            search::Outcome::Redraw => Some(Effect::Redraw),
+            search::Outcome::Cancel => Some(Effect::End),
+            search::Outcome::Run { index, .. } => self.run(index, action),
+        })
     }
 
     fn start_scroll(&mut self, area: usize) -> Effect {
@@ -405,10 +448,17 @@ impl Session {
 
     /// None if the key means nothing here.
     pub fn key(&mut self, press: Press, step: i32) -> Option<Effect> {
-        let typing = matches!(self.mode, Mode::Scanning(_) | Mode::Search(_) | Mode::Help(_));
+        let typing = match &self.mode {
+            Mode::Scanning(_) | Mode::Search(_) | Mode::Help(_) => true,
+            Mode::Hints { names: Some(search), .. } => !search.query().is_empty(),
+            _ => false,
+        };
         if !typing && help::is_asked(&press) {
             let before = std::mem::replace(&mut self.mode, Mode::Mouse);
             return Some(self.show_mode(Mode::Help(Box::new(before))));
+        }
+        if let Some(effect) = self.type_name(press) {
+            return effect;
         }
         match &mut self.mode {
             Mode::Help(_) if press.repeat => None,
@@ -425,7 +475,7 @@ impl Session {
             Mode::Hints { .. } if press.key.is_arrow() => Some(Effect::HandOver(press.key)),
             // The hints of a menu may appear just after the arrows were used.
             Mode::Hints { purpose: Find::Opened, .. } if press.key == Key::Enter => Some(Effect::HandOver(press.key)),
-            Mode::Hints { mode, purpose: Find::ScrollAreas } => match press.key {
+            Mode::Hints { mode, purpose: Find::ScrollAreas, .. } => match press.key {
                 Key::Letter(_) | Key::Backspace | Key::Escape => match mode.key(press) {
                     hints::Outcome::Run { index, .. } => Some(self.start_scroll(index)),
                     hints::Outcome::Redraw => Some(Effect::Redraw),
@@ -575,7 +625,6 @@ fn go_to_desktop(number: usize, press: Press) -> Effect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::Mods;
     use Effect::*;
 
     const LETTERS: &str = "ASDF";
@@ -633,6 +682,45 @@ mod tests {
         assert_eq!(keys(&mut s, "\n→"), [HandOver(Key::Right)]);
         // They choose a match here.
         assert_eq!(keys(&mut s, "/s↓"), [Redraw, Redraw, Redraw]);
+    }
+
+    #[test]
+    fn names_can_be_typed_right_away() {
+        let new = || {
+            let mut s = waiting();
+            s.type_names = true;
+            let items = found(&["Save", "Send", "Open", "Help", "Find"], &[("File > Export", 7)]);
+            s.scanned(1, Find::Clickable, Some(items), &mut labels, STEP);
+            s
+        };
+        // Five items and four letters: the labels are S, D, F, AA, AS.
+        let label = |s: &Session, i: usize| match &s.mode {
+            Mode::Hints { mode, .. } => mode.labels()[i].clone(),
+            _ => panic!(),
+        };
+        assert_eq!(keys(&mut new(), "sen\n").last(), Some(&Click(Action::Click, (110, 10))));
+        assert_eq!(keys(&mut new(), "export\n").last(), Some(&RunMenu(7)));
+        let mut s = new();
+        keys(&mut s, "s↓");
+        assert!(matches!(&s.mode, Mode::Hints { names: Some(n), .. } if n.selected() == 1));
+        // Tab chooses the kind of click first, and with something typed the next match.
+        assert_eq!(keys(&mut new(), "\topen\n").last(), Some(&Click(Action::DoubleClick, (210, 10))));
+        // Hints with Shift, which is not a right-click here. The second letter needs none.
+        let mut s = new();
+        let (first, long) = (label(&s, 0), label(&s, 4));
+        assert_eq!(keys(&mut s, &first), [Click(Action::Click, (10, 10))]);
+        assert_eq!(long.len(), 2);
+        let typed = format!("{}{}", &long[..1], long[1..].to_lowercase());
+        assert_eq!(keys(&mut new(), &typed).last(), Some(&Click(Action::Click, (410, 10))));
+        // A hint that is not shown does nothing.
+        assert_eq!(keys(&mut new(), &format!("open{first}")).last(), Some(&Redraw));
+        // Nothing typed yet: as without it.
+        assert_eq!(keys(&mut new(), " "), [ReadText]);
+        assert_eq!(keys(&mut new(), "↓"), [HandOver(Key::Down)]);
+        assert_eq!(keys(&mut new(), "\x1b"), [End]);
+        let mut s = new();
+        assert_eq!(keys(&mut s, "a b\x08\x08\x08\x08").len(), 6); // the last one has nothing to delete
+        assert!(matches!(&s.mode, Mode::Hints { names: Some(n), .. } if n.query().is_empty()));
     }
 
     #[test]

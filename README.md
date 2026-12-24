@@ -29,6 +29,11 @@ Press `Ctrl+;`, then type the letters shown on the item you want.
 | `Space` | read the text on the screen and put hints on it |
 | `Backspace` / `Esc` | undo a letter / cancel |
 
+**Typing a name right away**, as in Homerow: turn on *Search as soon as you type* in the settings under
+*Behavior*. Then letters search at once and `Enter` clicks the best match (`Shift+Enter` right-click,
+`Ctrl+Enter` double-click). A hint is chosen with `Shift`, which only the first letter needs. Until something
+is typed, all other keys work as above.
+
 An item keeps its letters, also after a restart, so you can learn those you use often. For this wJump
 keeps a file with checksums of item names, `config.letters`, next to the settings; never the names.
 

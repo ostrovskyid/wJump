@@ -23,6 +23,19 @@ pub fn is_asked(p: &Press) -> bool {
     !p.repeat && ((p.key == Key::Slash && p.mods.shift) || (p.key == Key::Other && p.text == Some('?')))
 }
 
+/// While hints show, if typing searches at once.
+const TYPING: [(&str, &str); 9] = [
+    ("a-z", "Search by name"),
+    ("Enter", "Click, with Shift right, with Ctrl double"),
+    ("Shift+a-z", "Click by hint"),
+    ("Ctrl+a-z", "Double-click by hint"),
+    ("Tab", "Double-click, right-click, drag; next match"),
+    ("Space", "Read the text on the screen"),
+    ("Arrows", "Choose a match, or go on in the app"),
+    ("?", "This help"),
+    ("Esc", "Close"),
+];
+
 pub fn sections(c: &Config) -> Vec<Section> {
     let section = |title: &str, rows: &[(&str, &str)]| Section {
         title: title.into(),
@@ -48,7 +61,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
         Section { title: "Anywhere".into(), rows: hotkeys.collect() },
         section(
             "While hints show",
-            &[
+            if c.type_names { &TYPING } else { &[
                 ("a-z", "Click"),
                 ("Shift", "with the last letter: right-click"),
                 ("Ctrl", "with the last letter: double-click"),
@@ -58,7 +71,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
                 ("Arrows", "Close, and go on in the app"),
                 ("?", "This help"),
                 ("Esc", "Close"),
-            ],
+            ] },
         ),
         section(
             "Scroll",

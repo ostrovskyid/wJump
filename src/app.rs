@@ -9,6 +9,7 @@ use crate::overlay::{scale, Item, Overlay, Row};
 use crate::scanner::window_rect;
 use crate::repeat::Done;
 use crate::retype::{self, MSG_NOT_FIXED};
+use crate::search::Search;
 use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session};
 use crate::switcher::{self, Switcher};
@@ -501,6 +502,7 @@ impl App {
         let mut session = session(window, &self.config);
         let last = self.last.as_ref().filter(|(w, _)| *w == target.0 as isize);
         session.repeat = last.map(|(_, done)| done.clone());
+        session.type_names = self.config.type_names;
         session.desktops = Desktops::read().count().min(9);
         session.marks = self.existing_marks().into_iter().map(|(letter, _)| letter).collect();
         self.running = Some(Running { session, target, started: Instant::now(), badges: vec![], behind: vec![] });
@@ -570,6 +572,7 @@ impl App {
             return self.log(&format!("keyboard hook failed: {e}"));
         }
         let mut session = Session::new(o.window);
+        session.type_names = self.config.type_names;
         session.wait_for(scan);
         self.running =
             Some(Running { session, target: o.target, started: o.started, badges: vec![], behind: o.before });
@@ -925,13 +928,50 @@ impl App {
         self.redraw();
     }
 
+    /// The matches of a search: outlines on the screen, and the list with what is typed.
+    fn found_items(&self, s: &Session, search: &Search, target: HWND) -> Vec<Item> {
+        let c = &self.config;
+        let mut items = Vec::new();
+        let (matches, selected) = (search.matches(), search.selected());
+        for (i, &m) in matches.iter().enumerate() {
+            if let Some(e) = s.elements.get(m) {
+                let thick = i == selected;
+                items.push(Item::Outline { rect: e.rect, color: c.outline_color, thick });
+            }
+        }
+        let shown = c.bar_rows as usize;
+        let first = selected.saturating_sub(shown - 1);
+        let mut rows: Vec<_> = matches
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(shown)
+            .map(|(i, &m)| Row {
+                text: s.item_name(m).to_string(),
+                selected: i == selected,
+                ..Default::default()
+            })
+            .collect();
+        let prompt = match (search.query(), matches.len()) {
+            ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
+            ("", _) => "/  type a name, Enter to click".to_string(),
+            (q, 0) => format!("/{q}   (no match)"),
+            (q, n) => format!("/{q}   ({n})"),
+        };
+        // What is typed stays at the edge that doesn't move, and the list grows away from it.
+        let at = if c.bar_place == BarPlace::Bottom { rows.len() } else { 0 };
+        rows.insert(at, Row { text: prompt, dim: search.query().is_empty(), ..Default::default() });
+        items.extend(self.overlay.bar(target, rows));
+        items
+    }
+
     fn redraw(&mut self) {
         let Some(r) = &self.running else { return };
         let (s, target) = (&r.session, r.target);
         let c = &self.config;
         let items = match &s.mode {
             Mode::Scanning(..) => return,
-            Mode::Hints { mode, .. } => {
+            Mode::Hints { mode, names, .. } => {
                 let fill = match mode.action() {
                     Action::Click => c.click_color,
                     Action::DoubleClick => c.double_color,
@@ -942,8 +982,19 @@ impl App {
                 if let Some(from) = mode.drag_from() {
                     items.push(Item::Outline { rect: s.elements[from].rect, color: fill, thick: true });
                 }
-                let open = mode.labels().iter().zip(&r.badges).filter(|(l, _)| l.starts_with(mode.typed()));
-                items.extend(open.map(|(label, &rect)| Item::Badge {
+                let search = names.as_ref().filter(|n| !n.query().is_empty());
+                if let Some(search) = search {
+                    items.extend(self.found_items(s, search, target));
+                }
+                let mut shown = vec![search.is_none(); r.badges.len()];
+                for &m in search.map_or(&[][..], |s| s.matches()) {
+                    if let Some(shown) = shown.get_mut(m) {
+                        *shown = true;
+                    }
+                }
+                let open = mode.labels().iter().zip(&r.badges).zip(shown);
+                let open = open.filter(|((l, _), shown)| *shown && l.starts_with(mode.typed()));
+                items.extend(open.map(|((label, &rect), _)| Item::Badge {
                     rect,
                     text: label.clone(),
                     typed: mode.typed().len(),
@@ -970,40 +1021,7 @@ impl App {
                 }
                 items
             }
-            Mode::Search(search) => {
-                let mut items = Vec::new();
-                let (matches, selected) = (search.matches(), search.selected());
-                for (i, &m) in matches.iter().enumerate() {
-                    if let Some(e) = s.elements.get(m) {
-                        let thick = i == selected;
-                        items.push(Item::Outline { rect: e.rect, color: c.outline_color, thick });
-                    }
-                }
-                let shown = c.bar_rows as usize;
-                let first = selected.saturating_sub(shown - 1);
-                let mut rows: Vec<_> = matches
-                    .iter()
-                    .enumerate()
-                    .skip(first)
-                    .take(shown)
-                    .map(|(i, &m)| Row {
-                        text: s.item_name(m).to_string(),
-                        selected: i == selected,
-                        ..Default::default()
-                    })
-                    .collect();
-                let prompt = match (search.query(), matches.len()) {
-                    ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
-                    ("", _) => "/  type a name, Enter to click".to_string(),
-                    (q, 0) => format!("/{q}   (no match)"),
-                    (q, n) => format!("/{q}   ({n})"),
-                };
-                // What is typed stays at the edge that doesn't move, and the list grows away from it.
-                let at = if c.bar_place == BarPlace::Bottom { rows.len() } else { 0 };
-                rows.insert(at, Row { text: prompt, dim: search.query().is_empty(), ..Default::default() });
-                items.extend(self.overlay.bar(target, rows));
-                items
-            }
+            Mode::Search(search) => self.found_items(s, search, target),
             Mode::Scroll(area) => {
                 let outline = |rect, thick| Item::Outline { rect, color: c.outline_color, thick };
                 let mut items = vec![];

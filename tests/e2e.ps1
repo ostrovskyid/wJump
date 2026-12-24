@@ -183,6 +183,16 @@ try {
     Leader '.'
     Check 'leader, . repeats a menu command' (WaitFor { (Count 'command:4242') -eq 2 } 2000)
 
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ntype_names = true"
+    $l = LabelOf 'Alpha'; $n = Count 'click:Alpha'; Hints; TypeText 'alph'; Tap $ENTER
+    Check 'a name can be typed right away' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+    Hints; TypeLabel $l $SHIFT
+    Check 'and Shift chooses a hint then' (WaitFor { (Count 'click:Alpha') -eq $n + 2 } 1500)
+    $n = Count 'context:First'; $shown = ShownCount; Hints; TypeText 'alph'; Down $SHIFT; Tap $ENTER; Start-Sleep -Milliseconds 40; Up $SHIFT; WaitShown ($shown + 1)
+    TypeText 'fir'; Tap $ENTER
+    Check 'also in the menu that opens' (WaitFor { (Count 'context:First') -eq $n + 1 } 1500)
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
+
     # AltGr is Ctrl with the right Alt. Many layouts have nothing on this key, but it must not cancel.
     function AltGr($vk) {
         Down 0xA2; [W.U]::keybd_event(0xA5, 0, 1, [UIntPtr]::Zero); if ($vk) { Tap $vk }; Start-Sleep -Milliseconds 60

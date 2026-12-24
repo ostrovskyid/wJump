@@ -6,7 +6,7 @@ A feature gets in only if it replaces reaching for the mouse. Speed comes before
 
 ## Where we are
 
-All stages are written. 124 unit tests, 30 checks of the settings window and the checks of
+All stages are written. 125 unit tests, 35 checks of the settings window and the checks of
 `tests/e2e.ps1` with real keys and clicks pass (2026-12-24).
 
 Items still marked "(written)" have not been tried on a real desktop yet.
@@ -188,6 +188,8 @@ Replaces Fluent Search. Raycast stays for apps, files and the clipboard.
 - [x] Copy the address of a link: leader, `l`
 - [x] Own sequences of keys, text and clicks after the leader key
 - [x] Arrows everywhere: from hints they go on in the app, such as an open menu; in wJump's own lists they choose
+- [x] Optional: letters over hints search at once, and Shift chooses a hint
+- [x] Search in the settings that knows other words, set keys and typing mistakes
 - [x] Switch between scroll areas while scrolling: `Tab` or the number shown on one
 
 **Done when** the letters of the buttons used every day are known by heart.
