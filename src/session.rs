@@ -6,13 +6,16 @@ use crate::grid::{self, Grid};
 use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Mods, Press};
-use crate::model::{Action, Element, Find, Found, MenuItem, Rect, Run};
+use crate::layouts::Layout;
+use crate::model::{Action, Element, Find, Found, MenuItem, Rect, Run, LINK};
 use crate::mouse;
 use crate::repeat::Done;
 use crate::search::{self, Search};
 use crate::scroll;
+use crate::select::{self, By, Select};
 use crate::switcher::{self, Switcher};
 use crate::virtual_desktop::To;
+use std::rc::Rc;
 
 pub enum Mode {
     /// Waiting for a scan; keys typed meanwhile are kept.
@@ -20,6 +23,8 @@ pub enum Mode {
     /// Hints on clickable things, or on scroll areas to choose one. With `names`, typing searches at once.
     Hints { mode: HintMode, purpose: Find, names: Option<Search> },
     Search(Search),
+    /// Choosing text to copy.
+    Select(Select),
     /// Scrolling the element with this number, or the window if there is none.
     Scroll(usize),
     /// The leader key was pressed; one of these commands is next.
@@ -121,6 +126,13 @@ pub struct Session {
     search_first: bool,
     /// Typing over hints searches by name, and Shift is for the hints.
     pub type_names: bool,
+    /// The window is a browser, where a middle-click opens a link in a new tab.
+    pub browser: bool,
+    /// How text is selected, and the letters for its hints.
+    pub select_by: By,
+    pub letters: String,
+    /// To find names that were typed in the wrong keyboard layout.
+    pub layouts: Rc<[Layout]>,
     /// After a click, show hints again.
     pub several: bool,
     /// What `Command::Repeat` does, if this window has something to repeat.
@@ -151,6 +163,10 @@ impl Session {
             action: Action::Click,
             search_first: false,
             type_names: false,
+            browser: false,
+            select_by: By::Line,
+            letters: String::new(),
+            layouts: Rc::new([]),
             several: false,
             repeat: None,
             repeating: false,
@@ -185,9 +201,10 @@ impl Session {
             },
             Command::Copy => scan(Action::Copy, Find::Clickable),
             Command::CopyLink => scan(Action::Copy, Find::Links),
+            Command::Notifications => scan(Action::Click, Find::Notifications),
             Command::Hover => scan(Action::Hover, Find::Clickable),
             Command::MiddleClick => scan(Action::MiddleClick, Find::Clickable),
-            Command::SelectText => scan(Action::Select, Find::Words),
+            Command::SelectText => scan(Action::Click, Find::Words),
             Command::Scroll => Effect::Scan(Find::ScrollAreas),
             Command::Switch => Effect::ListWindows,
             Command::Palette => Effect::Scan(Find::Palette),
@@ -341,7 +358,7 @@ impl Session {
             // Not knowing the scroll areas is fine, the middle of the window usually works.
             (None, Find::ScrollAreas) => Found::default(),
             (None, Find::Text | Find::Words) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Menus) => return Effect::Fail("This window can't be read"),
+            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Menus | Find::Notifications) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -360,10 +377,17 @@ impl Session {
             Find::ScrollAreas if self.elements.len() <= 1 => self.start_scroll(0),
             Find::Palette => {
                 let search = Search::new(self.menu.iter().map(|m| m.path.clone()), Action::Click);
+                let search = search.with_layouts(self.layouts.clone());
                 self.show_mode(Mode::Search(search.list_all()))
             }
             Find::Links if self.elements.is_empty() => Effect::Fail("No link here"),
+            Find::Notifications if self.elements.is_empty() => Effect::Fail("No notification is showing. Win+N opens the last ones"),
             Find::Text | Find::Words if self.elements.is_empty() => Effect::Fail("No text found here"),
+            Find::Words => {
+                let select = Select::new(&self.elements, self.select_by, &self.letters, self.layouts.clone());
+                self.mode = Mode::Select(select);
+                Effect::PlaceHints
+            }
             Find::Clickable if self.elements.is_empty() && self.menu.is_empty() => {
                 Effect::Fail("Nothing to click here")
             }
@@ -392,7 +416,7 @@ impl Session {
     fn search(&self, action: Action) -> Search {
         let names = self.elements.iter().map(|e| e.name.clone());
         let paths = self.menu.iter().map(|m| m.path.clone());
-        Search::new(names.chain(paths), action)
+        Search::new(names.chain(paths), action).with_layouts(self.layouts.clone())
     }
 
     fn start_search(&mut self, action: Action) -> Effect {
@@ -415,7 +439,7 @@ impl Session {
             return Some(match mode.key(Press { mods, ..press }) {
                 // Those that don't match are not shown.
                 hints::Outcome::Run { index, .. } if searching && !search.matches().contains(&index) => None,
-                hints::Outcome::Run { index, action } => self.run(index, action),
+                hints::Outcome::Run { index, action } => self.choose_item(index, action, press),
                 hints::Outcome::Redraw => Some(Effect::Redraw),
                 _ => None,
             });
@@ -431,7 +455,7 @@ impl Session {
             search::Outcome::Ignore => None,
             search::Outcome::Redraw => Some(Effect::Redraw),
             search::Outcome::Cancel => Some(Effect::End),
-            search::Outcome::Run { index, .. } => self.run(index, action),
+            search::Outcome::Run { index, .. } => self.choose_item(index, action, press),
         })
     }
 
@@ -472,7 +496,7 @@ impl Session {
                 None
             }
             // Whoever uses arrows is done with hints, and goes on in the menu that is open, for example.
-            Mode::Hints { .. } if press.key.is_arrow() => Some(Effect::HandOver(press.key)),
+            Mode::Hints { .. } | Mode::Select(_) if press.key.is_arrow() => Some(Effect::HandOver(press.key)),
             // The hints of a menu may appear just after the arrows were used.
             Mode::Hints { purpose: Find::Opened, .. } if press.key == Key::Enter => Some(Effect::HandOver(press.key)),
             Mode::Hints { mode, purpose: Find::ScrollAreas, .. } => match press.key {
@@ -488,19 +512,11 @@ impl Session {
                 hints::Outcome::Ignore => None,
                 hints::Outcome::Redraw => Some(Effect::Redraw),
                 hints::Outcome::Cancel => Some(Effect::End),
-                hints::Outcome::Run { index, action } => self.run(index, action),
-                hints::Outcome::Drag { from, to } if mode.action() == Action::Select => {
-                    let (a, b) = (self.elements[from].rect, self.elements[to].rect);
-                    // The end may be picked first. Words of one line differ a little in height.
-                    let backwards = b.center().1 < a.top || (b.center().1 <= a.bottom && b.left < a.left);
-                    let (a, b) = if backwards { (b, a) } else { (a, b) };
-                    Some(Effect::SelectText((a.left, a.center().1), (b.right, b.center().1)))
-                }
+                hints::Outcome::Run { index, action } => self.choose_item(index, action, press),
                 hints::Outcome::Drag { from, to } => {
                     let at = |i: usize| self.elements[i].rect.center();
                     Some(Effect::Drag(at(from), at(to)))
                 }
-                hints::Outcome::Search | hints::Outcome::ReadText if mode.action() == Action::Select => None,
                 hints::Outcome::Search => {
                     let action = match mode.action() {
                         Action::Drag => Action::Click,
@@ -517,7 +533,17 @@ impl Session {
                 search::Outcome::Ignore => None,
                 search::Outcome::Redraw => Some(Effect::Redraw),
                 search::Outcome::Cancel => Some(Effect::End),
-                search::Outcome::Run { index, action } => self.run(index, action),
+                search::Outcome::Run { index, action } => self.choose_item(index, action, press),
+            },
+            Mode::Select(select) => match select.key(press) {
+                select::Outcome::Ignore => None,
+                select::Outcome::NewHints => Some(Effect::PlaceHints),
+                select::Outcome::Redraw => Some(Effect::Redraw),
+                select::Outcome::Cancel => Some(Effect::End),
+                select::Outcome::Done(from, to) => {
+                    let (a, b) = (self.elements[from].rect, self.elements[to].rect);
+                    Some(Effect::SelectText((a.left, a.center().1), (b.right, b.center().1)))
+                }
             },
             &mut Mode::Scroll(area) => match scroll::key(press, step) {
                 scroll::Outcome::Ignore => None,
@@ -579,6 +605,18 @@ impl Session {
         }
     }
 
+    /// What the last scan looked for.
+    pub fn find(&self) -> Find {
+        self.find
+    }
+
+    /// Ctrl double-clicks, which is no use on a link: there it opens a new tab.
+    fn choose_item(&mut self, index: usize, action: Action, press: Press) -> Option<Effect> {
+        let link = self.browser && self.elements.get(index).is_some_and(|e| e.kind == LINK);
+        let new_tab = link && press.mods.ctrl && action == Action::DoubleClick;
+        self.run(index, if new_tab { Action::MiddleClick } else { action })
+    }
+
     /// The items are the elements on the screen, followed by the entries of closed menus.
     fn run(&mut self, index: usize, action: Action) -> Option<Effect> {
         if let Some(e) = self.elements.get(index) {
@@ -590,7 +628,7 @@ impl Session {
             }
             // With several clicks the whole window gets hints again anyway.
             let opens = action == Action::RightClick || (action == Action::Click && e.opens_menu);
-            let menu = opens && !self.several;
+            let menu = opens && !self.several && self.find != Find::Notifications;
             let effect = if menu { Effect::OpenMenu } else { Effect::Click };
             return Some(effect(action, e.rect.center()));
         }
@@ -682,6 +720,43 @@ mod tests {
         assert_eq!(keys(&mut s, "\n→"), [HandOver(Key::Right)]);
         // They choose a match here.
         assert_eq!(keys(&mut s, "/s↓"), [Redraw, Redraw, Redraw]);
+    }
+
+    #[test]
+    fn ctrl_opens_links_in_a_new_tab() {
+        let click = |browser, kind, typed: &str, ctrl| {
+            let mut s = waiting();
+            s.browser = browser;
+            let mut items = found(&["Read more", "Other"], &[]);
+            items.elements[0].kind = kind;
+            s.scanned(1, Find::Clickable, Some(items), &mut labels, STEP);
+            keys(&mut s, typed);
+            let label = match &s.mode {
+                Mode::Hints { mode, .. } => mode.labels()[0].clone(),
+                _ => panic!(),
+            };
+            let key = Key::Letter(label.chars().next().unwrap());
+            s.key(Press { key, text: None, mods: Mods { ctrl, ..Mods::default() }, repeat: false }, STEP)
+        };
+        let at = (10, 10);
+        assert_eq!(click(true, LINK, "", true), Some(Click(Action::MiddleClick, at)));
+        assert_eq!(click(true, LINK, "", false), Some(Click(Action::Click, at)));
+        assert_eq!(click(true, 0, "", true), Some(Click(Action::DoubleClick, at)));
+        assert_eq!(click(false, LINK, "", true), Some(Click(Action::DoubleClick, at)));
+        // Chosen with Tab it is meant.
+        assert_eq!(click(true, LINK, "\t", false), Some(Click(Action::DoubleClick, at)));
+    }
+
+    #[test]
+    fn notifications_are_only_clicked() {
+        let mut s = waiting();
+        let mut items = found(&["Snooze for"], &[]);
+        items.elements[0].opens_menu = true;
+        s.scanned(1, Find::Notifications, Some(items), &mut labels, STEP);
+        assert!(matches!(s.run(0, Action::Click), Some(Click(Action::Click, _))));
+        let mut s = waiting();
+        let shown = s.scanned(1, Find::Notifications, Some(Found::default()), &mut labels, STEP);
+        assert!(matches!(shown[..], [Fail(_)]));
     }
 
     #[test]
@@ -939,14 +1014,22 @@ mod tests {
 
     #[test]
     fn text_is_selected_between_two_words_in_any_order() {
-        let words = || found(&["a", "b", "c"], &[]);
-        let wanted = SelectText((0, 10), (220, 10));
-        assert_eq!(leader_then("v", Find::Words, words(), "ad"), [Redraw, wanted]);
-        let wanted = SelectText((0, 10), (220, 10));
-        assert_eq!(leader_then("v", Find::Words, words(), "da"), [Redraw, wanted]);
-        let one = SelectText((100, 10), (120, 10));
-        assert_eq!(leader_then("v", Find::Words, words(), "ss"), [Redraw, one]);
-        assert!(leader_then("v", Find::Words, words(), "/ ").is_empty());
+        let choose = |by, typed: &str| {
+            let (mut s, _) = after_leader("v");
+            (s.select_by, s.letters) = (by, LETTERS.into());
+            s.wait_for(1);
+            s.scanned(1, Find::Words, Some(found(&["a", "b", "c"], &[])), &mut labels, STEP);
+            keys(&mut s, typed)
+        };
+        let wanted = || SelectText((0, 10), (220, 10));
+        assert_eq!(choose(By::Word, "ad"), [PlaceHints, wanted()]);
+        assert_eq!(choose(By::Word, "da"), [PlaceHints, wanted()]);
+        assert_eq!(choose(By::Word, "ss"), [PlaceHints, SelectText((100, 10), (120, 10))]);
+        // The gaps are so wide that each word is a line of its own.
+        assert_eq!(choose(By::Line, "s\n"), [PlaceHints, SelectText((100, 10), (120, 10))]);
+        assert_eq!(choose(By::Letters, "a c "), [PlaceHints, PlaceHints, PlaceHints, wanted()]);
+        assert!(choose(By::Word, "/ ").is_empty());
+        assert_eq!(choose(By::Line, "↓"), [HandOver(Key::Down)]);
     }
 
     #[test]
@@ -1114,7 +1197,7 @@ mod tests {
     fn a_sequence_starts_with_its_key_or_from_the_palette() {
         let leader = || Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec!['x', 'N']);
         assert_eq!(keys(&mut leader(), "N"), [Play(1)]);
-        assert_eq!(keys(&mut leader(), "n"), []);
+        assert_eq!(keys(&mut leader(), "q"), []);
         assert_eq!(keys(&mut leader(), "wN"), [Redraw], "only right after the leader key");
         let mut all = found(&[], &[]);
         all.menu.push(MenuItem { path: "New note".into(), run: Run::Sequence(1) });

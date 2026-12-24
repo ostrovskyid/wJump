@@ -120,7 +120,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><div class="label" id="l-scroll_hotkey">Scroll with the keyboard</div><button class="quiet" data-off="scroll_hotkey">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll_hotkey"></button></div>
 </div></section>
 <section class="group"><h2>While hints are showing</h2><div class="card">
-  <div class="row fixed"><div class="keys"><kbd>Ctrl</kbd> + <span class="which"></span></div><div class="label">Double-click</div></div>
+  <div class="row fixed"><div class="keys"><kbd>Ctrl</kbd> + <span class="which"></span></div><div class="label">Double-click, or open a link in a new tab</div></div>
   <div class="row fixed"><div class="keys"><kbd>Shift</kbd> + <span class="which"></span></div><div class="label" id="with-shift"></div></div>
   <div class="row fixed"><div class="keys"><kbd>Tab</kbd></div><div class="label">Switch between click, double-click, right-click and drag</div></div>
   <div class="row fixed"><div class="keys"><kbd id="to-search"></kbd></div><div class="label">Search by name</div></div>
@@ -145,7 +145,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 <div class="stage" aria-hidden="true"><div id="hint-preview"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div><div id="bar-stage"><div id="bar-preview"><p>Settings</p><p class="selected">Save as</p><p>Send</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div></div>
 <section class="group"><h2>Theme</h2><div id="themes" class="row bare" data-words="theme classic dark light contrast colors"></div></section>
 <section class="group"><h2>Hints</h2><div class="card">
-  <div class="row"><label for="hint_place">Position on the item</label><select id="hint_place"><option value="top-left">Top left</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="center">Center</option></select></div>
+  <div class="row"><label for="hint_place">Position<small>Above and beside keep the text of an item readable. In crowded places hints move and get smaller</small></label><select id="hint_place"><option value="top-left">Top left</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="center">Center</option><option value="above">Above</option><option value="beside">Beside, where there is room</option></select></div>
   <div class="row"><label for="hint_font">Font</label><input type="text" class="font" id="hint_font" list="fonts" maxlength="31" spellcheck="false" autocomplete="off"></div>
   <div class="row"><label for="font_size">Size</label><input type="number" id="font_size" min="8" max="32"></div>
   <div class="row"><label for="hint_bold">Bold</label><input type="checkbox" id="hint_bold"></div>
@@ -183,6 +183,9 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><label for="menus_in_search">Closed menus, when searching<small>Works in apps with classic Windows menus</small></label><input type="checkbox" id="menus_in_search"></div>
   <div class="row"><label for="ocr_when_empty">Read text from the screen if an app shows nothing to click<small>Happens on this computer only</small></label><input type="checkbox" id="ocr_when_empty"></div>
 </div></section>
+<section class="group"><h2>Selecting text</h2><div class="card">
+  <div class="row"><label for="select_by">Choose the first and last word by<small id="select-how"></small></label><select id="select_by"><option value="line">Line, then word</option><option value="letters">Its first two letters</option><option value="word">A hint on every word</option></select></div>
+</div></section>
 <section class="group"><h2>Scrolling</h2><div class="card">
   <div class="row"><label for="scroll_step">Scroll speed<small>Wheel steps for each press of J or K</small></label><input type="number" id="scroll_step" min="1" max="20"></div>
 </div></section>
@@ -211,11 +214,11 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 const $ = id => document.getElementById(id), all = (what, from = document) => [...from.querySelectorAll(what)];
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_place','outline_color','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','scroll_step','start_with_windows','off_in'];
+const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_place','outline_color','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
 const keys = {};
 // The same list as in commands.rs. A capital means with Shift.
 const commands = {
-  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_link','Copy the address of a link'],['key_select','Select and copy text'],['key_hover','Move the mouse to an item'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_grid','Click anywhere with a grid'],['key_layout','Fix text typed in the wrong layout'],['key_windows','Windows'],['key_desktops','Desktops'],['key_jump','Go to a marked window']],
+  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_link','Copy the address of a link'],['key_notifications','Click in a notification'],['key_select','Select and copy text'],['key_hover','Move the mouse to an item'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_grid','Click anywhere with a grid'],['key_layout','Fix text typed in the wrong layout'],['key_windows','Windows'],['key_desktops','Desktops'],['key_jump','Go to a marked window']],
   'window-keys': [['key_focus_left','Window on the left'],['key_focus_down','Window below'],['key_focus_up','Window above'],['key_focus_right','Window on the right'],['key_snap_left','Left half'],['key_snap_right','Right half'],['key_top_left','Top left quarter'],['key_top_right','Top right quarter'],['key_bottom_left','Bottom left quarter'],['key_bottom_right','Bottom right quarter'],['key_left_third','Left third'],['key_middle_third','Middle third'],['key_right_third','Right third'],['key_center','Center'],['key_next_screen','To the other screen'],['key_maximize','Maximize or restore'],['key_minimize','Minimize'],['key_close','Close'],['key_mark','Mark with a letter']],
   'desktop-keys': [['key_desktop_left','Desktop on the left'],['key_desktop_right','Desktop on the right'],['key_take_left','Take the window to the left'],['key_take_right','Take the window to the right'],['key_add_desktop','New desktop'],['key_close_desktop','Close this desktop']],
 };
@@ -278,14 +281,15 @@ const pageLetters = () => [...new Set($('letters').value.toUpperCase().replace(/
 function preview() {
   const letters = $('letters').value.toUpperCase(), v = id => $(id).value;
   document.querySelectorAll('#hint-preview b').forEach((b, i) => {
-    const [y, x] = v('hint_place') === 'center' ? ['', ''] : v('hint_place').split('-');
+    const at = v('hint_place'), out = at === 'above' || at === 'beside', [y, x] = at === 'center' || out ? ['', ''] : at.split('-');
     Object.assign(b.style, {
       background: v(b.dataset.c), color: v('text_color'), borderColor: v('border_color'), opacity: v('hint_opacity') / 100,
       font: `${$('hint_bold').checked ? 700 : 400} ${size('font_size', 8, 32, 13)} ${family('hint_font')}`,
       borderRadius: v('hint_corners') + 'px', padding: `0 ${3 + v('hint_corners') / 4}px`,
       top: y === 'top' ? '-1px' : y ? 'auto' : '50%', bottom: y === 'bottom' ? '-1px' : 'auto',
       left: x === 'left' ? '-1px' : x ? 'auto' : '50%', right: x === 'right' ? '-1px' : 'auto',
-      transform: y ? '' : 'translate(-50%,-50%)',
+      transform: { above: 'translate(-50%,-100%)', beside: 'translate(calc(-100% - 2px),-50%)' }[at] ?? (y ? '' : 'translate(-50%,-50%)'),
+      ...(at === 'beside' && { left: '0' }), ...(at === 'above' && { top: '-1px' }),
     });
     b.textContent = letters[i] ?? '?';
   });
@@ -339,6 +343,11 @@ function refresh() {
     const usual = ids.length === 1 && defaults[ids[0]]?.length < 20 ? `: ${isHotkey(ids[0]) ? pretty(defaults[ids[0]]) : { true: 'on', false: 'off' }[defaults[ids[0]]] ?? defaults[ids[0]]}` : '';
     b.title = 'Back to default' + usual; b.setAttribute('aria-label', `${name}: back to default${usual}`);
   }
+  $('select-how').textContent = {
+    line: 'Lines get a hint first, then the words of the one you choose. Enter takes the whole line, Shift + Enter the paragraph',
+    letters: 'No hints until you type. If several words start like that, they get a hint',
+    word: 'All words get a hint at once, which covers much of the text',
+  }[$('select_by').value];
   const typing = $('type_names').checked;
   for (const e of all('.which')) e.textContent = typing ? 'letters of a hint' : 'last letter';
   $('with-shift').textContent = typing ? 'Click' : 'Right-click'; $('to-search').textContent = typing ? 'A - Z' : '/';
@@ -458,8 +467,8 @@ const alsoCalled = {
   hint_opacity: 'transparent transparency', bar_opacity: 'transparent transparency', font_size: 'font bigger smaller text zoom', bar_font_size: 'font bigger smaller text zoom',
   hint_corners: 'radius rounded', bar_corners: 'radius rounded', bar_rows: 'number of lines', click_color: 'colour theme', bar_color: 'colour theme',
   letters: 'alphabet characters labels home row', type_names: 'homerow type names immediately instant filter', ocr_when_empty: 'ocr recognize image', menu_hints: 'popup dropdown submenu context',
-  other_windows: 'screen monitor all', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
-  key_layout: 'keyboard language ukrainian russian english', key_mouse: 'cursor pointer', key_copy: 'yank clipboard', key_link: 'url clipboard', key_select: 'clipboard mark', key_palette: 'command palette launcher tabs',
+  other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
+  key_layout: 'keyboard language ukrainian russian english', key_mouse: 'cursor pointer', key_copy: 'yank clipboard', key_link: 'url clipboard', key_notifications: 'toast popup message alert dismiss reply', key_select: 'clipboard mark', key_palette: 'command palette launcher tabs',
   export: 'backup file share', import: 'restore file load', reset: 'defaults', add: 'macro sequence snippet custom automation',
 };
 // All that a setting can be found by, with what is chosen now.
@@ -482,6 +491,8 @@ function typos(a, b) {
   }
   return d[a.length][b.length];
 }
+// What was typed with a Ukrainian or Russian keyboard on. The names here are all English.
+const cyrillic = Object.fromEntries([...'йцукенгшщзхъфывапролджэячсмитьбюіїєґ'].map((c, i) => [c, "qwertyuiop[]asdfghjkl;'zxcvbnm,.s]'\\"[i]]));
 function nearly(word, text) {
   if (word.length < 4) return false;
   const most = word.length < 8 ? 1 : 2;
@@ -503,12 +514,14 @@ function highlight(words) {
   CSS.highlights.set('found', new Highlight(...ranges));
 }
 function showPages() {
-  const words = $('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean), finding = words.length > 0;
+  const typed = $('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean), finding = typed.length > 0;
   const texts = new Map(finding ? all('.page .row').map(row => {
     const group = row.closest('.group');
     return [row, `${row.closest('.page').dataset.title} ${group.querySelector('h2').textContent} `.toLowerCase() + wordsOf(row)];
   }) : []);
   // Typing mistakes are only forgiven if nothing matches as typed.
+  const inLatin = typed.map(w => [...w].map(c => cyrillic[c] ?? c).join(''));
+  const words = [...texts.values()].some(s => typed.every(w => s.includes(w))) ? typed : inLatin;
   const exact = s => words.every(w => s.includes(w)), any_exact = [...texts.values()].some(exact);
   const has = any_exact ? exact : s => words.every(w => s.includes(w) || nearly(w, s));
   document.body.classList.toggle('finding', finding);

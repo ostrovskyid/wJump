@@ -1,7 +1,7 @@
 //! Background threads that look for targets, so a hanging app can't block the keyboard.
 
 use crate::commands::{Command, COMMANDS};
-use crate::model::{dedup, Element, Find, Found, MenuItem, Run};
+use crate::model::{clear_middles, dedup, Element, Find, Found, MenuItem, Run};
 use crate::opened::{self, Change};
 use crate::scanner::{window_rect, Scanner};
 use crate::{desktop, menus, ocr};
@@ -178,6 +178,13 @@ fn find(
         Find::Words => return Ok(Found { elements: ocr::read(window_rect(target)?, true)?, menu: vec![] }),
         Find::Menus => return Ok(Found { elements: vec![], menu: menus::read(target) }),
         Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus, &req.sequences) }),
+        Find::Notifications => {
+            // One that is just going away must not hide the others.
+            let shown = desktop::notifications().into_iter().filter_map(|h| scanner.scan(h).ok());
+            let mut elements: Vec<_> = shown.flatten().collect();
+            clear_middles(&mut elements);
+            return Ok(Found { elements, menu: vec![] });
+        }
         Find::Clickable | Find::Opened => {}
     }
 

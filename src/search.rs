@@ -1,7 +1,10 @@
 //! Search mode: filters items by name while typing. Pure logic, no Windows calls.
 
 use crate::input::{Key, Press};
+use crate::layouts::{self, Layout};
 use crate::model::Action;
+use std::collections::HashSet;
+use std::rc::Rc;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -20,10 +23,14 @@ pub struct Search {
     action: Action,
     /// List everything until something is typed.
     list_all: bool,
+    /// The keyboard layouts, to find what was typed in the wrong one.
+    layouts: Rc<[Layout]>,
 }
 
 /// How well a name matches. Lower is better: first the kind of match, then how scattered it is.
 type Rank = (u8, u32);
+/// The kind of match where only the letters are there, with others between them.
+const SCATTERED: u8 = 5;
 
 /// None means no match. Both are lowercase.
 fn rank(name: &str, query: &str) -> Option<Rank> {
@@ -51,7 +58,7 @@ fn rank(name: &str, query: &str) -> Option<Rank> {
         return Some((4, cost));
     }
     let letters: Vec<char> = name.chars().collect();
-    query.split_whitespace().map(|w| scattered(&letters, w)).sum::<Option<u32>>().map(|cost| (5, cost))
+    query.split_whitespace().map(|w| scattered(&letters, w)).sum::<Option<u32>>().map(|cost| (SCATTERED, cost))
 }
 
 /// Finds the letters of `word` in this order with others between them, as "ntpd" in "notepad".
@@ -88,7 +95,11 @@ fn scattered(name: &[char], word: &str) -> Option<u32> {
 impl Search {
     pub fn new(names: impl Iterator<Item = String>, action: Action) -> Self {
         let names = names.map(|n| n.to_lowercase()).collect();
-        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action, list_all: false }
+        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action, list_all: false, layouts: Rc::new([]) }
+    }
+    pub fn with_layouts(mut self, layouts: Rc<[Layout]>) -> Self {
+        self.layouts = layouts;
+        self
     }
     pub fn list_all(mut self) -> Self {
         self.list_all = true;
@@ -118,7 +129,7 @@ impl Search {
 
     fn refresh(&mut self) {
         self.selected = 0;
-        let query = self.query.trim().to_lowercase();
+        let query = self.query.trim();
         self.matches.clear();
         if query.is_empty() {
             if self.list_all {
@@ -126,14 +137,24 @@ impl Search {
             }
             return;
         }
-        let mut ranked: Vec<_> = self
-            .names
-            .iter()
-            .enumerate()
-            .filter_map(|(i, n)| rank(n, &query).map(|r| (r, n.chars().count(), i)))
-            .collect();
+        // Good matches first, then those of the text as it was typed.
+        let find = |query: &str, reading: usize| {
+            let query = query.to_lowercase();
+            let names = self.names.iter().enumerate();
+            let ranked = names.filter_map(|(i, n)| {
+                rank(n, &query).map(|r| (r.0 == SCATTERED, reading, r, n.chars().count(), i))
+            });
+            ranked.collect::<Vec<_>>()
+        };
+        let mut ranked = find(query, 0);
+        // Another layout only counts if the text means nothing as it is.
+        if ranked.iter().all(|r| r.0) {
+            let others = layouts::readings(query, &self.layouts);
+            ranked.extend(others.iter().enumerate().flat_map(|(i, (text, _))| find(text, i + 1)));
+        }
         ranked.sort_unstable();
-        self.matches.extend(ranked.into_iter().map(|r| r.2));
+        let mut seen = HashSet::new();
+        self.matches.extend(ranked.into_iter().map(|r| r.4).filter(|&i| seen.insert(i)));
     }
 
     pub fn key(&mut self, p: Press) -> Outcome {
@@ -263,5 +284,30 @@ mod tests {
         s.key(press(Key::Backspace, None));
         assert_eq!((s.query(), s.selected()), ("s", 0));
         assert_eq!(search(&["Save"], "x").key(press(Key::Enter, None)), Outcome::Ignore);
+    }
+
+    #[test]
+    fn finds_what_was_typed_in_another_layout() {
+        let layout = |keys: &str| -> Layout { keys.chars().map(|c| [Some(c), c.to_uppercase().next()]).collect() };
+        let layouts: Rc<[Layout]> = Rc::new([
+            layout("qwertyuiopasdfghjklzxcvbnm"),
+            layout("йцукенгшщзфівапролдячсмить"),
+            layout("йцукенгшщзфывапролдячсмить"),
+        ]);
+        let found = |names: &[&str], text: &str| {
+            let names = names.iter().map(|n| n.to_string());
+            let mut s = Search::new(names, Action::Click).with_layouts(layouts.clone());
+            for c in text.chars() {
+                s.key(Press { key: Key::Other, text: Some(c), mods: Mods::default(), repeat: false });
+            }
+            s.matches().to_vec()
+        };
+        assert_eq!(found(&["Open", "Save as", "Save"], "ыфму"), [2, 1]);
+        assert_eq!(found(&["Open", "Save"], "іфму"), [1]);
+        assert_eq!(found(&["Файл", "Правка", "Привіт"], "ghbdsn"), [2]);
+        assert_eq!(found(&["Notepad"], "тезв"), [0]); // with letters left out
+        // As typed it means something, so nothing else is mixed in.
+        assert_eq!(found(&["Ыфму", "Save"], "ыфму"), [0]);
+        assert_eq!(found(&["Open"], "ыфму"), [0; 0]);
     }
 }

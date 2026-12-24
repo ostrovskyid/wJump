@@ -52,6 +52,11 @@ impl Rect {
     }
 }
 
+/// The kind of an element that is a button, as UI Automation numbers it.
+pub const BUTTON: i32 = 50000;
+/// The kind of an element that is a link.
+pub const LINK: i32 = 50005;
+
 /// Something clickable. `name` and `kind` are what a future search mode will match on.
 #[derive(Clone, Debug)]
 pub struct Element {
@@ -92,6 +97,16 @@ pub enum Place {
     BottomLeft,
     BottomRight,
     Center,
+    Above,
+    /// Next to it where the screen is empty there, otherwise on it.
+    Beside,
+}
+
+impl Place {
+    /// For large areas, where a hint outside would be far from what is meant.
+    pub fn inside(self) -> Place {
+        if matches!(self, Place::Above | Place::Beside) { Place::TopLeft } else { self }
+    }
 }
 
 /// Where the search bar sits in the window.
@@ -120,6 +135,20 @@ pub enum Find {
     Menus,
     /// The items of a menu that a click just opened.
     Opened,
+    /// The notifications in the corner of the screen, whatever window is active.
+    Notifications,
+}
+
+/// Makes items shorter that have others in their middle, so that a click there reaches the item itself.
+pub fn clear_middles(elements: &mut [Element]) {
+    let rects: Vec<Rect> = elements.iter().map(|e| e.rect).collect();
+    for (i, e) in elements.iter_mut().enumerate() {
+        let inside = |r: &Rect| r.intersect(&rects[i]) == Some(*r) && *r != rects[i];
+        let covers = |r: &Rect, (x, y): (i32, i32)| r.left <= x && x < r.right && r.top <= y && y < r.bottom;
+        while let Some(r) = rects.iter().find(|r| inside(r) && r.top > e.rect.top && covers(r, e.rect.center())) {
+            e.rect.bottom = r.top;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -139,15 +168,13 @@ pub enum Action {
     Hover,
     /// Copy the name of the item.
     Copy,
-    /// Select from one word to another, and copy.
-    Select,
 }
 
 impl Action {
     /// Ctrl or Shift on the last key overrides the chosen action.
     pub fn with(self, mods: Mods) -> Action {
         match self {
-            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy | Action::Select => self,
+            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy => self,
             _ if mods.ctrl => Action::DoubleClick,
             _ if mods.shift => Action::RightClick,
             _ => self,
@@ -158,13 +185,12 @@ impl Action {
             Action::Click => Action::DoubleClick,
             Action::DoubleClick => Action::RightClick,
             Action::RightClick => Action::Drag,
-            Action::Select => Action::Select, // its hints are words, not things to click
             _ => Action::Click,
         }
     }
     /// Needs a start and an end.
     pub fn takes_two(self) -> bool {
-        matches!(self, Action::Drag | Action::Select)
+        self == Action::Drag
     }
 }
 
@@ -195,6 +221,16 @@ mod tests {
         let out = dedup(vec![el(0, ""), el(2, "Save"), el(100, "Open")]);
         let names: Vec<_> = out.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Save", "Open"]);
+    }
+
+    #[test]
+    fn the_middle_of_an_item_is_its_own() {
+        let at = |rect| Element { rect, ..el(0, "") };
+        let (header, reply, button) = (Rect::new(300, 5, 340, 40), Rect::new(20, 110, 300, 150), Rect::new(20, 180, 180, 220));
+        let mut all = [at(Rect::new(0, 0, 400, 240)), at(header), at(reply), at(button)];
+        clear_middles(&mut all);
+        let rects: Vec<_> = all.iter().map(|e| e.rect).collect();
+        assert_eq!(rects, [Rect::new(0, 0, 400, 110), header, reply, button]);
     }
 
     #[test]

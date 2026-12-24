@@ -1,5 +1,5 @@
 # Test window: appends every interaction it receives to $Out.
-param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$TwoAreas, [string]$Title = 'wJump test target')
+param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$Page, [switch]$TwoAreas, [string]$Title = 'wJump test target')
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Windows.Forms;
@@ -50,6 +50,10 @@ if ($Painted) {
     $form.FormBorderStyle = 'None'
     $form.BackColor = 'White'
     $form.Controls.Add([Windows.Forms.TextBox]@{ Text = 'first second third fourth'; Left = 20; Top = 100; Width = 380; BorderStyle = 'None'; Font = [Drawing.Font]::new('Segoe UI', 20) })
+} elseif ($Page) {
+    $form.FormBorderStyle = 'None'; $form.BackColor = 'White'; $form.Width = 700; $form.Height = 420
+    $lines = 'Alpha brown clock delta', 'eagle frost green house', '', 'Island jungle kettle', 'lemon mango north'
+    $form.Controls.Add([Windows.Forms.TextBox]@{ Multiline = $true; ReadOnly = $true; BackColor = 'White'; TabStop = $false; Text = $lines -join "`r`n"; Left = 90; Top = 40; Width = 560; Height = 340; BorderStyle = 'None'; Font = [Drawing.Font]::new('Segoe UI', 20) })
 } elseif ($Empty) {
     $form.FormBorderStyle = 'None'
 } else {
@@ -57,7 +61,7 @@ if ($Painted) {
     $form.Controls.AddRange(@($text, $button, $list, $menu) + $(if ($TwoAreas) { $notes }))
 }
 $form.add_Load({
-    if ($Empty -or $Painted -or $Words) { return }
+    if ($Empty -or $Painted -or $Words -or $Page) { return }
     $bar = [CommandLog]::CreateMenu(); $sub = [CommandLog]::CreateMenu()
     [void][CommandLog]::AppendMenu($sub, 0, [UIntPtr]::new(4242), "&Hidden command`tCtrl+H")
     [void][CommandLog]::AppendMenu($bar, 0x10, [UIntPtr]::new([uint64]$sub.ToInt64()), '&Classic')

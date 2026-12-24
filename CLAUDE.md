@@ -55,6 +55,8 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
 | `src/arrange.rs`, `src/mouse.rs`, `src/grid.rs` | window geometry; keys of mouse mode and of the grid. No Windows code |
+| `src/select.rs` | choosing text to copy: by line, first letters or word. No Windows code |
+| `src/picture.rs` | pixels of the screen, and whether a place is empty |
 | `src/sequence.rs` | the user's own key sequences: parsing, and which item a name means. No Windows code |
 | `src/layouts.rs` | what a text would be in another keyboard layout. No Windows code |
 | `src/retype.rs` | fixes the selected text with it |
@@ -147,9 +149,19 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Typing names** (`type_names`): `type_name` in `session.rs` sees keys first and returns None for all that mean the
   same as without it. A hint that is not shown must not be clickable.
 - **Settings search:** words that are not on the page go into `alsoCalled` in `settings.html`.
+- **Search in other layouts:** another reading of the text only counts if nothing matches it well as typed, or short
+  texts would find unrelated names. The layouts are read once and kept (`retype::Installed`).
+- **Notifications:** `EnumWindows` leaves their windows out. They close by themselves, so a click there first checks
+  that one is still at that place (`is_gone`), or it would reach what is behind. Windows shows them above our
+  overlay, so their hints are in a list next to them (`notification_items`). A button there leaves the taskbar with the
+  focus, so `go_back` returns it.
 - **Arrows in hints** are given to the app (`hand_over`): the hints close, and a key that is still held goes on
   repeating there. Its release must reach the app too, or the key stays down.
 - **Copying a selection** uses `Ctrl+Insert`; `Ctrl+C` would stop programs in a terminal.
-- **OCR:** hide the overlay first, or our own hints get read.
+- **OCR:** hide the overlay first, or our own hints get read. The same goes for `Place::Beside`, which looks at the
+  pixels: use `layout` only right after a scan, and `place` while something is showing.
+- **Hint placement:** badges are placed for all hints of a step, then filtered by what is typed, so they stay put.
+- **Selecting text:** words keep their letters when the hints of the lines come back for the last word.
+- **Wheel:** Windows reports the mouse to us (`watch_wheel`) only while hints show. Every mouse move wakes wJump then.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding
   another.

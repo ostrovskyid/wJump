@@ -6,7 +6,7 @@ use crate::model::Rect;
 use crate::scanner::{class_name, window_rect};
 use crate::virtual_desktop::{self, Locator, To};
 use std::ffi::c_void;
-use windows::core::{Result, BOOL, PWSTR};
+use windows::core::{w, Result, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWM_CLOAKED_SHELL,
@@ -19,6 +19,7 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const MAX_OTHER_WINDOWS: usize = 6;
@@ -35,10 +36,8 @@ fn windows_with(cloak: u32) -> Vec<HWND> {
         found: Vec<HWND>,
     }
     unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
-        let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut c_void, 4);
         let s = &mut *(param.0 as *mut Search);
-        if IsWindowVisible(hwnd).as_bool() && cloaked == s.cloak {
+        if IsWindowVisible(hwnd).as_bool() && cloak_of(hwnd) == s.cloak {
             s.found.push(hwnd);
         }
         true.into()
@@ -46,6 +45,28 @@ fn windows_with(cloak: u32) -> Vec<HWND> {
     let mut s = Search { cloak, found: Vec::new() };
     let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut s as *mut _ as isize)) };
     s.found
+}
+
+fn cloak_of(hwnd: HWND) -> u32 {
+    let mut cloaked = 0u32;
+    let out = &mut cloaked as *mut _ as *mut c_void;
+    let _ = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out, 4) };
+    cloaked
+}
+
+/// The windows of notifications that are showing. `EnumWindows` leaves them out.
+pub fn notifications() -> Vec<HWND> {
+    let mut found = vec![];
+    let mut last = None;
+    while let Ok(hwnd) = unsafe { FindWindowExW(None, last, w!("Windows.UI.Core.CoreWindow"), None) } {
+        last = Some(hwnd);
+        let shown = unsafe { IsWindowVisible(hwnd) }.as_bool() && cloak_of(hwnd) == 0;
+        let has_room = || window_rect(hwnd).is_ok_and(|r| r.width() > 1 && r.height() > 1);
+        if shown && has_room() && app_name(hwnd) == "shellexperiencehost" {
+            found.push(hwnd);
+        }
+    }
+    found
 }
 
 fn on_screen() -> Vec<HWND> {
@@ -128,6 +149,14 @@ pub fn take_along(hwnd: HWND, to: To) -> Result<Option<&'static str>> {
 
 fn is_shell(hwnd: HWND) -> bool {
     hwnd == unsafe { GetShellWindow() } || matches!(class_name(hwnd).as_str(), "WorkerW" | "Shell_TrayWnd")
+}
+
+/// True if nothing the user works with has the focus, only the taskbar and the like.
+pub fn is_nothing_active() -> bool {
+    let active = unsafe { GetForegroundWindow() };
+    active.is_invalid()
+        || is_shell(active)
+        || (!is_app_window(active) && matches!(app_name(active).as_str(), "explorer" | "shellexperiencehost"))
 }
 
 /// Windows keeps a copy of the title, so this never waits for the app.
@@ -235,6 +264,32 @@ fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
 }
 
 /// The usable part of the screen a window is on.
+/// Tells `window` with `WM_INPUT` what the mouse does, also outside of it. Only used while hints show.
+pub fn watch_wheel(window: HWND, on: bool) -> Result<()> {
+    let (flags, window) = if on { (RIDEV_INPUTSINK, window) } else { (RIDEV_REMOVE, HWND::default()) };
+    let mouse = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: flags, hwndTarget: window };
+    unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) }
+}
+
+/// True if this `WM_INPUT` message is about the wheel.
+pub fn is_wheel(input: LPARAM) -> bool {
+    let mut raw = RAWINPUT::default();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    let header = size_of::<RAWINPUTHEADER>() as u32;
+    let read = unsafe {
+        GetRawInputData(HRAWINPUT(input.0 as _), RID_INPUT, Some((&raw mut raw).cast()), &mut size, header)
+    };
+    let turned = |flags: u16| flags & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL) as u16 != 0;
+    read != u32::MAX && raw.header.dwType == RIM_TYPEMOUSE.0 && turned(unsafe { raw.data.mouse.Anonymous.Anonymous.usButtonFlags })
+}
+
+/// All screens together.
+pub fn whole_screen() -> Rect {
+    let [x, y, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN]
+        .map(|m| unsafe { GetSystemMetrics(m) });
+    Rect::new(x, y, x + w, y + h)
+}
+
 pub fn screen_of(hwnd: HWND) -> Result<Rect> {
     work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
 }

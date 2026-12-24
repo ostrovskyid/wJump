@@ -3,6 +3,7 @@
 
 use crate::layouts::{self, Layout};
 use crate::{action, clipboard, desktop, keyboard, overlay};
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::{w, Result, HSTRING};
@@ -93,12 +94,34 @@ fn fix() -> Result<Option<usize>> {
     Ok(None)
 }
 
+/// The keyboard layouts for searches. They are read again only when there are others.
+#[derive(Default)]
+pub struct Installed {
+    ids: Vec<HKL>,
+    layouts: Rc<[Layout]>,
+}
+
+impl Installed {
+    pub fn get(&mut self) -> Rc<[Layout]> {
+        let ids = ids();
+        if ids != self.ids {
+            self.layouts = installed().into_iter().map(|(_, layout)| layout).collect();
+            self.ids = ids;
+        }
+        self.layouts.clone()
+    }
+}
+
+fn ids() -> Vec<HKL> {
+    let mut all = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut all)) }.max(0) as usize;
+    all[..n].to_vec()
+}
+
 /// The keyboard layouts of this computer and what their keys type.
 fn installed() -> Vec<(isize, Layout)> {
     /// Scan codes of the keys that type something.
     const KEYS: [std::ops::RangeInclusive<u32>; 5] = [0x02..=0x0D, 0x10..=0x1B, 0x1E..=0x29, 0x2B..=0x35, 0x56..=0x56];
-    let mut all = [HKL::default(); 32];
-    let n = unsafe { GetKeyboardLayoutList(Some(&mut all)) }.max(0) as usize;
     let typed = |layout: HKL| {
         let key = |scan| {
             let vk = VIRTUAL_KEY(unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, Some(layout)) } as u16);
@@ -109,7 +132,7 @@ fn installed() -> Vec<(isize, Layout)> {
         KEYS.into_iter().flatten().map(key).collect()
     };
     let order = languages();
-    let mut all: Vec<_> = all[..n].iter().map(|&layout| (layout.0 as isize, typed(layout))).collect();
+    let mut all: Vec<_> = ids().iter().map(|&layout| (layout.0 as isize, typed(layout))).collect();
     all.sort_by_key(|(id, _)| order.iter().position(|l| *l == id_of_language(id)).unwrap_or(usize::MAX));
     all
 }
@@ -142,7 +165,9 @@ mod tests {
     /// Checks the layouts installed here, so it depends on the computer how much this covers.
     #[test]
     fn installed_layouts_can_be_read() {
+        let start = Instant::now();
         let (ids, all): (Vec<isize>, Vec<Layout>) = installed().into_iter().unzip();
+        println!("read in {:?}", start.elapsed());
         assert!(!all.is_empty());
         println!("layouts: {ids:x?}, readings: {:?}", layouts::readings("ghbdsn", &all));
         for (id, layout) in ids.iter().zip(&all) {

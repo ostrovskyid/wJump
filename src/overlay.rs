@@ -2,8 +2,9 @@
 //! Created once and reused.
 
 use crate::config::Config;
-use crate::hints::place_badges;
-use crate::model::{BarPlace, Rect};
+use crate::hints::{place_badges, Sizes, Spot};
+use crate::model::{BarPlace, Place, Rect};
+use crate::picture::Picture;
 use crate::desktop;
 use crate::scanner::window_rect;
 use crate::tray;
@@ -21,7 +22,7 @@ const KEY: COLORREF = COLORREF(0x030201);
 
 /// Something to draw, in screen coordinates. Colours are 0xRRGGBB.
 pub enum Item {
-    Badge { rect: Rect, text: String, typed: usize, fill: u32 },
+    Badge { spot: Spot, text: String, typed: usize, fill: u32 },
     Outline { rect: Rect, color: u32, thick: bool },
     /// `keys` is the width of the column for keys.
     Panel { rect: Rect, rows: Vec<Row>, keys: i32 },
@@ -41,6 +42,8 @@ struct Scene {
     origin: (i32, i32),
     items: Vec<Item>,
     badge_font: HFONT,
+    /// For badges in crowded places.
+    small_font: HFONT,
     panel_font: HFONT,
     /// The scaling the fonts were made for. 0 = none yet.
     dpi: i32,
@@ -102,40 +105,51 @@ impl Overlay {
         });
     }
 
-    /// Where the label of each target goes.
-    pub fn layout(&self, target: HWND, targets: &[Rect], labels: &[String]) -> Vec<Rect> {
-        let Some(area) = targets.iter().copied().reduce(|a, b| a.union(&b)) else { return vec![] };
-        let sizes = self.measure(target, labels);
+    /// Where the label of each target goes. `picture` is of the screen without our hints, and only needed
+    /// for `Place::Beside`.
+    pub fn layout(&self, target: HWND, targets: &[Rect], labels: &[String], picture: Option<Picture>) -> Vec<Spot> {
         let place = SCENE.with_borrow(|s| s.look.hint_place);
-        place_badges(targets, &sizes, area, place)
+        self.place(target, targets, labels, place, &|r| picture.as_ref().is_some_and(|p| p.is_plain(r)))
+    }
+
+    /// The same for one position, where `is_empty` tells what must not be covered.
+    pub fn place(&self, target: HWND, targets: &[Rect], labels: &[String], place: Place, is_empty: &dyn Fn(&Rect) -> bool) -> Vec<Spot> {
+        // Not on other windows, where a hint would seem to belong to them.
+        let screen = desktop::whole_screen();
+        let area = targets.iter().copied().chain(window_rect(target)).reduce(|a, b| a.union(&b)).unwrap_or(screen);
+        let bounds = area.intersect(&screen).unwrap_or(screen);
+        place_badges(targets, &self.measure(target, labels), bounds, place, is_empty)
     }
 
     /// The same, but in the middle of each target. None if one of them is too small for that.
-    pub fn centered(&self, target: HWND, targets: &[Rect], labels: &[String]) -> Option<Vec<Rect>> {
+    pub fn centered(&self, target: HWND, targets: &[Rect], labels: &[String]) -> Option<Vec<Spot>> {
         let sizes = self.measure(target, labels);
-        let fits = |(t, &(w, h)): (&Rect, &(i32, i32))| {
+        let fits = |(t, &[(w, h), _]): (&Rect, &Sizes)| {
             let ((x, y), (left, top)) = (t.center(), (w / 2, h / 2));
             let room = t.width() > 2 * w && t.height() > h + h / 2;
-            room.then(|| Rect::new(x - left, y - top, x - left + w, y - top + h))
+            room.then(|| Spot { rect: Rect::new(x - left, y - top, x - left + w, y - top + h), small: false })
         };
         targets.iter().zip(&sizes).map(fits).collect()
     }
 
-    fn measure(&self, target: HWND, texts: &[String]) -> Vec<(i32, i32)> {
+    fn measure(&self, target: HWND, texts: &[String]) -> Vec<Sizes> {
         prepare_fonts(target);
         SCENE.with_borrow(|s| unsafe {
             let dc = GetDC(None);
-            let old = SelectObject(dc, s.badge_font.into());
             // Round corners would touch the letters without more room at the sides.
-            let sides = 6 + s.look.hint_corners / 2;
-            let sizes = texts
-                .iter()
-                .map(|t| {
+            let round = s.look.hint_corners / 2;
+            let measure = |font: HFONT, sides: i32, ends: i32| {
+                let old = SelectObject(dc, font.into());
+                let size = |t: &String| {
                     let size = text_size(dc, &wide(t));
-                    (size.cx + scale(target, sides), size.cy + scale(target, 2))
-                })
-                .collect();
-            SelectObject(dc, old);
+                    (size.cx + scale(target, sides), size.cy + scale(target, ends))
+                };
+                let sizes: Vec<_> = texts.iter().map(size).collect();
+                SelectObject(dc, old);
+                sizes
+            };
+            let small = measure(s.small_font, 3 + round / 2, 0);
+            let sizes = measure(s.badge_font, 6 + round, 2).into_iter().zip(small).map(|(a, b)| [a, b]).collect();
             ReleaseDC(None, dc);
             sizes
         })
@@ -145,7 +159,7 @@ impl Overlay {
     pub fn draw(&self, target: HWND, items: Vec<Item>) -> Result<()> {
         prepare_fonts(target);
         let rect = |i: &Item| match i {
-            Item::Badge { rect, .. } | Item::Outline { rect, .. } | Item::Panel { rect, .. } => *rect,
+            Item::Badge { spot: Spot { rect, .. }, .. } | Item::Outline { rect, .. } | Item::Panel { rect, .. } => *rect,
         };
         let Some(area) = items.iter().map(rect).reduce(|a, b| a.union(&b)) else {
             self.hide();
@@ -271,10 +285,12 @@ fn prepare_fonts(target: HWND) {
         };
         unsafe {
             let _ = DeleteObject(s.badge_font.into());
+            let _ = DeleteObject(s.small_font.into());
             let _ = DeleteObject(s.panel_font.into());
         }
         let weight = if s.look.hint_bold { FW_BOLD } else { FW_NORMAL };
         s.badge_font = font(s.look.font_size, weight, &s.look.hint_font);
+        s.small_font = font((s.look.font_size * 3 / 4).max(8), weight, &s.look.hint_font);
         s.panel_font = font(s.look.bar_font_size, FW_NORMAL, &s.look.bar_font);
         s.dpi = dpi;
     });
@@ -364,9 +380,11 @@ unsafe fn paint(dc: HDC, client: &RECT, s: &Scene) {
     let old = SelectObject(dc, s.badge_font.into());
     for item in &s.items {
         match item {
-            Item::Badge { rect, text, typed, fill: back } => {
-                let (r, text) = (local(rect), wide(text));
-                card(dc, &r, *back, look.border_color, px(look.hint_corners));
+            Item::Badge { spot, text, typed, fill: back } => {
+                let (r, text) = (local(&spot.rect), wide(text));
+                let corners = if spot.small { look.hint_corners / 2 } else { look.hint_corners };
+                card(dc, &r, *back, look.border_color, px(corners));
+                let font = SelectObject(dc, if spot.small { s.small_font } else { s.badge_font }.into());
                 let size = text_size(dc, &text);
                 let x = r.left + (r.right - r.left - size.cx) / 2;
                 let y = r.top + (r.bottom - r.top - size.cy) / 2;
@@ -376,6 +394,7 @@ unsafe fn paint(dc: HDC, client: &RECT, s: &Scene) {
                     SetTextColor(dc, color(blend(look.text_color, *back)));
                     let _ = TextOutW(dc, x, y, done);
                 }
+                SelectObject(dc, font);
             }
             Item::Outline { rect, color, thick } => {
                 frame(dc, local(rect), *color, if *thick { px(3) } else { px(1) });

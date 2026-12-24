@@ -22,7 +22,7 @@ Press `Ctrl+;`, then type the letters shown on the item you want.
 | Key | Effect |
 |---|---|
 | label | click |
-| `Ctrl` + last letter | double-click |
+| `Ctrl` + last letter | double-click; a link in a browser opens in a new tab |
 | `Shift` + last letter | right-click |
 | `Tab` | switch: click, double-click, right-click, drag (type the start, then the end) |
 | `/` | search by name, also in closed classic menus; arrows choose, `Enter` clicks |
@@ -33,6 +33,8 @@ Press `Ctrl+;`, then type the letters shown on the item you want.
 *Behavior*. Then letters search at once and `Enter` clicks the best match (`Shift+Enter` right-click,
 `Ctrl+Enter` double-click). A hint is chosen with `Shift`, which only the first letter needs. Until something
 is typed, all other keys work as above.
+
+Every search also finds what you typed in the wrong keyboard layout: `ыфму` finds *Save*.
 
 An item keeps its letters, also after a restart, so you can learn those you use often. For this wJump
 keeps a file with checksums of item names, `config.letters`, next to the settings; never the names.
@@ -92,7 +94,8 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `r` | click several items, one after another, until `Esc` |
 | `y`, hint | copy the text of an item |
 | `l`, hint | copy the address of a link |
-| `v`, two hints | select from one word to another and copy |
+| `n`, hint | click in a notification that is showing: open it, press its buttons or dismiss it. The hints are in a list next to it |
+| `v`, line, first word, last word | select text and copy it, see below |
 | `h`, hint / `c`, hint | move the mouse there / middle-click |
 | `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button |
 | `g` | click anywhere with a grid, see below |
@@ -109,6 +112,19 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `'` + letter | go to a marked window |
 
 `p` also finds windows on other desktops. Taking a window along needs Windows 11 24H2 or later.
+
+### Selecting text
+
+`Ctrl+Space`, then `v`. There are three ways, to choose in the settings under *Behavior*:
+
+| `select_by` | How it goes |
+|---|---|
+| `line` | Each line gets a hint beside it. Type one, and its words get hints. Then type the first word and the last. For a last word in another line, type the hint of that line first |
+| `letters` | Nothing is covered. Type the first two letters of a word (`Space` ends a word of one letter). If several words start like that, they get hints |
+| `word` | Every word gets a hint at once |
+
+`Enter` takes the whole line, or what is left of it after the first word. `Shift+Enter` does the same with the
+paragraph. `Backspace` goes back one step.
 
 ### Grid
 

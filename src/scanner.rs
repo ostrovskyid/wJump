@@ -1,6 +1,6 @@
 //! Finds clickable elements through UI Automation, in one bulk cached query per window.
 
-use crate::model::{dedup, Element, Rect};
+use crate::model::{dedup, Element, Rect, BUTTON, LINK};
 use crate::strategy::{History, Method};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -12,6 +12,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const MAX_ELEMENTS: usize = 1500;
+const _: () = assert!(LINK == UIA_HyperlinkControlTypeId.0 && BUTTON == UIA_ButtonControlTypeId.0);
 const TIMEOUT_MS: u32 = 1500;
 
 const CLICKABLE: &[UIA_CONTROLTYPE_ID] = &[

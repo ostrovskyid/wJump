@@ -4,6 +4,7 @@
 use crate::commands::{Group, Keys};
 use crate::layer;
 use crate::model::{BarPlace, Place};
+use crate::select::By;
 use crate::sequence::Sequence;
 use std::fmt::Write;
 
@@ -56,6 +57,7 @@ pub struct Config {
     /// Letters typed over hints search by name; with Shift they choose a hint.
     pub type_names: bool,
     pub menu_hints: bool,
+    pub select_by: By,
     pub scroll_step: i32,
     pub start_with_windows: bool,
     /// What keys do while CapsLock is held.
@@ -133,6 +135,7 @@ impl Default for Config {
             ocr_when_empty: true,
             type_names: false,
             menu_hints: true,
+            select_by: By::Line,
             scroll_step: 3,
             start_with_windows: false,
             layer: false,
@@ -157,7 +160,10 @@ const PLACES: &[(&str, Place)] = &[
     ("bottom-left", Place::BottomLeft),
     ("bottom-right", Place::BottomRight),
     ("center", Place::Center),
+    ("above", Place::Above),
+    ("beside", Place::Beside),
 ];
+const SELECT_BY: &[(&str, By)] = &[("line", By::Line), ("letters", By::Letters), ("word", By::Word)];
 const BAR_PLACES: &[(&str, BarPlace)] =
     &[("top", BarPlace::Top), ("center", BarPlace::Center), ("bottom", BarPlace::Bottom)];
 
@@ -428,6 +434,7 @@ impl Config {
             "ocr_when_empty" => self.ocr_when_empty = parse_bool(v)?,
             "type_names" => self.type_names = parse_bool(v)?,
             "menu_hints" => self.menu_hints = parse_bool(v)?,
+            "select_by" => self.select_by = parse_choice(v, SELECT_BY)?,
             "scroll_step" => self.scroll_step = parse_number(v, 1, 20)?,
             "layer" => self.layer = parse_bool(v)?,
             "layer_keys" => self.layer_keys = layer::Map::parse(v)?,
@@ -468,7 +475,8 @@ impl std::fmt::Display for Config {
         writeln!(f, "taskbar = {}\nother_windows = {}", self.taskbar, self.other_windows)?;
         writeln!(f, "menus_in_search = {}\nocr_when_empty = {}", self.menus_in_search, self.ocr_when_empty)?;
         writeln!(f, "type_names = {}", self.type_names)?;
-        writeln!(f, "menu_hints = {}\n", self.menu_hints)?;
+        writeln!(f, "menu_hints = {}", self.menu_hints)?;
+        writeln!(f, "select_by = {}\n", choice_name(self.select_by, SELECT_BY))?;
         writeln!(f, "scroll_step = {}\nstart_with_windows = {}", self.scroll_step, self.start_with_windows)?;
         writeln!(f, "layer = {}\nlayer_keys = {}", self.layer, self.layer_keys)?;
         writeln!(f, "off_in = {}", self.off_in.join(", "))?;
@@ -510,9 +518,14 @@ mod tests {
         assert_eq!((c.hint_font.as_str(), c.hint_bold, c.hint_corners), ("Segoe UI Black", false, 6));
         assert_eq!((c.hint_place, c.bar_place), (Place::BottomRight, BarPlace::Top));
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
-        let bad = "hint_place = left\nbar_place = 3\nhint_opacity = 5\nbar_font =\nbar_width = 9000";
+        let bad = "hint_place = left\nselect_by = 2\nbar_place = 3\nhint_opacity = 5\nbar_font =\nbar_width = 9000";
         let (c, problems) = Config::parse(bad);
-        assert_eq!((c, problems.len()), (Config::default(), 5));
+        assert_eq!((c, problems.len()), (Config::default(), 6));
+        for (text, by) in [("line", By::Line), ("letters", By::Letters), ("word", By::Word)] {
+            let (c, problems) = Config::parse(&format!("select_by = {text}\nhint_place = beside"));
+            assert_eq!((c.select_by, c.hint_place, problems.len()), (by, Place::Beside, 0));
+            assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        }
     }
 
     #[test]

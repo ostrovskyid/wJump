@@ -8,12 +8,14 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, string cls, string title);
 [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint msg, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, int[] r);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, int data, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
@@ -308,7 +310,31 @@ try {
         foreach ($i in 1..4) { if ((LastText) -ne 'text:ghbdsn') { Leader 't'; Start-Sleep -Milliseconds 700 } }
         Check 'and pressed again, tries the others and goes back' ((LastText) -eq 'text:ghbdsn')
         Check 'the clipboard is as before' ((Get-Clipboard -Raw) -eq 'before')
+        $languages = [Windows.Forms.InputLanguage]::InstalledInputLanguages
+        $use = { param($name) [void][W.U]::PostMessage($hwnd, 0x50, 0, @($languages | Where-Object { $_.Culture.Name -like $name })[0].Handle); Start-Sleep -Milliseconds 200 }
+        & $use 'uk*'; $n = Count 'click:Alpha'; Hints; Tap $SLASH; TypeText 'alph'; Tap $ENTER
+        Check 'search finds a name typed in the wrong layout' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+        & $use 'en*'
     } else { 'SKIP  the keyboard layout, because there is no Ukrainian one or the clipboard is in use' }
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\toast.ps1"
+    # Another program's notification may be showing, and ours comes after it.
+    $ours = WaitFor {
+        $h = [IntPtr]::Zero
+        while (($h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Windows.UI.Core.CoreWindow', [NullString]::Value)) -ne 0) {
+            if ([W.U]::IsWindowVisible($h) -and "$(& $Exe --config $config --dump $h 2>$null | ForEach-Object { $_ })" -like '*wJump test*Dismiss*') { return $true }
+        }
+        $false
+    } 12000
+    if ($ours) {
+        Start-Sleep -Milliseconds 700; LeaderHints 'n' # it slides in
+        Tap $SLASH; TypeText 'dismiss'; Tap $ENTER
+        [void](WaitFor { [W.U]::GetForegroundWindow() -ne $hwnd } 1000)
+        Check 'after a notification the window has the focus again' (WaitFor { [W.U]::GetForegroundWindow() -eq $hwnd } 2500)
+        $gone = { @(Lines $log | Where-Object { $_ -like 'no hints: No notification*' }).Count }
+        $n = & $gone; Leader 'n'
+        Check 'a notification can be dismissed' (WaitFor { (& $gone) -gt $n } 1500)
+    } else { 'SKIP  notifications, because Windows does not show ours now (do not disturb?)' }
 
     LeaderHints 'c'; TypeLabel $l
     Check 'leader, c middle-clicks' (Saw 'middle:Alpha')
@@ -418,6 +444,23 @@ try {
         NewTarget '-Words'; Start-Sleep -Milliseconds 300; Set-Clipboard 'before'
         LeaderHints 'v'; Tap ([byte][char]'A'); Start-Sleep -Milliseconds 50; Tap ([byte][char]'D')
         Check 'leader, v selects from word to word and copies' (WaitFor { "$(Get-Clipboard -Raw)".Trim() -eq 'second third' } 2500)
+
+        NewTarget '-Page'; Start-Sleep -Milliseconds 300
+        function Copied($text) { WaitFor { ("$(Get-Clipboard -Raw)".Trim() -replace '\s+', ' ') -eq $text } 2500 }
+        LeaderHints 'v'; TypeText 'A'; Start-Sleep -Milliseconds 60; Tap $ENTER
+        Check 'a line and Enter copy the whole line' (Copied 'eagle frost green house')
+        LeaderHints 'v'; TypeText 'A'; Start-Sleep -Milliseconds 60; Down $SHIFT; Tap $ENTER; Start-Sleep -Milliseconds 40; Up $SHIFT
+        Check 'Shift+Enter copies the paragraph' (Copied 'Alpha brown clock delta eagle frost green house')
+        $n = @(Lines $log | Where-Object { $_ -eq 'scrolled' }).Count
+        LeaderHints 'v'; [W.U]::mouse_event(0x800, 0, 0, -120, [UIntPtr]::Zero)
+        Check 'the wheel closes hints that no longer fit' ((WaitFor { @(Lines $log | Where-Object { $_ -eq 'scrolled' }).Count -gt $n } 1500) -and -not (OverlayVisible))
+        Reload "taskbar = false`nocr_when_empty = false`nselect_by = letters"
+        LeaderHints 'v'; TypeText 'cl'; Start-Sleep -Milliseconds 60; TypeText 'fr'
+        Check 'words are found by their first two letters' (Copied 'clock delta eagle frost')
+        Reload "taskbar = false`nocr_when_empty = false`nselect_by = word"
+        NewTarget '-Page'; Start-Sleep -Milliseconds 300 # selected text can be misread
+        LeaderHints 'v'; TypeText 'A'; Start-Sleep -Milliseconds 60; TypeText 'F'
+        Check 'and with a hint for every word' (Copied 'brown clock delta')
     }
 }
 finally {

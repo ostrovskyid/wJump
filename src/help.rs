@@ -28,7 +28,7 @@ const TYPING: [(&str, &str); 9] = [
     ("a-z", "Search by name"),
     ("Enter", "Click, with Shift right, with Ctrl double"),
     ("Shift+a-z", "Click by hint"),
-    ("Ctrl+a-z", "Double-click by hint"),
+    ("Ctrl+a-z", "Double-click by hint, links in a new tab"),
     ("Tab", "Double-click, right-click, drag; next match"),
     ("Space", "Read the text on the screen"),
     ("Arrows", "Choose a match, or go on in the app"),
@@ -64,7 +64,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
             if c.type_names { &TYPING } else { &[
                 ("a-z", "Click"),
                 ("Shift", "with the last letter: right-click"),
-                ("Ctrl", "with the last letter: double-click"),
+                ("Ctrl", "with the last letter: double-click, links in a new tab"),
                 ("Tab", "Double-click, right-click, drag"),
                 ("/", "Search by name"),
                 ("Space", "Read the text on the screen"),

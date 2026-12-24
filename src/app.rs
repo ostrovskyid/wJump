@@ -4,12 +4,14 @@ use crate::commands::Group;
 use crate::config::{Config, Hotkey};
 use crate::keyboard::{self, Keyboard};
 use crate::letters::Letters;
-use crate::model::{Action, BarPlace, Element, Find, Found, Rect, Run};
+use crate::model::{Action, BarPlace, Element, Find, Found, Place, Rect, Run, BUTTON};
+use crate::picture::Picture;
 use crate::overlay::{scale, Item, Overlay, Row};
-use crate::scanner::window_rect;
+use crate::scanner::{is_browser, window_rect};
 use crate::repeat::Done;
 use crate::retype::{self, MSG_NOT_FIXED};
 use crate::search::Search;
+use crate::select::{Select, Target};
 use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session};
 use crate::switcher::{self, Switcher};
@@ -17,12 +19,13 @@ use crate::virtual_desktop::{self, Desktops};
 use crate::tabs::{Tabs, MSG_TABS};
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
-use crate::{action, desktop, files, grid, help, hints, layer_hook, menus, mouse, scroll, settings};
+use crate::{action, arrange, desktop, files, grid, help, hints, layer_hook, menus, mouse, scroll, settings};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -60,6 +63,10 @@ const AGAIN_MS: u32 = 200;
 const SAVE_TIMER: usize = 5;
 const SAVE_MS: u32 = 300;
 const PLAY_TIMER: usize = 6;
+const RETURN_TIMER: usize = 7;
+const RETURN_MS: u32 = 100;
+/// How long to wait for a notification to close after its button was clicked.
+const RETURN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Between the steps of a sequence, so apps can keep up.
 const STEP_MS: u32 = 40;
 /// How long a sequence looks for an item, and the pause before each look.
@@ -69,6 +76,8 @@ const FIND_MS: u32 = 100;
 /// How long a sequence waits for Shift and Ctrl to be let go of, and the pause before each look.
 const LET_GO_TIMEOUT: Duration = Duration::from_millis(500);
 const LET_GO_MS: u32 = 10;
+
+const GONE: &str = "The notification has gone. Win+N opens the last ones";
 
 /// One of the user's own sequences, while it runs.
 struct Playing {
@@ -88,7 +97,9 @@ struct Running {
     session: Session,
     target: HWND,
     started: Instant,
-    badges: Vec<Rect>,
+    badges: Vec<hints::Spot>,
+    /// The screen without our hints, if they are placed by it.
+    picture: Option<JoinHandle<Option<Picture>>>,
     /// What was on the screen before the menu opened that these hints are for.
     behind: Vec<Element>,
 }
@@ -133,8 +144,36 @@ struct App {
     letters: HashMap<isize, char>,
     /// The last action and its window, for repeating it. In memory only: it has the name of an item.
     last: Option<(isize, Done)>,
+    /// The window to go back to after a click in a notification, and since when.
+    leaving: Option<(HWND, Instant)>,
+    /// What the keys type in each keyboard layout.
+    layouts: retype::Installed,
+    /// Windows tells us when the wheel is turned.
+    watching_wheel: bool,
     next_scan: u32,
     log: Option<File>,
+}
+
+/// Lines get their hint beside them. Words get it above, so that the open line can be read.
+fn place_words(overlay: &Overlay, target: HWND, select: &Select, usual: Place) -> Vec<hints::Spot> {
+    let (words, lines): (Vec<_>, Vec<_>) = select.hints().iter().partition(|h| matches!(h.target, Target::Word(_)));
+    let split = |hints: &[&crate::select::Hint]| -> (Vec<Rect>, Vec<String>) {
+        hints.iter().map(|h| (select.rect(h.target), h.label.clone())).unzip()
+    };
+    let is_empty = |r: &Rect| select.is_free(r);
+    let place = if select.open_line().is_some() || usual == Place::Beside { Place::Above } else { usual };
+    let (mut rects, labels) = split(&words);
+    if let Some(line) = select.open_line() {
+        // At one height, also above words without tall letters.
+        rects.iter_mut().for_each(|r| (r.top, r.bottom) = (line.top, line.bottom));
+    }
+    let mut badges = overlay.place(target, &rects, &labels, place, &is_empty);
+    // Those of the lines next to the open one must not be on its words' hints.
+    let (rects, labels) = split(&lines);
+    let taken = badges.clone();
+    let is_free = |r: &Rect| is_empty(r) && taken.iter().all(|b| b.rect.intersect(r).is_none());
+    badges.extend(overlay.place(target, &rects, &labels, Place::Beside, &is_free));
+    badges
 }
 
 pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
@@ -164,10 +203,14 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         marks: HashMap::new(),
         letters: HashMap::new(),
         last: None,
+        leaving: None,
+        layouts: retype::Installed::default(),
+        watching_wheel: false,
         next_scan: 0,
         log,
     };
     app.reload();
+    app.layouts.get(); // so the first search does not wait for it
     app.log("ready");
     unsafe {
         let mut msg = MSG::default();
@@ -200,6 +243,7 @@ impl App {
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
             WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
             WM_TIMER if msg.wParam.0 == PLAY_TIMER => self.next_step(),
+            WM_TIMER if msg.wParam.0 == RETURN_TIMER => self.go_back(),
             MSG_NOT_FIXED => {
                 self.log("layout: nothing to fix");
                 if let Some(why) = retype::PROBLEMS.get(msg.wParam.0) {
@@ -224,6 +268,7 @@ impl App {
             keyboard::MSG_UNHOOK => self.keyboard.unhook_if_idle(),
             WM_TIMER if msg.wParam.0 == MESSAGE_TIMER => self.hide_message(),
             WM_TIMER if msg.wParam.0 == WATCH_TIMER => self.watch(),
+            WM_INPUT if desktop::is_wheel(msg.lParam) => self.scrolled(),
             tray::MSG_TRAY => self.tray_event(msg.lParam.0 as u32),
             tray::MSG_TRAY_LOST => self.tray.add(),
             MSG_RELOAD => self.reload(),
@@ -402,7 +447,7 @@ impl App {
 
     fn start(&mut self, find: Find) {
         if self.begin(|window, _| Session::new(window)) {
-            self.request(find);
+            self.request(find, false);
         }
     }
 
@@ -474,6 +519,7 @@ impl App {
             return false;
         }
         self.hide_message();
+        self.stop_going_back();
         self.opening = None;
         let target = desktop::active();
         let Ok(window) = window_rect(target) else { return false };
@@ -502,12 +548,21 @@ impl App {
         let mut session = session(window, &self.config);
         let last = self.last.as_ref().filter(|(w, _)| *w == target.0 as isize);
         session.repeat = last.map(|(_, done)| done.clone());
-        session.type_names = self.config.type_names;
+        self.set_up(&mut session, target);
         session.desktops = Desktops::read().count().min(9);
         session.marks = self.existing_marks().into_iter().map(|(letter, _)| letter).collect();
-        self.running = Some(Running { session, target, started: Instant::now(), badges: vec![], behind: vec![] });
+        self.running = Some(Running { session, target, started: Instant::now(), badges: vec![], picture: None, behind: vec![] });
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
         true
+    }
+
+    /// What every session needs to know.
+    fn set_up(&mut self, session: &mut Session, target: HWND) {
+        session.type_names = self.config.type_names;
+        session.browser = is_browser(target);
+        session.select_by = self.config.select_by;
+        session.letters = self.config.letters.clone();
+        session.layouts = self.layouts.get();
     }
 
     fn existing_marks(&self) -> Vec<(char, HWND)> {
@@ -517,11 +572,18 @@ impl App {
         marks
     }
 
-    /// Asks the worker for targets; the session waits meanwhile.
-    fn request(&mut self, find: Find) {
+    /// Asks the worker for targets; the session waits meanwhile. `hidden` means something of ours was
+    /// showing until just now.
+    fn request(&mut self, find: Find, hidden: bool) {
         let Some(r) = &mut self.running else { return };
         r.session.wait_for(self.next_scan + 1);
         r.started = Instant::now();
+        // Taking it needs as long as a frame, so it is done while the scan is under way.
+        let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Words | Find::ScrollAreas);
+        r.picture = needed.then(|| std::thread::spawn(move || {
+            let take = if hidden { Picture::without_hints } else { Picture::take };
+            take(desktop::whole_screen()).ok()
+        }));
         let target = r.target;
         self.send(target, find, None);
     }
@@ -572,10 +634,10 @@ impl App {
             return self.log(&format!("keyboard hook failed: {e}"));
         }
         let mut session = Session::new(o.window);
-        session.type_names = self.config.type_names;
+        self.set_up(&mut session, o.target);
         session.wait_for(scan);
         self.running =
-            Some(Running { session, target: o.target, started: o.started, badges: vec![], behind: o.before });
+            Some(Running { session, target: o.target, started: o.started, badges: vec![], picture: None, behind: o.before });
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
     }
 
@@ -608,7 +670,8 @@ impl App {
             let (known, letters, target) = (&mut self.hint_letters, &self.config.letters, r.target);
             let mut labels = |find, elements: &[Element]| match find {
                 // Text comes and goes, there is nothing to get used to.
-                Find::Text | Find::Words | Find::ScrollAreas => hints::labels(elements.len(), letters),
+                Find::Words => vec![], // it makes its own
+                Find::Text | Find::ScrollAreas => hints::labels(elements.len(), letters),
                 _ => known.assign(&desktop::app_name(target), find, elements, letters),
             };
             let effects = r.session.scanned(scan, find, found.ok(), &mut labels, self.config.scroll_step);
@@ -641,13 +704,22 @@ impl App {
                 self.end();
                 self.message(target, why);
             }
+            Effect::Click(_, at) if self.is_gone(at) => self.apply(Effect::Fail(GONE)),
             Effect::Click(action, at) => {
                 if self.running.as_ref().is_some_and(|r| r.session.several) {
                     return self.click_and_go_on(action, at);
                 }
+                let button = self.running.as_ref().is_some_and(|r| {
+                    let s = &r.session;
+                    s.find() == Find::Notifications && s.elements.iter().any(|e| e.kind == BUTTON && e.rect.center() == at)
+                });
                 self.end();
                 let result = action::click(action, at);
                 self.log(&format!("{action:?} {result:?}"));
+                if button {
+                    self.leaving = Some((target, Instant::now()));
+                    unsafe { SetTimer(Some(self.overlay.hwnd), RETURN_TIMER, RETURN_MS, None) };
+                }
             }
             Effect::OpenMenu(action, at) => self.open_menu(action, at),
             Effect::Drag(from, to) => {
@@ -669,7 +741,7 @@ impl App {
             Effect::ReadText => self.apply(Effect::Scan(Find::Text)),
             Effect::Scan(find) => {
                 self.overlay.hide(); // or our own hints would be read
-                self.request(find);
+                self.request(find, true);
             }
             Effect::ListWindows => self.list_windows(),
             Effect::Window(command) => {
@@ -902,7 +974,23 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.watch(); // the click may have opened another window
         if self.running.as_ref().is_some_and(|r| r.session.several) {
-            self.request(Find::Clickable);
+            self.request(Find::Clickable, true);
+        }
+    }
+
+    /// The wheel was turned, so the hints are no longer where their items are.
+    fn scrolled(&mut self) {
+        let Some(r) = &self.running else { return };
+        if !matches!(r.session.mode, Mode::Hints { .. } | Mode::Select(_)) || r.session.find() == Find::Notifications {
+            return;
+        }
+        if r.session.several {
+            // Again and again while it turns, so new hints come once it stops.
+            self.overlay.hide();
+            unsafe { SetTimer(Some(self.overlay.hwnd), AGAIN_TIMER, AGAIN_MS, None) };
+        } else {
+            self.log("scrolled");
+            self.end();
         }
     }
 
@@ -923,8 +1011,20 @@ impl App {
         let Some(r) = &mut self.running else { return };
         if let Mode::Hints { mode, .. } = &r.session.mode {
             let rects: Vec<_> = r.session.elements.iter().map(|e| e.rect).collect();
-            r.badges = self.overlay.layout(r.target, &rects, mode.labels());
+            r.badges = if r.session.find() == Find::ScrollAreas {
+                self.overlay.place(r.target, &rects, mode.labels(), self.config.hint_place.inside(), &|_| true)
+            } else {
+                let taken = r.picture.take().and_then(|p| p.join().ok()).flatten();
+                // The one of a menu that just opened can't be taken before it is there.
+                let now = || Picture::take(desktop::whole_screen()).ok();
+                let picture = if self.config.hint_place == Place::Beside { taken.or_else(now) } else { None };
+                self.overlay.layout(r.target, &rects, mode.labels(), picture)
+            };
         }
+        if let Mode::Select(select) = &r.session.mode {
+            r.badges = place_words(&self.overlay, r.target, select, self.config.hint_place);
+        }
+        self.watching_wheel = desktop::watch_wheel(self.overlay.hwnd, true).is_ok();
         self.redraw();
     }
 
@@ -965,12 +1065,48 @@ impl App {
         items
     }
 
+    /// Windows shows notifications above all windows, ours too, so their hints are in a list next to them.
+    fn notification_items(&self, s: &Session, target: HWND) -> Vec<Item> {
+        let mut items = match &s.mode {
+            Mode::Hints { names: Some(search), .. } if !search.query().is_empty() => self.found_items(s, search, target),
+            Mode::Search(search) => self.found_items(s, search, target),
+            Mode::Hints { mode, .. } => {
+                let title = match mode.action() {
+                    Action::Click => "Click in the notification",
+                    Action::DoubleClick => "Double-click",
+                    Action::RightClick => "Right-click",
+                    _ => "Drag from one to another",
+                };
+                let open = mode.labels().iter().zip(&s.elements).filter(|(l, _)| l.starts_with(mode.typed()));
+                let mut rows = vec![Row { text: title.into(), dim: true, ..Default::default() }];
+                rows.extend(open.map(|(label, e)| Row {
+                    key: label.clone(),
+                    text: e.name.chars().take(60).collect(),
+                    ..Default::default()
+                }));
+                self.overlay.list(target, rows).into_iter().collect()
+            }
+            _ => vec![],
+        };
+        let near = s.elements.iter().map(|e| e.rect).reduce(|a, b| a.union(&b));
+        let screen = desktop::notifications().first().and_then(|&h| desktop::screen_of(h).ok());
+        if let (Some(near), Some(screen)) = (near, screen) {
+            for item in &mut items {
+                if let Item::Panel { rect, .. } = item {
+                    *rect = arrange::beside((rect.width(), rect.height()), near, screen, scale(target, 8));
+                }
+            }
+        }
+        items
+    }
+
     fn redraw(&mut self) {
         let Some(r) = &self.running else { return };
         let (s, target) = (&r.session, r.target);
         let c = &self.config;
         let items = match &s.mode {
             Mode::Scanning(..) => return,
+            Mode::Hints { .. } | Mode::Search(_) if s.find() == Find::Notifications => self.notification_items(s, target),
             Mode::Hints { mode, names, .. } => {
                 let fill = match mode.action() {
                     Action::Click => c.click_color,
@@ -994,12 +1130,35 @@ impl App {
                 }
                 let open = mode.labels().iter().zip(&r.badges).zip(shown);
                 let open = open.filter(|((l, _), shown)| *shown && l.starts_with(mode.typed()));
-                items.extend(open.map(|((label, &rect), _)| Item::Badge {
-                    rect,
+                items.extend(open.map(|((label, &spot), _)| Item::Badge {
+                    spot,
                     text: label.clone(),
                     typed: mode.typed().len(),
                     fill,
                 }));
+                items
+            }
+            Mode::Select(select) => {
+                let outline = |rect, thick| Item::Outline { rect, color: c.outline_color, thick };
+                let mut items: Vec<_> = select.open_line().map(|r| outline(r, false)).into_iter().collect();
+                items.extend(select.matches().map(|r| outline(r, false)));
+                items.extend(select.from().map(|r| outline(r, true)));
+                // The hints are drawn over it, and it keeps off the line that is being read.
+                if let Some(Ok(mut help)) = select.help().map(|h| self.overlay.line(target, &h)) {
+                    if let (Item::Panel { rect, .. }, Some(line)) = (&mut help, select.open_line()) {
+                        let gap = 2 * line.height();
+                        let busy = Rect::new(line.left, line.top - gap, line.right, line.bottom + gap);
+                        if rect.intersect(&busy).is_some() {
+                            let height = rect.height();
+                            let top = if busy.top - height > desktop::whole_screen().top { busy.top - height } else { busy.bottom };
+                            (rect.top, rect.bottom) = (top, top + height);
+                        }
+                    }
+                    items.push(help);
+                }
+                let typed = select.typed();
+                let open = select.hints().iter().zip(&r.badges).filter(|(h, _)| h.label.starts_with(typed));
+                items.extend(open.map(|(h, &spot)| Item::Badge { spot, text: h.label.clone(), typed: typed.len(), fill: c.click_color }));
                 items
             }
             Mode::Grid(grid) => {
@@ -1013,7 +1172,7 @@ impl App {
                 items.push(Item::Outline { rect: grid.area(), color: c.outline_color, thick: true });
                 let labels = grid::KEYS.map(String::from);
                 let badges = self.overlay.centered(target, &cells, &labels).unwrap_or_default();
-                let badge = |(rect, text)| Item::Badge { rect, text, typed: 0, fill: c.click_color };
+                let badge = |(spot, text)| Item::Badge { spot, text, typed: 0, fill: c.click_color };
                 items.extend(badges.into_iter().zip(labels).map(badge));
                 // It could cover the place that is looked for.
                 if grid.is_whole() {
@@ -1030,8 +1189,9 @@ impl App {
                     let rects: Vec<_> = s.elements.iter().map(|e| e.rect).take(9).collect();
                     items.extend(rects.iter().map(|&rect| outline(rect, false)));
                     let numbers: Vec<_> = (1..=rects.len()).map(|n| n.to_string()).collect();
-                    let badges = self.overlay.layout(target, &rects, &numbers).into_iter().zip(numbers);
-                    items.extend(badges.map(|(rect, text)| Item::Badge { rect, text, typed: 0, fill: c.click_color }));
+                    let badges = self.overlay.place(target, &rects, &numbers, c.hint_place.inside(), &|_| true);
+                    let badges = badges.into_iter().zip(numbers);
+                    items.extend(badges.map(|(spot, text)| Item::Badge { spot, text, typed: 0, fill: c.click_color }));
                 }
                 items.push(outline(s.scroll_area(*area), true));
                 items.extend(self.overlay.line(target, if many { scroll::HELP_MANY } else { scroll::HELP }));
@@ -1122,6 +1282,32 @@ impl App {
         }
     }
 
+    /// True if these are hints for a notification and it is no longer there. They close by themselves,
+    /// and a click would reach whatever is behind.
+    fn is_gone(&self, at: (i32, i32)) -> bool {
+        let of_notification = self.running.as_ref().is_some_and(|r| r.session.find() == Find::Notifications);
+        of_notification && !desktop::notifications().iter().any(|&h| desktop::is_on_top(h, at))
+    }
+
+    /// A button of a notification leaves the taskbar with the focus. Gives it back to the window the
+    /// user was in, unless the button opened something.
+    fn go_back(&mut self) {
+        let Some((window, since)) = self.leaving else { return self.stop_going_back() };
+        if since.elapsed() < RETURN_TIMEOUT && !desktop::notifications().is_empty() {
+            return; // it may have a text to type or a menu
+        }
+        self.stop_going_back();
+        if desktop::notifications().is_empty() && desktop::is_nothing_active() && desktop::exists(window) {
+            let result = desktop::focus(window);
+            self.log(&format!("back to the window {result:?}"));
+        }
+    }
+
+    fn stop_going_back(&mut self) {
+        self.leaving = None;
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), RETURN_TIMER) };
+    }
+
     /// Drops the hints when the user switches windows or a scan hangs.
     fn watch(&mut self) {
         let Some(r) = &self.running else { return };
@@ -1132,6 +1318,11 @@ impl App {
             self.end();
         } else if stuck {
             self.apply(Effect::Fail("This window is not responding"));
+        } else if !matches!(r.session.mode, Mode::Scanning(_))
+            && r.session.find() == Find::Notifications
+            && desktop::notifications().is_empty()
+        {
+            self.apply(Effect::Fail(GONE));
         }
     }
 
@@ -1140,6 +1331,9 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;
         self.opening = None;
+        if std::mem::take(&mut self.watching_wheel) {
+            self.report("wheel", desktop::watch_wheel(self.overlay.hwnd, false));
+        }
         self.overlay.hide();
         self.keyboard.release();
         if self.hint_letters.changed {

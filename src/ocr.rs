@@ -1,12 +1,11 @@
 //! Finds text on the screen with the OCR built into Windows. Works offline.
 
 use crate::model::{Element, Rect};
-use windows::core::{Error, Result};
+use crate::picture::Picture;
+use windows::core::Result;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
-use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::*;
 
 /// Phrases, or every word on its own.
 pub fn read(area: Rect, single_words: bool) -> Result<Vec<Element>> {
@@ -19,7 +18,7 @@ pub fn read(area: Rect, single_words: bool) -> Result<Vec<Element>> {
         area.bottom.min(area.top + limit),
     );
     let writer = DataWriter::new()?;
-    writer.WriteBytes(&capture(area)?)?;
+    writer.WriteBytes(&Picture::without_hints(area)?.pixels)?;
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
         &writer.DetachBuffer()?,
         BitmapPixelFormat::Bgra8,
@@ -57,43 +56,6 @@ fn group(words: Vec<(Rect, String)>) -> Vec<Element> {
         }
     }
     out
-}
-
-/// The pixels of a screen area, 4 bytes each, top row first.
-fn capture(area: Rect) -> Result<Vec<u8>> {
-    let (w, h) = (area.width(), area.height());
-    let mut pixels = vec![0u8; (w * h * 4) as usize];
-    unsafe {
-        // The hints were just hidden; wait until they are really gone from the screen.
-        let _ = DwmFlush();
-        let _ = DwmFlush();
-        let screen = GetDC(None);
-        let dc = CreateCompatibleDC(Some(screen));
-        let bitmap = CreateCompatibleBitmap(screen, w, h);
-        let old = SelectObject(dc, bitmap.into());
-        let copied = BitBlt(dc, 0, 0, w, h, Some(screen), area.left, area.top, SRCCOPY);
-        SelectObject(dc, old);
-        let mut info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let rows = GetDIBits(dc, bitmap, 0, h as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(dc);
-        ReleaseDC(None, screen);
-        copied?;
-        if rows == 0 {
-            return Err(Error::from_thread());
-        }
-    }
-    Ok(pixels)
 }
 
 #[cfg(test)]

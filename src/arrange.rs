@@ -84,9 +84,37 @@ pub fn with_border(wanted: Rect, full: Rect, visible: Rect) -> Rect {
     )
 }
 
+/// Puts something of this size next to `near` without covering it: above it, or else below, or at its left.
+pub fn beside(size: (i32, i32), near: Rect, screen: Rect, gap: i32) -> Rect {
+    let (w, h) = size;
+    let above = near.top - gap - h;
+    let below = near.bottom + gap;
+    let (left, top) = if above >= screen.top {
+        (near.right - w, above)
+    } else if below + h <= screen.bottom {
+        (near.right - w, below)
+    } else {
+        (near.left - gap - w, screen.bottom - h)
+    };
+    let left = left.min(screen.right - w).max(screen.left);
+    let top = top.max(screen.top);
+    Rect::new(left, top, left + w, top + h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_does_not_cover_what_it_is_for() {
+        let screen = Rect::new(0, 0, 1000, 800);
+        let low = Rect::new(600, 600, 980, 780);
+        assert_eq!(beside((300, 200), low, screen, 10), Rect::new(680, 390, 980, 590));
+        let high = Rect::new(600, 20, 980, 200);
+        assert_eq!(beside((300, 200), high, screen, 10), Rect::new(680, 210, 980, 410));
+        let tall = Rect::new(600, 20, 980, 780);
+        assert_eq!(beside((300, 200), tall, screen, 10), Rect::new(290, 600, 590, 800));
+    }
 
     #[test]
     fn the_closest_window_on_that_side_wins() {
