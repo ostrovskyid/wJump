@@ -5,6 +5,7 @@ use crate::model::{clear_middles, dedup, Element, Find, Found, MenuItem, Run};
 use crate::opened::{self, Change};
 use crate::scanner::{window_rect, Scanner};
 use crate::{desktop, menus, ocr};
+use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::Result;
@@ -134,7 +135,17 @@ fn helper(done: Sender<Extra>) -> Sender<(u32, usize, isize)> {
     let (jobs, work) = channel::<(u32, usize, isize)>();
     std::thread::spawn(move || {
         let Ok(mut scanner) = new_scanner() else { return };
-        while let Ok((session, order, hwnd)) = work.recv() {
+        let mut waiting = VecDeque::new();
+        loop {
+            if waiting.is_empty() {
+                let Ok(job) = work.recv() else { return };
+                waiting.push_back(job);
+            }
+            // Only the newest request matters, and the windows of older ones can be slow.
+            waiting.extend(work.try_iter());
+            let newest = waiting.back().map(|j| j.0);
+            waiting.retain(|j| Some(j.0) == newest);
+            let Some((session, order, hwnd)) = waiting.pop_front() else { continue };
             let elements = scanner.scan(HWND(hwnd as _)).unwrap_or_default();
             if done.send(Extra { session, order, hwnd, elements }).is_err() {
                 return;

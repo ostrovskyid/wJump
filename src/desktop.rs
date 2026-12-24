@@ -148,7 +148,7 @@ pub fn take_along(hwnd: HWND, to: To) -> Result<Option<&'static str>> {
 }
 
 fn is_shell(hwnd: HWND) -> bool {
-    hwnd == unsafe { GetShellWindow() } || matches!(class_name(hwnd).as_str(), "WorkerW" | "Shell_TrayWnd")
+    hwnd == unsafe { GetShellWindow() } || matches!(class_name(hwnd).as_str(), "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 }
 
 /// True if nothing the user works with has the focus, only the taskbar and the like.
@@ -263,7 +263,6 @@ fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
     Ok(None)
 }
 
-/// The usable part of the screen a window is on.
 /// Tells `window` with `WM_INPUT` what the mouse does, also outside of it. Only used while hints show.
 pub fn watch_wheel(window: HWND, on: bool) -> Result<()> {
     let (flags, window) = if on { (RIDEV_INPUTSINK, window) } else { (RIDEV_REMOVE, HWND::default()) };
@@ -290,6 +289,7 @@ pub fn whole_screen() -> Rect {
     Rect::new(x, y, x + w, y + h)
 }
 
+/// The usable part of the screen a window is on.
 pub fn screen_of(hwnd: HWND) -> Result<Rect> {
     work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
 }

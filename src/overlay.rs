@@ -13,7 +13,7 @@ use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASS: PCWSTR = w!("wJumpOverlay");
@@ -64,8 +64,13 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
+/// Sizes are for a screen at 100%. This asks about the screen, because old programs that Windows
+/// enlarges itself always say 100%.
 pub fn scale(target: HWND, v: i32) -> i32 {
-    v * unsafe { GetDpiForWindow(target) }.max(96) as i32 / 96
+    let (mut x, mut y) = (0, 0);
+    let screen = unsafe { MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST) };
+    let _ = unsafe { GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    v * x.max(96) as i32 / 96
 }
 
 impl Overlay {
@@ -140,9 +145,10 @@ impl Overlay {
             let round = s.look.hint_corners / 2;
             let measure = |font: HFONT, sides: i32, ends: i32| {
                 let old = SelectObject(dc, font.into());
+                let (sides, ends) = (scale(target, sides), scale(target, ends));
                 let size = |t: &String| {
                     let size = text_size(dc, &wide(t));
-                    (size.cx + scale(target, sides), size.cy + scale(target, ends))
+                    (size.cx + sides, size.cy + ends)
                 };
                 let sizes: Vec<_> = texts.iter().map(size).collect();
                 SelectObject(dc, old);

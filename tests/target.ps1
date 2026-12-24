@@ -48,8 +48,9 @@ if ($Painted) {
     $form.add_MouseDown({ Note "painted:$($_.X -gt 60 -and $_.Y -gt 100 -and $_.Y -lt 260)" })
 } elseif ($Words) {
     $form.FormBorderStyle = 'None'
+    $form.Width = 900 # a box that is too narrow for its text can show either end of it
     $form.BackColor = 'White'
-    $form.Controls.Add([Windows.Forms.TextBox]@{ Text = 'first second third fourth'; Left = 20; Top = 100; Width = 380; BorderStyle = 'None'; Font = [Drawing.Font]::new('Segoe UI', 20) })
+    $form.Controls.Add([Windows.Forms.TextBox]@{ Text = 'first second third fourth'; Left = 20; Top = 100; Width = 860; BorderStyle = 'None'; Font = [Drawing.Font]::new('Segoe UI', 20) })
 } elseif ($Page) {
     $form.FormBorderStyle = 'None'; $form.BackColor = 'White'; $form.Width = 700; $form.Height = 420
     $lines = 'Alpha brown clock delta', 'eagle frost green house', '', 'Island jungle kettle', 'lemon mango north'

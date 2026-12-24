@@ -284,6 +284,7 @@ impl Config {
         let mut problems = Vec::new();
         // The app whose rules are being read, and a copy to try them on.
         let mut section: Option<(AppRules, Self)> = None;
+        let mut named = Vec::new();
         for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -321,8 +322,9 @@ impl Config {
                 problems.push(format!("sequence: two of them have the key {key}"));
                 continue;
             }
-            if let Err(why) = c.set(name, value) {
-                problems.push(format!("{name}: {why}"));
+            match c.set(name, value) {
+                Ok(()) => named.push(name),
+                Err(why) => problems.push(format!("{name}: {why}")),
             }
         }
         c.apps.extend(section.map(|s| s.0));
@@ -345,6 +347,10 @@ impl Config {
             problems.push(format!("layer: CapsLock is already part of the hotkey {k}"));
             c.layer = false;
         }
+        let own: Vec<_> = c.sequences.iter().map(|s| s.key).collect();
+        for (info, old, new) in c.keys.make_room(&named, &own) {
+            problems.push(format!("\"{}\" has the key {new} now, because {old} was already in use", info.label));
+        }
         if let Some((a, b)) = c.keys.clash() {
             problems.push(format!("\"{}\" and \"{}\" have the same key", a.label, b.label));
             c.keys = Keys::default();
@@ -353,6 +359,14 @@ impl Config {
             problems.push(format!("sequence: \"{}\" and \"{label}\" have the same key", s.name));
         }
         c.drop_clashing_sequences();
+        let mut apps: Vec<_> = c.apps.iter().map(|a| a.app.as_str()).collect();
+        apps.sort();
+        apps.dedup();
+        for app in apps {
+            if let Some((a, b)) = c.with_rules(app).keys.clash() {
+                problems.push(format!("[{app}] \"{}\" and \"{}\" have the same key", a.label, b.label));
+            }
+        }
         (c, problems)
     }
 
@@ -368,12 +382,17 @@ impl Config {
         }
     }
 
-    /// The settings to use in an app.
-    pub fn for_app(&self, app: &str) -> Self {
+    fn with_rules(&self, app: &str) -> Self {
         let mut c = self.clone();
         for (name, value) in self.apps.iter().filter(|a| a.app == app).flat_map(|a| &a.lines) {
             let _ = c.set(name, value);
         }
+        c
+    }
+
+    /// The settings to use in an app.
+    pub fn for_app(&self, app: &str) -> Self {
+        let mut c = self.with_rules(app);
         if c.keys.clash().is_some() {
             c.keys = self.keys.clone();
         }
@@ -568,8 +587,42 @@ mod tests {
         let (c, problems) = Config::parse("leader = alt+space\nkey_hints = e\nkey_snap_left = z");
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
-        let (c, problems) = Config::parse("key_hints = p\nleader = ctrl+;");
+        let (c, problems) = Config::parse("key_hints = p\nkey_palette = p\nleader = ctrl+;");
         assert_eq!((c.keys, c.leader, problems.len()), (Keys::default(), None, 2));
+    }
+
+    /// As after an update, when the file knows nothing of a new command.
+    #[test]
+    fn a_new_command_does_not_take_a_key_in_use() {
+        use crate::commands::Command;
+        let (c, problems) = Config::parse("key_hover = n\nkey_hints = e");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(c.keys.find(Group::Main, 'n'), Some(Command::Hover));
+        assert_eq!(c.keys.find(Group::Main, 'e'), Some(Command::Hints));
+        assert_eq!(c.keys.find(Group::Main, 'a'), Some(Command::Notifications));
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        let (c, problems) = Config::parse("sequence = n | Note | ctrl+n");
+        assert_eq!((c.sequences.len(), problems.len()), (1, 1), "{problems:?}");
+        assert_eq!(c.keys.find(Group::Main, 'a'), Some(Command::Notifications));
+        assert_eq!(c.keys.find(Group::Desktops, 'n'), Some(Command::AddDesktop), "another list");
+    }
+
+    #[test]
+    fn a_doubled_key_in_the_rules_of_an_app_is_reported() {
+        let (_, problems) = Config::parse("[code]\nkey_hints = p\nkey_scroll = e");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("[code] "));
+        assert!(Config::parse("[code]\nkey_hints = p\nkey_palette = f").1.is_empty(), "swapping is fine");
+    }
+
+    /// A setting that is missing in the page would be lost with every save.
+    #[test]
+    fn the_settings_page_knows_every_setting() {
+        let page = include_str!("settings.html");
+        let text = Config::default().to_string();
+        for name in text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(" =")).map(|l| l.0) {
+            assert!(page.contains(&format!("'{name}'")), "{name} is missing in settings.html");
+        }
     }
 
     #[test]
@@ -582,8 +635,9 @@ mod tests {
         assert_eq!(names(&c), ["Note", "Undo"]);
         assert_eq!(names(&c.for_app("code")), ["Undo twice"], "N is a command there");
         let (c, problems) = Config::parse("sequence = f | A | enter\nsequence = N | B | tab\nsequence = N | C | esc\nsequence = x | D | hop");
-        assert_eq!((names(&c), problems.len()), (vec!["B".to_string()], 3), "{problems:?}");
-        assert!(problems.iter().all(|p| p.starts_with("sequence: ")));
+        assert_eq!((names(&c).join(" "), problems.len()), ("A B".into(), 3), "{problems:?}");
+        let about_sequences = problems.iter().filter(|p| p.starts_with("sequence: ")).count();
+        assert_eq!(about_sequences, 2, "the other one is about the command that made room");
     }
 
     #[test]

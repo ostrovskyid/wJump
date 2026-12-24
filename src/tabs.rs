@@ -50,7 +50,8 @@ impl Tabs {
 fn run(work: Receiver<Job>, done: Sender<(u32, Vec<MenuItem>)>, ui_thread: u32) {
     let mut reader = None;
     let mut known: Vec<IUIAutomationElement> = vec![];
-    while let Ok(job) = work.recv() {
+    let mut next = None;
+    while let Some(job) = next.take().or_else(|| work.recv().ok()) {
         // Started when first needed: many people never search for tabs.
         if reader.is_none() {
             reader = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().and_then(|_| Reader::new()).ok();
@@ -60,6 +61,11 @@ fn run(work: Receiver<Job>, done: Sender<(u32, Vec<MenuItem>)>, ui_thread: u32) 
             Job::Find { session, target } => {
                 known.clear();
                 for hwnd in browser_windows(HWND(target as _)) {
+                    // Choosing a tab, or a new search, doesn't wait for the windows that are left.
+                    next = work.try_recv().ok();
+                    if next.is_some() {
+                        break;
+                    }
                     // A window that is closing or hanging must not cost the others.
                     let Ok(tabs) = reader.tabs(hwnd) else { continue };
                     let app = desktop::app_name(hwnd);

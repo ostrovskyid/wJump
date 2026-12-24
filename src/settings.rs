@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
-use windows::core::{w, Error, Result, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, Error, Interface, Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::CreateSolidBrush;
@@ -21,6 +21,7 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+const READ_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
 const CLASS: PCWSTR = w!("wJumpSettings");
 const PAGE: &str = include_str!("settings.html");
 /// Page messages are handled from the message loop: dialogs must not open inside the callback.
@@ -167,6 +168,8 @@ fn create_view(hwnd: HWND) -> webview2_com::Result<(ICoreWebView2Controller, ICo
         options.SetAreDevToolsEnabled(false)?;
         options.SetIsStatusBarEnabled(false)?;
         options.SetIsZoomControlEnabled(false)?;
+        // F5 would drop unsaved changes without asking.
+        options.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(false)?;
         let on_message = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let mut text = PWSTR::null();
@@ -245,11 +248,21 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
     let path = STATE.with_borrow(|s| s.as_ref().map(|s| s.path.clone())).unwrap_or_default();
     match kind {
         "ready" => {
-            let (config, problems) = files::load(&path);
+            // Another program may have it open for a moment.
+            let read = (0..10).find_map(|_| files::read(&path).inspect_err(|_| std::thread::sleep(READ_AGAIN)).ok());
+            let Some((config, problems)) = read.or_else(|| files::read(&path).ok()) else {
+                // Showing the defaults would mean that the next save replaces everything with them.
+                let text = format!("The settings can't be read now. Another program may be using this file:\n\n{}", path.display());
+                unsafe {
+                    MessageBoxW(Some(hwnd), &HSTRING::from(text), w!("wJump settings"), MB_ICONWARNING);
+                    let _ = DestroyWindow(hwnd);
+                }
+                return;
+            };
             reply("defaults", &Config::default().to_string());
             reply("load", &config.to_string());
             if !problems.is_empty() {
-                reply("bad", &format!("Ignored in your settings file:\n{}", problems.join("\n")));
+                reply("bad", &format!("Please check your settings:\n{}", problems.join("\n")));
             }
         }
         "dirty" => STATE.with_borrow_mut(|s| {

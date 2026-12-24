@@ -159,6 +159,26 @@ impl Keys {
         })
     }
 
+    /// Gives commands whose key the user never chose another one, where a chosen key or one in `taken`
+    /// (of the main list) is the same. New commands come with a key that may be in use already.
+    /// Returns what was moved: the command, its usual key and the new one.
+    pub fn make_room(&mut self, chosen: &[&str], taken: &[char]) -> Vec<(&'static Info, char, char)> {
+        let mut moved = vec![];
+        for (at, info) in COMMANDS.iter().enumerate().filter(|(_, i)| !chosen.contains(&i.setting)) {
+            let old = self.0[at];
+            let own = |k: char| info.group == Group::Main && taken.contains(&k);
+            if !own(old) && !self.group(info.group).any(|(i, k)| k == old && chosen.contains(&i.setting)) {
+                continue;
+            }
+            let free = |k: &char| !own(*k) && self.find(info.group, *k).is_none();
+            if let Some(new) = ('a'..='z').chain('A'..='Z').find(free) {
+                self.0[at] = new;
+                moved.push((info, old, new));
+            }
+        }
+        moved
+    }
+
     /// Two commands that can't be told apart, if any.
     pub fn clash(&self) -> Option<(&'static Info, &'static Info)> {
         let all: Vec<_> = self.iter().collect();

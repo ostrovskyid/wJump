@@ -75,9 +75,9 @@ fn plain(c: char) -> char {
 }
 
 fn start_of(word: &str) -> String {
-    // "(the" is typed as "the".
-    let named = word.trim_start_matches(|c: char| !c.is_alphanumeric());
-    if named.is_empty() { word } else { named }.chars().take(2).map(plain).collect()
+    // "(the" is typed as "the", "I'm" as "im" and "a," as "a".
+    let letters: String = word.chars().filter(|c| c.is_alphanumeric()).take(2).map(plain).collect();
+    if letters.is_empty() { word.chars().take(2).map(plain).collect() } else { letters }
 }
 
 /// Words next to each other. A wide gap starts a new line, as between columns.
@@ -392,6 +392,12 @@ mod tests {
         let lines: Vec<_> = s.lines.iter().map(|l| l.words.clone()).collect();
         assert_eq!(lines, [0..4, 4..6, 6..9, 9..11, 11..14]);
         assert_eq!(s.hints.len(), 5);
+    }
+
+    #[test]
+    fn signs_are_not_letters_of_a_word() {
+        let starts = ["(the", "I'm", "C,", "a.", "l0ng", "--"].map(start_of);
+        assert_eq!(starts, ["th", "im", "c", "a", "io", "--"]);
     }
 
     #[test]

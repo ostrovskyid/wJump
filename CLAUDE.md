@@ -163,5 +163,10 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Hint placement:** badges are placed for all hints of a step, then filtered by what is typed, so they stay put.
 - **Selecting text:** words keep their letters when the hints of the lines come back for the last word.
 - **Wheel:** Windows reports the mouse to us (`watch_wheel`) only while hints show. Every mouse move wakes wJump then.
+  A new mode that shows places on the screen belongs into `sticks_to_places` in `session.rs`.
+- **Waiting before OCR** (`Picture::without_hints`) is also needed when no hints were showing: a message can have been.
+- **Held Shift:** ask `SHIFT` in `keyboard.rs`, not Windows. It forgets Shift once we sent it up for a click or the wheel.
+- **Keys typed ahead** stay in `Mode::Scanning` until the next hints. `wait_for` must not drop them.
+- **Key of a new command:** the user may have that key in use. `make_room` then moves the new command, never theirs.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding
   another.

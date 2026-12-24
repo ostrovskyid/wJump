@@ -303,10 +303,28 @@ impl Session {
         Effect::Redraw
     }
 
+    /// Keys that were typed while already waiting are kept.
     pub fn wait_for(&mut self, scan: u32) {
         self.scan = scan;
         self.early.clear();
-        self.mode = Mode::Scanning(vec![]);
+        if !matches!(self.mode, Mode::Scanning(_)) {
+            self.mode = Mode::Scanning(vec![]);
+        }
+    }
+
+    /// True if something is showing at places that are wrong once the window scrolls, or is about to.
+    pub fn sticks_to_places(&self) -> bool {
+        let mode = match &self.mode {
+            Mode::Help(before) => before,
+            mode => mode,
+        };
+        self.find != Find::Notifications
+            && match mode {
+                Mode::Hints { .. } | Mode::Select(_) => true,
+                Mode::Search(_) => !self.elements.is_empty(),
+                Mode::Scanning(_) => self.several,
+                _ => false,
+            }
     }
 
     /// Adds tabs to the search they were looked up for. Nobody waits for them.
@@ -341,15 +359,26 @@ impl Session {
         if scan != self.scan {
             return vec![];
         }
-        let pending = std::mem::take(pending);
+        let mut pending = std::mem::take(pending).into_iter();
         let mut effects = vec![self.show(find, found, labels)];
-        for press in pending {
-            if effects.last().is_some_and(Effect::is_final) {
-                break;
+        loop {
+            // After these there are new hints, and the other keys are for them.
+            let goes_on = match effects.last() {
+                Some(Effect::Click(..)) => self.several,
+                Some(Effect::Scan(_) | Effect::ReadText) => true,
+                _ => false,
+            };
+            if goes_on || effects.last().is_some_and(Effect::is_final) {
+                // Nobody would see the hints, so drawing them only costs time.
+                effects.retain(|e| !matches!(e, Effect::PlaceHints | Effect::Redraw));
+                if goes_on {
+                    self.mode = Mode::Scanning(pending.collect());
+                }
+                return effects;
             }
+            let Some(press) = pending.next() else { return effects };
             effects.extend(self.key(press, step));
         }
-        effects
     }
 
     fn show(&mut self, find: Find, found: Option<Found>, labels: Labels) -> Effect {
@@ -897,7 +926,46 @@ mod tests {
         let mut s = waiting();
         assert!(keys(&mut s, "sa").is_empty());
         let effects = s.scanned(1, Find::Clickable, Some(found(&["One", "Two"], &[])), &mut labels, STEP);
-        assert_eq!(effects, [PlaceHints, Click(Action::Click, (110, 10))], "the second key must not act");
+        assert_eq!(effects, [Click(Action::Click, (110, 10))], "no hints are drawn, and the second key must not act");
+    }
+
+    #[test]
+    fn keys_typed_ahead_are_kept_for_the_next_hints() {
+        let two = || Some(found(&["One", "Two"], &[]));
+        let mut s = waiting();
+        s.several = true;
+        keys(&mut s, "sa");
+        assert_eq!(s.scanned(1, Find::Clickable, two(), &mut labels, STEP), [Click(Action::Click, (110, 10))]);
+        s.wait_for(0); // the pause after a click
+        keys(&mut s, "s");
+        s.wait_for(2);
+        assert_eq!(s.scanned(2, Find::Clickable, two(), &mut labels, STEP), [Click(Action::Click, (10, 10))]);
+        s.wait_for(3);
+        assert_eq!(s.scanned(3, Find::Clickable, two(), &mut labels, STEP), [Click(Action::Click, (110, 10))]);
+        // The letter is for a hint on the text, not for one of those Space replaces.
+        let mut s = waiting();
+        keys(&mut s, " s");
+        assert_eq!(s.scanned(1, Find::Clickable, two(), &mut labels, STEP), [ReadText]);
+        s.wait_for(2);
+        assert_eq!(s.scanned(2, Find::Text, two(), &mut labels, STEP), [Click(Action::Click, (110, 10))]);
+    }
+
+    #[test]
+    fn scrolling_matters_to_all_that_shows_places() {
+        let after = |typed: &str| {
+            let mut s = clickable(&["One", "Two"], &[]);
+            keys(&mut s, typed);
+            s
+        };
+        assert!(after("").sticks_to_places());
+        assert!(after("/on").sticks_to_places());
+        let mut s = after("");
+        s.key(Press { mods: Mods { shift: true, ctrl: false }, ..press('/') }, STEP);
+        assert!(matches!(s.mode, Mode::Help(_)) && s.sticks_to_places());
+        assert!(!waiting().sticks_to_places());
+        assert!(!showing(Find::Palette, found(&[], &[("Window", 1)])).0.sticks_to_places());
+        assert!(!showing(Find::Notifications, found(&["Snooze"], &[])).0.sticks_to_places());
+        assert!(!showing(Find::ScrollAreas, found(&["List"], &[])).0.sticks_to_places());
     }
 
     #[test]

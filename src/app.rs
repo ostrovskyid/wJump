@@ -56,6 +56,8 @@ const MESSAGE_MS: u32 = 1500;
 const PAUSE_TIMER: usize = 3;
 const PAUSE_CHECK_MS: u32 = 500;
 const AGAIN_TIMER: usize = 4;
+/// Hints are never further from their item than this.
+const NEAR: i32 = 100;
 /// Time for a window to react to a click before its hints are shown again.
 const AGAIN_MS: u32 = 200;
 
@@ -246,7 +248,9 @@ impl App {
             WM_TIMER if msg.wParam.0 == RETURN_TIMER => self.go_back(),
             MSG_NOT_FIXED => {
                 self.log("layout: nothing to fix");
-                if let Some(why) = retype::PROBLEMS.get(msg.wParam.0) {
+                // It comes up to a second later, and must not replace hints that are showing by then.
+                let why = retype::PROBLEMS.get(msg.wParam.0).filter(|_| self.running.is_none());
+                if let Some(why) = why {
                     self.message(desktop::active(), why);
                 }
             }
@@ -307,7 +311,7 @@ impl App {
         self.layer = None; // its keys may be different now
         self.take_hotkeys();
         if !problems.is_empty() {
-            alert(&format!("Some settings were ignored:\n\n{}", problems.join("\n")));
+            alert(&format!("Please check your settings:\n\n{}", problems.join("\n")));
         }
     }
 
@@ -686,6 +690,10 @@ impl App {
                     ));
                 }
             }
+            // A search can start without hints.
+            if self.running.as_ref().is_some_and(|r| r.session.sticks_to_places()) {
+                self.watch_wheel();
+            }
         }
     }
 
@@ -980,12 +988,11 @@ impl App {
 
     /// The wheel was turned, so the hints are no longer where their items are.
     fn scrolled(&mut self) {
-        let Some(r) = &self.running else { return };
-        if !matches!(r.session.mode, Mode::Hints { .. } | Mode::Select(_)) || r.session.find() == Find::Notifications {
-            return;
-        }
+        let Some(r) = self.running.as_mut().filter(|r| r.session.sticks_to_places()) else { return };
         if r.session.several {
-            // Again and again while it turns, so new hints come once it stops.
+            // Again and again while it turns, so new hints come once it stops. A scan under way is too old.
+            r.session.wait_for(0);
+            r.started = Instant::now();
             self.overlay.hide();
             unsafe { SetTimer(Some(self.overlay.hwnd), AGAIN_TIMER, AGAIN_MS, None) };
         } else {
@@ -1016,7 +1023,13 @@ impl App {
             } else {
                 let taken = r.picture.take().and_then(|p| p.join().ok()).flatten();
                 // The one of a menu that just opened can't be taken before it is there.
-                let now = || Picture::take(desktop::whole_screen()).ok();
+                let near = || {
+                    let around = scale(r.target, NEAR);
+                    let all = rects.iter().copied().reduce(|a, b| a.union(&b))?;
+                    let all = Rect::new(all.left - around, all.top - around, all.right + around, all.bottom + around);
+                    all.intersect(&desktop::whole_screen())
+                };
+                let now = || Picture::take(near()?).ok();
                 let picture = if self.config.hint_place == Place::Beside { taken.or_else(now) } else { None };
                 self.overlay.layout(r.target, &rects, mode.labels(), picture)
             };
@@ -1024,8 +1037,12 @@ impl App {
         if let Mode::Select(select) = &r.session.mode {
             r.badges = place_words(&self.overlay, r.target, select, self.config.hint_place);
         }
-        self.watching_wheel = desktop::watch_wheel(self.overlay.hwnd, true).is_ok();
+        self.watch_wheel();
         self.redraw();
+    }
+
+    fn watch_wheel(&mut self) {
+        self.watching_wheel = self.watching_wheel || desktop::watch_wheel(self.overlay.hwnd, true).is_ok();
     }
 
     /// The matches of a search: outlines on the screen, and the list with what is typed.

@@ -28,6 +28,15 @@ static SWALLOWED: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 /// takes the next press for auto-repeat, and a hotkey would work only once.
 static HELD: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 
+/// When a swallowed key last sent anything, in ms.
+static SEEN: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
+/// Longer than any wait for the auto-repeat. A swallowed key that comes down after this was up
+/// meanwhile, but Windows didn't say so: a window that runs as administrator had the focus.
+const LOST_MS: u32 = 1200;
+/// Left and right Shift as the user holds them. Windows forgets them when we send "Shift up" before a
+/// click or the wheel, and a held key doesn't repeat once another one was pressed.
+static SHIFT: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+
 #[derive(Default)]
 pub struct Keyboard {
     hook: Option<HHOOK>,
@@ -38,6 +47,8 @@ impl Keyboard {
     pub fn capture(&mut self, hotkeys: &[u16]) -> Result<()> {
         THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
         CTRL_ARMED.store(!is_down(VK_CONTROL), Relaxed);
+        SHIFT[0].store(is_down(VK_LSHIFT), Relaxed);
+        SHIFT[1].store(is_down(VK_RSHIFT), Relaxed);
         // Their auto-repeat must not count as pressing them again. Noted before the hook is there,
         // because Windows may call it for a key going up while it is still being installed.
         // A key going up just before that is missed; `swallow` notices when it is pressed again.
@@ -104,15 +115,22 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         let was_down = is_down(vk);
         // After the hints, keys we send are for the app, also while the user still holds the same key.
         // While hints show they are for the hints: Esc and arrows of the CapsLock layer.
-        let for_app = kb.dwExtraInfo == OURS && !CAPTURING.load(Relaxed);
-        if !for_app && !layer_hook::claims(kb) && swallow(vk, up, kb.flags.contains(LLKHF_ALTDOWN), was_down) {
-            return LRESULT(1);
+        let ours = kb.dwExtraInfo == OURS;
+        let for_app = ours && !CAPTURING.load(Relaxed);
+        if !for_app && !layer_hook::claims(kb) {
+            if !ours && matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT) {
+                SHIFT[(vk == VK_RSHIFT) as usize].store(!up, Relaxed);
+            }
+            let shift = if ours { is_down(VK_SHIFT) } else { SHIFT.iter().any(|s| s.load(Relaxed)) };
+            if swallow(vk, up, kb.flags.contains(LLKHF_ALTDOWN), shift, was_down, kb.time) {
+                return LRESULT(1);
+            }
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, was_down: bool) -> bool {
+fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, shift: bool, was_down: bool, time: u32) -> bool {
     match vk {
         VK_CONTROL | VK_LCONTROL | VK_RCONTROL => {
             if up {
@@ -135,7 +153,12 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, was_down: bool) -> bool {
         }
         return ours;
     }
+    let last = SEEN[vk.0 as usize].swap(time, Relaxed);
+    let lost = time.wrapping_sub(last) > LOST_MS && slot.swap(false, Relaxed);
     if !CAPTURING.load(Relaxed) {
+        if lost && !any_swallowed() {
+            post(MSG_UNHOOK, 0, 0);
+        }
         return slot.load(Relaxed); // auto-repeat of a key we already took
     }
     let win = is_down(VK_LWIN) || is_down(VK_RWIN);
@@ -150,7 +173,7 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, was_down: bool) -> bool {
     }
     let repeat = (held.load(Relaxed) && was_down) || slot.swap(true, Relaxed);
     let ctrl = !altgr && CTRL_ARMED.load(Relaxed) && is_down(VK_CONTROL);
-    let flags = ctrl as isize | (is_down(VK_SHIFT) as isize) << 1 | (repeat as isize) << 2 | (altgr as isize) << 3;
+    let flags = ctrl as isize | (shift as isize) << 1 | (repeat as isize) << 2 | (altgr as isize) << 3;
     post(MSG_KEY, vk.0 as usize, flags);
     true
 }
@@ -239,13 +262,18 @@ mod tests {
         const OTHER: VIRTUAL_KEY = VIRTUAL_KEY(0xEA);
         CAPTURING.store(true, Relaxed);
         HELD[HOTKEY.0 as usize].store(true, Relaxed);
-        assert!(swallow(HOTKEY, false, false, true), "its auto-repeat is taken");
-        assert!(!swallow(HOTKEY, true, false, true), "Windows must see the hotkey go up");
-        assert!(swallow(HOTKEY, false, false, false) && swallow(HOTKEY, true, false, false), "now it is ours");
-        assert!(swallow(OTHER, false, false, false) && swallow(OTHER, true, false, false));
+        assert!(swallow(HOTKEY, false, false, false, true, 5000), "its auto-repeat is taken");
+        assert!(!swallow(HOTKEY, true, false, false, true, 5000), "Windows must see the hotkey go up");
+        assert!(swallow(HOTKEY, false, false, false, false, 5000) && swallow(HOTKEY, true, false, false, false, 5000), "now it is ours");
+        assert!(swallow(OTHER, false, false, false, false, 5000) && swallow(OTHER, true, false, false, false, 5000));
         // Going up was missed: the next press is a new one all the same.
         HELD[HOTKEY.0 as usize].store(true, Relaxed);
-        assert!(swallow(HOTKEY, false, false, false) && swallow(HOTKEY, true, false, false));
+        assert!(swallow(HOTKEY, false, false, false, false, 5000) && swallow(HOTKEY, true, false, false, false, 5000));
+        // The hints are gone while a key is held: its auto-repeat is still taken, but not a new press
+        // after Windows kept its release from us.
+        assert!(swallow(OTHER, false, false, false, false, 6000));
         CAPTURING.store(false, Relaxed);
+        assert!(swallow(OTHER, false, false, false, true, 7000), "auto-repeat, after the longest wait");
+        assert!(!swallow(OTHER, false, false, false, false, 9000) && !swallow(OTHER, true, false, false, true, 9050));
     }
 }

@@ -122,8 +122,10 @@ function Left($h) { $r = [int[]]::new(4); [void][W.U]::GetWindowRect($h, $r); $r
 function Count($event) { @((Lines $events) -eq $event).Count }
 
 Add-Type -AssemblyName System.Windows.Forms
-if ([W.U]::GetForegroundWindow() -eq 0) { throw 'No window is active. Is the screen locked?' }
-$clipboard = [Windows.Forms.Clipboard]::GetDataObject()
+$locked = Get-Process LogonUI -ErrorAction Ignore | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId
+if ($locked -or [W.U]::GetForegroundWindow() -eq 0) { throw 'The screen is locked, or no window is active' }
+# Another program can have it open for a moment.
+$clipboard = foreach ($try in 1..20) { try { [Windows.Forms.Clipboard]::GetDataObject(); break } catch { if ($try -eq 20) { throw }; Start-Sleep -Milliseconds 100 } }
 # Only text can be put back reliably; with anything else on it the copy checks are left out.
 $canCopy = -not $clipboard -or -not $clipboard.GetFormats() -or [Windows.Forms.Clipboard]::ContainsText()
 $clipText = if ($canCopy) { Get-Clipboard -Raw }
@@ -182,6 +184,10 @@ try {
     Check 'search by name clicks the match' (WaitFor { @((Lines $events) -eq 'click:Alpha').Count -eq 2 } 1500)
     Hints; Tap $SLASH; TypeText 'hidden'; Tap $ENTER
     Check 'search runs an entry of a closed menu' (Saw 'command:4242')
+    $wheel = { [W.U]::mouse_event(0x800, 0, 0, -120, [UIntPtr]::Zero) }
+    $scrolled = { @((Lines $log) -eq 'scrolled').Count }
+    $n = & $scrolled; Hints; Tap $SLASH; TypeText 'alph'; Start-Sleep -Milliseconds 60; & $wheel
+    Check 'the wheel closes a search too' ((WaitFor { (& $scrolled) -gt $n } 1500) -and -not (OverlayVisible))
     Leader '.'
     Check 'leader, . repeats a menu command' (WaitFor { (Count 'command:4242') -eq 2 } 2000)
 
@@ -252,6 +258,9 @@ try {
     $n = (Count 'click:Alpha') - 1
     LeaderHints 'r'; $shown = ShownCount; TypeLabel $l; WaitShown $shown; TypeLabel $l; WaitShown ($shown + 1); Tap $ESC
     Check 'leader, r clicks one item after another' (WaitFor { (Count 'click:Alpha') -eq $n + 3 } 1500)
+    $clicks = Count 'click:Alpha'; $shown = ShownCount; LeaderHints 'r'; & $wheel; WaitShown ($shown + 1); TypeLabel $l; TypeLabel $l
+    Check 'after the wheel the hints come back, and letters typed ahead are kept' (WaitFor { (Count 'click:Alpha') -eq $clicks + 2 } 2500)
+    Tap $ESC; Start-Sleep -Milliseconds 100; $n = (Count 'click:Alpha') - 3
     Hints; Down $SHIFT; Tap $SLASH; Start-Sleep -Milliseconds 40; Up $SHIFT; Start-Sleep -Milliseconds 200; $help = OverlayVisible; Tap $ESC; $still = OverlayVisible; TypeLabel $l
     Check '? shows help, and any key goes back to the hints' ($help -and $still -and (WaitFor { (Count 'click:Alpha') -eq $n + 4 } 1500))
 
@@ -438,7 +447,13 @@ try {
     Check 'Tab goes on in the other scroll area' ($one -and (WaitFor { @((Lines $events) -like '*:-1' | Select-Object -Unique).Count -eq 2 } 1500))
     foreach ($i in '1', '2') { Tap ([byte][char]$i); Start-Sleep -Milliseconds 60; Tap ([byte][char]'K') }
     Check 'and a number goes to its area' (WaitFor { @((Lines $events) -like '*:1' | Select-Object -Unique).Count -eq 2 } 1500)
-    Tap $ESC
+    # Shift is sent up before the wheel turns, but the user still holds it.
+    $count = { param($end) @((Lines $events) -like "*:$end").Count }
+    $down = & $count '-1'; $up = & $count '1'
+    Down $SHIFT; Tap ([byte][char]'J'); [void](WaitFor { (& $count '-1') -gt $down } 1500); $down = (& $count '-1') + 5; Tap ([byte][char]'G')
+    [void](WaitFor { (& $count '-1') -gt $down -or (& $count '1') -gt $up } 2000)
+    Check 'Shift still counts after scrolling with it' ((& $count '-1') -gt $down -and (& $count '1') -eq $up)
+    Up $SHIFT; Tap $ESC
 
     if ($canCopy) {
         NewTarget '-Words'; Start-Sleep -Milliseconds 300; Set-Clipboard 'before'

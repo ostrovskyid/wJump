@@ -64,6 +64,21 @@ public static bool Page(uint pid) {
   const p = spawn('pwsh', ['-NoProfile', '-Command', script]); let out = '';
   p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); p.on('close', () => done(out.trim() === 'True'));
 });
+// Whether a process shows a message box.
+const hasDialog = pid => new Promise(done => {
+  const script = `
+Add-Type -Namespace M -Name U -MemberDefinition @'
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+public static bool Box(uint pid) {
+  for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "#32770", null)) != IntPtr.Zero;) { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) return true; }
+  return false;
+}
+'@
+foreach ($i in 1..150) { if ([M.U]::Box(${pid})) { 'box'; exit }; Start-Sleep -Milliseconds 50 }`;
+  const p = spawn('pwsh', ['-NoProfile', '-Command', script]); let out = '';
+  p.stdout.on('data', d => out += d); p.on('close', () => done(out.trim() === 'box'));
+});
 let failed = 0;
 const check = (what, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${ok ? '' : '  ' + detail}`); if (!ok) failed++; };
 
@@ -166,7 +181,14 @@ try {
   await set('letters', 'AA');
   await js(`document.getElementById('save').click()`);
   check('a wrong value is explained and not saved', await until(async () => (await js(`document.getElementById('status').className`)) === 'bad') && readFileSync(config, 'utf8') === text, await status());
-  check('and the page goes there', await shows() === 'Behavior' && (await status()).startsWith('Letters: '), await status());
+  await js(`document.getElementById('discard').click()`);
+  await set('apps', '# mine\nfont_size = 24');
+  await js(`document.getElementById('save').click()`);
+  check('app rules without the app are not saved for all apps', (await status()).includes('brackets') && await shows() === 'Apps' && readFileSync(config, 'utf8') === text, await status());
+  await js(`document.getElementById('discard').click()`);
+  await set('letters', 'AA');
+  await js(`document.getElementById('save').click()`);
+  check('and the page goes there', await until(async () => await shows() === 'Behavior') && (await status()).startsWith('Letters: '), await status());
   await js(`document.getElementById('reset').click()`);
   check('Reset fills in the defaults but does not save', await until(async () => await js(`document.getElementById('font_size').value`) === '13') && readFileSync(config, 'utf8') === text);
 
@@ -188,6 +210,9 @@ try {
   win.kill();
   check('hotkeys come back if the window dies while recording one', await until(() => on() > hotkeys, 3000));
   ws.close();
+  // A folder can't be read as a file. Defaults in the form would replace the settings with the next save.
+  win = spawn(exe, ['--settings', '--config', dir], { env });
+  check('settings that can\'t be read are not shown as defaults', await hasDialog(win.pid));
 } catch (e) { check('no crash', false, e.stack); }
 finally {
   win?.kill(); app.kill();

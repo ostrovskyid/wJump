@@ -33,7 +33,7 @@ pub fn read(path: &Path) -> io::Result<(Config, Vec<String>)> {
     }
 }
 
-/// The same, with defaults for a file that can't be read.
+/// The same, with defaults for a file that can't be read. Not where they could be saved over it.
 pub fn load(path: &Path) -> (Config, Vec<String>) {
     read(path).unwrap_or_else(|e| (Config::default(), vec![format!("{}: {e}", path.display())]))
 }

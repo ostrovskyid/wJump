@@ -546,7 +546,7 @@ function showPages() {
   highlight(words);
   $('nothing').hidden = any; $('nothing').textContent = `No setting matches "${$('find').value.trim()}"`;
 }
-const control = id => id === 'sequence' ? document.querySelector('#sequences .wrong input') ?? all('.sequence input')[0] ?? $('add') : order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
+const control = id => id.startsWith('[') ? $('apps') : id === 'sequence' ? document.querySelector('#sequences .wrong input') ?? all('.sequence input')[0] ?? $('add') : order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
 const labelOf = id => id === 'layer_keys' ? 'CapsLock keys' : id === 'sequence' ? 'Your own keys' : control(id)?.closest('.row').querySelector('label,.label').firstChild.textContent;
 function reveal(id) {
   const e = control(id); if (!e) return;
@@ -575,9 +575,15 @@ addEventListener('keydown', e => {
 
 document.addEventListener('input', () => { status(''); refresh(); });
 $('add').onclick = () => { const cap = addSequence(); status(''); refresh(); cap.focus(); };
-$('save').onclick = () => { saving = true; send('save', text()); };
+// Without the program, its lines would count for all of them.
+const appsAreFine = () => {
+  const first = $('apps').value.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));
+  if (!first || first.startsWith('[')) return true;
+  status('Different settings in some apps: start with the program in brackets, such as [chrome.exe]', 'bad'); reveal('['); return false;
+};
+$('save').onclick = () => { if (appsAreFine()) { saving = true; send('save', text()); } };
 $('discard').onclick = () => { fill(loaded); status(''); refresh(); };
-$('export').onclick = () => send('export', text());
+$('export').onclick = () => { if (appsAreFine()) send('export', text()); };
 $('import').onclick = () => send('import');
 $('reset').onclick = () => send('reset');
 
