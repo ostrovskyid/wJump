@@ -101,6 +101,8 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `h`, hint / `c`, hint | move the mouse there / middle-click |
 | `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button |
 | `g` | click anywhere with a grid, see below |
+| `o` | go back to the text field you were in before, or to the window. Again: the other way |
+| `k`, hint, key | give an item a key of its own, see below |
 | `t` | fix selected text that was typed in the wrong keyboard layout |
 | `w`, then `h` `j` `k` `l` | go to the window on that side |
 | `w`, then `H` `L` `K` `J` | left half, right half, maximize or restore, minimize |
@@ -109,6 +111,8 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `w`, then `c` / `o` | center / move to the other screen |
 | `w`, then `r` | move the window in steps with `H` `J` `K` `L`, with `Shift` make it narrower, taller, shorter or wider, with `Ctrl` in small steps, until `Esc` |
 | `w`, then `x` / `m` + letter | close the window / mark it |
+| `w`, then `S` + letter | save where all windows are, see below |
+| `w`, then `w` + letter | put all windows back as saved |
 | `d`, then `h` `l` or `1`-`9` | go to another virtual desktop |
 | `d`, then `H` `L` or `Shift` + number | take the window along to that desktop |
 | `d`, then `n` / `x` | new desktop / close this one, keeping its windows |
@@ -131,6 +135,24 @@ paragraph. `Backspace` goes back one step.
 
 The words are chosen the same way to Google the text (`q`), replace it (`e`) or put the cursor there (`a`).
 For the cursor one word is enough, and `Enter` puts it at the end of the line.
+
+### A key of its own
+
+For a button you use every day: `Ctrl+Space`, `k`, type its hint, then press a number from `1` to `9` or a letter. From
+then on that key alone is its hint in this app. A number leaves all other hints as they are; with a letter some of
+them change once. `Backspace` instead of a key takes it away. If typing over hints searches by name, press a
+number as it is, and a letter with `Shift` as usual.
+
+The item is recognised by its name and type. So items without a name can't have a key, and neither can those
+where another one shown has the same name. Items on the taskbar or in other windows can't have one either.
+
+### Window layouts
+
+Arrange your windows, then press `Ctrl+Space`, `w`, `S` and a letter. `Ctrl+Space`, `w`, `w` and that letter
+puts them back, also after a restart. Windows that were opened since stay where they are. A program that is not
+running is not started. Of several windows of one app, the one with the same title is taken first.
+
+They are in `config.windows` next to the settings, with the names of the apps but not the titles of the windows.
 
 ### Grid
 

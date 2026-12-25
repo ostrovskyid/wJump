@@ -10,12 +10,14 @@ use crate::model::{Action, BarPlace, Element, Find, Found, Place, Rect, Run, BUT
 use crate::picture::Picture;
 use crate::overlay::{scale, Item, Overlay, Row};
 use crate::scanner::{is_browser, window_rect};
+use crate::places::Places;
 use crate::repeat::Done;
 use crate::retype;
+use crate::scenes::Scenes;
 use crate::search::Search;
 use crate::select::{Purpose, Select, Target};
 use crate::sequence::{pick, Pick, Sequence, Step};
-use crate::session::{Effect, Mode, Session};
+use crate::session::{Effect, Mode, Session, Slot};
 use crate::switcher::{self, Switcher};
 use crate::virtual_desktop::{self, Desktops};
 use crate::tabs::{Tabs, MSG_TABS};
@@ -32,7 +34,7 @@ use std::time::{Duration, Instant};
 use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -40,7 +42,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const MSG_RELOAD: u32 = WM_APP + 30;
 /// Sent by the settings window while it records a hotkey: wparam 1 = let go of ours, 0 = take back.
 pub const MSG_PAUSE: u32 = WM_APP + 31;
-/// Another window became active. Only watched while wJump is off in some apps.
+/// A window layout was put back: how many windows were missing, of how many.
+const MSG_PUT_BACK: u32 = WM_APP + 34;
+/// Another window became active.
 const MSG_ACTIVE: u32 = WM_APP + 32;
 
 const HOTKEY_HINTS: i32 = 1;
@@ -139,6 +143,10 @@ struct App {
     /// The active app is one where wJump is off, so our hotkeys are off too.
     off: bool,
     active_hook: Option<HWINEVENTHOOK>,
+    /// Where the user was before.
+    places: Places,
+    /// Saved window layouts.
+    scenes: Scenes,
     layer: Option<layer_hook::Running>,
     /// Mouse mode keeps the button down.
     holding: bool,
@@ -187,6 +195,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     let tray = Tray::new(overlay.hwnd)?;
     let mut app = App {
         hint_letters: files::load_letters(&config_path),
+        scenes: files::load_scenes(&config_path),
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -202,6 +211,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         paused: false,
         off: false,
         active_hook: None,
+        places: Places::start(),
         layer: None,
         holding: false,
         marks: HashMap::new(),
@@ -249,7 +259,7 @@ impl App {
             WM_TIMER if msg.wParam.0 == PLAY_TIMER => self.next_step(),
             WM_TIMER if msg.wParam.0 == RETURN_TIMER => self.go_back(),
             MSG_PROBLEM => {
-                self.log("selected text: nothing done");
+                self.log(if msg.wParam.0 == Problem::NowhereToGo as usize { "nowhere to go" } else { "selected text: nothing done" });
                 // It comes up to a second later, and must not replace hints that are showing by then.
                 let why = Problem::text(msg.wParam.0).filter(|_| self.running.is_none());
                 if let Some(why) = why {
@@ -257,6 +267,13 @@ impl App {
                 }
             }
             MSG_ACTIVE => self.active_changed(),
+            MSG_PUT_BACK => {
+                let (missing, count) = (msg.wParam.0, msg.lParam.0);
+                self.log(&format!("layout of {count} windows, {missing} missing"));
+                if missing > 0 && self.running.is_none() {
+                    self.message(desktop::active(), &format!("{missing} of {count} windows can't be put back"));
+                }
+            }
             MSG_SCANNED => self.scanned(),
             MSG_TABS => self.tabs_found(),
             // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
@@ -368,19 +385,13 @@ impl App {
         wanted.filter(|&(id, key)| register(id, key).is_err()).map(|(_, key)| key.to_string()).collect()
     }
 
-    /// Follows which app is active, but only if wJump has to be off in some.
+    /// Follows which window is active, to go back to it and to be off in some apps.
     fn watch_active(&mut self) {
-        match (self.base.off_in.is_empty(), self.active_hook) {
-            (false, None) => {
-                let (event, flags) = (EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT);
-                let hook = unsafe { SetWinEventHook(event, event, None, Some(active_changed), 0, 0, flags) };
-                self.active_hook = (!hook.is_invalid()).then_some(hook);
-            }
-            (true, Some(hook)) => {
-                let _ = unsafe { UnhookWinEvent(hook) };
-                self.active_hook = None;
-            }
-            _ => {}
+        if self.active_hook.is_none() {
+            let (event, flags) = (EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT);
+            let hook = unsafe { SetWinEventHook(event, event, None, Some(active_changed), 0, 0, flags) };
+            self.active_hook = (!hook.is_invalid()).then_some(hook);
+            self.places.arrived(desktop::active());
         }
         self.off = self.is_off_here();
     }
@@ -390,6 +401,7 @@ impl App {
     }
 
     fn active_changed(&mut self) {
+        self.places.arrived(desktop::active());
         let off = self.is_off_here();
         if off != self.off {
             self.off = off;
@@ -462,12 +474,19 @@ impl App {
             let own = config.sequences.iter().map(|s| s.key).collect();
             Session::leader(window, config.keys.clone(), own)
         }) {
+            self.note_field();
             self.redraw();
         }
     }
 
+    /// To come back to it later. Not at the same time as a scan: the app would answer that one later.
+    fn note_field(&self) {
+        self.running.iter().for_each(|r| self.places.note(r.target));
+    }
+
     fn start_switcher(&mut self) {
         if self.begin(|window, _| Session::new(window)) {
+            self.note_field();
             self.list_windows();
         }
     }
@@ -557,6 +576,7 @@ impl App {
         self.set_up(&mut session, target);
         session.desktops = Desktops::read().count().min(9);
         session.marks = self.existing_marks().into_iter().map(|(letter, _)| letter).collect();
+        session.scenes = self.scenes.letters();
         self.running = Some(Running { session, target, started: Instant::now(), badges: vec![], picture: None, behind: vec![] });
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
         true
@@ -670,6 +690,8 @@ impl App {
                 self.click_found(found.ok());
                 continue;
             }
+            // Before a key that was typed ahead clicks something.
+            self.note_field();
             let Some(r) = &mut self.running else { continue };
             let started = r.started;
             let scan_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -820,6 +842,50 @@ impl App {
                     }
                     None => self.message(target, &format!("No window is marked as {letter}")),
                 }
+            }
+            Effect::SaveScene(letter) => {
+                self.end();
+                let windows = desktop::placed();
+                if windows.is_empty() {
+                    return self.message(target, "No window is open that can be moved");
+                }
+                let count = windows.len();
+                self.scenes.set(letter, windows);
+                let saved = files::save_scenes(&self.config_path, &self.scenes);
+                self.log(&format!("layout of {count} windows saved {saved:?}"));
+                self.message(target, &match saved {
+                    Ok(()) => format!("Window layout saved as {letter}"),
+                    Err(_) => format!("Window layout {letter} is only kept until wJump quits"),
+                });
+            }
+            Effect::PutScene(letter) => {
+                self.end();
+                let Some(windows) = self.scenes.get(letter) else {
+                    return self.message(target, &format!("No window layout is saved as {letter}"));
+                };
+                let (windows, ui_thread) = (windows.to_vec(), unsafe { GetCurrentThreadId() });
+                std::thread::spawn(move || {
+                    let missing = desktop::put_back(&windows);
+                    let (missing, count) = (WPARAM(missing), LPARAM(windows.len() as isize));
+                    let _ = unsafe { PostThreadMessageW(ui_thread, MSG_PUT_BACK, missing, count) };
+                });
+            }
+            Effect::GoBack => {
+                self.end();
+                self.places.back(target);
+                self.log("back");
+            }
+            Effect::GiveKey(index, key) => {
+                let Some(r) = &self.running else { return };
+                let (app, letters) = (desktop::app_name(target), &self.config.letters);
+                let result = self.hint_letters.fix(&app, Find::Clickable, &r.session.elements, index, key, letters);
+                self.end();
+                self.log(&format!("key of an item {result:?}"));
+                self.message(target, &match (result, key) {
+                    (Err(why), _) => why.to_string(),
+                    (_, Some(key)) => format!("The hint of this item is always {key} now"),
+                    _ => "This item has no key of its own any more".to_string(),
+                });
             }
             Effect::Copy(text) => {
                 self.end();
@@ -1292,13 +1358,29 @@ impl App {
                 self.report("help", drawn);
                 return;
             }
-            Mode::Mark { set } => {
-                let ask = if *set { "Type a letter for this window" } else { "Type the letter of a window" };
+            Mode::GiveKey(index) => {
+                let rect = s.elements[*index].rect;
+                let mut items = vec![Item::Outline { rect, color: c.outline_color, thick: true }];
+                let ask = "Press a letter or 1-9: it will always be the hint of this item    Backspace  take it away    Esc";
+                items.extend(self.overlay.line(target, ask));
+                items
+            }
+            &Mode::Letter { of, set } => {
+                let ask = match (of, set) {
+                    (Slot::Mark, true) => "Type a letter for this window",
+                    (Slot::Mark, false) => "Type the letter of a window",
+                    (Slot::Scene, true) => "Type a letter for where all windows are now",
+                    (Slot::Scene, false) => "Type the letter of a window layout",
+                };
                 let mut rows = vec![Row { text: ask.into(), dim: true, ..Default::default() }];
-                rows.extend(self.existing_marks().into_iter().map(|(letter, window)| Row {
+                let known: Vec<(char, String)> = match of {
+                    Slot::Mark => self.existing_marks().into_iter().map(|(l, w)| (l, desktop::title(w))).collect(),
+                    Slot::Scene => s.scenes.iter().map(|&l| (l, self.scenes.describe(l))).collect(),
+                };
+                rows.extend(known.into_iter().map(|(letter, text)| Row {
                     key: letter.to_string(),
-                    text: desktop::title(window).chars().take(60).collect(),
-                    selected: s.row.is_some_and(|r| s.marks.get(r) == Some(&letter)),
+                    text: text.chars().take(60).collect(),
+                    selected: s.row.is_some_and(|r| s.saved(of).get(r) == Some(&letter)),
                     dim: false,
                 }));
                 self.overlay.list(target, rows).into_iter().collect()

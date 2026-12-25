@@ -66,6 +66,8 @@ pub struct Element {
     pub invokable: bool,
     /// It says that it opens something, and that this is closed now.
     pub opens_menu: bool,
+    /// Not in the active window, but on the taskbar or in another window.
+    pub outside: bool,
 }
 
 /// Something that can be found by name but has no place on the screen.
@@ -168,13 +170,15 @@ pub enum Action {
     Hover,
     /// Copy the name of the item.
     Copy,
+    /// Choose a key that is always its hint.
+    GiveKey,
 }
 
 impl Action {
     /// Ctrl or Shift on the last key overrides the chosen action.
     pub fn with(self, mods: Mods) -> Action {
         match self {
-            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy => self,
+            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy | Action::GiveKey => self,
             _ if mods.ctrl => Action::DoubleClick,
             _ if mods.shift => Action::RightClick,
             _ => self,
@@ -213,7 +217,7 @@ mod tests {
     use super::*;
 
     fn el(l: i32, name: &str) -> Element {
-        Element { rect: Rect::new(l, 0, l + 50, 20), name: name.into(), kind: 0, invokable: true, opens_menu: false }
+        Element { rect: Rect::new(l, 0, l + 50, 20), name: name.into(), kind: 0, invokable: true, opens_menu: false, outside: false }
     }
 
     #[test]

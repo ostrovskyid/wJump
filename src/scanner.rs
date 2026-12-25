@@ -420,7 +420,7 @@ fn visible_folders(tree: HWND, window: &Rect) -> Option<Vec<Element>> {
         }
         if let Some(rect) = Rect::new(x, y, x + w, y + h).intersect(&area).filter(|r| r.width() >= 4 && r.height() >= 4) {
             let name = unsafe { accessible.get_accName(&id) }.map(|n| n.to_string()).unwrap_or_default();
-            found.push(Element { rect, name, kind: UIA_TreeItemControlTypeId.0, invokable: false, opens_menu: false });
+            found.push(Element { rect, name, kind: UIA_TreeItemControlTypeId.0, invokable: false, opens_menu: false, outside: false });
         }
         item = ask(TVM_GETNEXTITEM, TVGN_NEXTVISIBLE as usize, item as isize)?;
     }
@@ -438,6 +438,7 @@ fn read(e: &IUIAutomationElement, window: &Rect) -> Option<Element> {
             kind: kind.0,
             invokable: cached_bool(e, UIA_IsInvokePatternAvailablePropertyId),
             opens_menu: !UNFOLDS.contains(&kind) && is_collapsed(e),
+            outside: false,
         })
     }
 }

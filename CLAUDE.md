@@ -53,6 +53,8 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/commands.rs` | what can follow the leader key: one table for leader, palette and settings. No Windows code |
 | `src/repeat.rs` | the last action, and finding its item again. No Windows code |
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
+| `src/history.rs`, `src/places.rs` | going back to the last window or text field: the order, and the thread that does it. The first has no Windows code |
+| `src/scenes.rs` | saved window layouts, and which open window is which. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
 | `src/arrange.rs`, `src/mouse.rs`, `src/grid.rs`, `src/adjust.rs` | window geometry; keys of mouse mode, of the grid and for moving a window. No Windows code |
 | `src/select.rs` | choosing text to copy, Google or replace, or a place for the cursor: by line, first letters or word. No Windows code |
@@ -126,7 +128,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Leader commands:** a new one goes into `COMMANDS` in `commands.rs` and the list in `settings.html`
   (a test compares them).
 - **Per-app rules:** `App.base` is the file, `App.config` is what applies in the current app. Hotkeys
-  come from `base`. Windows tells us about the active app only while `off_in` is used.
+  come from `base`.
 - **Window switcher:** the list is built on the UI thread, so it may only use calls that never wait
   for an app (`GetWindowText` from another process reads a stored copy). Never add a scan to it.
 - **Browser tabs:** they join the palette when found (`add_tabs`); the list never waits for them. The walk
@@ -142,6 +144,13 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Letters:** a label must stay valid in `leaves(size)`, so the size changes in large steps and only when it
   has to. Each kind of scan has a set of its own, or they would push each other out. Written to the file
   after the hints are gone, never while a click is waiting. `--dump` prints the same labels.
+- **Fixed keys** (`Letters::fix`): a letter that is given away starts no other label of that app, also while its item is
+  not there. Only for `Find::Clickable`.
+- **Going back:** the focused field is asked for in the background before a click can change
+  it. In another window only the window gets the focus: its app knows the field. Never ask during a scan, that
+  made hints 2.5 ms slower.
+- **Window layouts:** titles are saved as checksums. They are put back on a thread
+  of its own, which waits for each app so the order is right, but not for one that hangs.
 - **Link addresses** are read only for `Find::Links`, with a cache request of their own.
 - **Layout fix:** types the text over the selection instead of pasting it. With pasting, a slow app would get
   the old clipboard, which can be a password.

@@ -6,6 +6,8 @@ use crate::model::{Element, Find};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+/// With fewer letters than this the others would get very long labels.
+const FEWEST: usize = 4;
 /// Items remembered for each app and kind of scan, and written to the file.
 const KEPT: usize = 3000;
 const SAVED: usize = 600;
@@ -29,6 +31,8 @@ struct Set {
     /// Labels in windows with few items, and in those with many. They have different lengths.
     few: HashMap<u64, Known>,
     many: HashMap<u64, Known>,
+    /// The keys the user gave to items: letters or numbers. By name and type alone.
+    fixed: HashMap<u64, char>,
 }
 
 struct Known {
@@ -39,9 +43,26 @@ struct Known {
 impl Letters {
     /// A label for each element, the one it had before if possible.
     pub fn assign(&mut self, app: &str, find: Find, elements: &[Element], alphabet: &str) -> Vec<String> {
-        let (n, letters) = (elements.len(), alphabet.chars().count());
         let set = self.sets.entry(format!("{app} {find:?}")).or_default();
         self.clock += 1;
+        let keys = keys(elements);
+        // No other label may begin with a letter that is given away, also while its item is not there:
+        // the others would get different labels each time it comes and goes.
+        let left: String = alphabet.chars().filter(|c| !set.fixed.values().any(|k| k == c)).collect();
+        // Fewer than two are only left if other hint letters were chosen since.
+        let enough = left.chars().count() >= 2;
+        let given = |item: Option<u64>| {
+            let c = set.fixed.get(&item?).filter(|&&c| enough || !alphabet.contains(c))?;
+            Some(c.to_string())
+        };
+        let mut labels: Vec<Option<String>> = if set.fixed.is_empty() {
+            vec![None; keys.len()]
+        } else {
+            unique(elements).into_iter().map(given).collect()
+        };
+        let alphabet = if enough { &left } else { alphabet };
+        let keys: Vec<u64> = keys.into_iter().zip(&labels).filter(|(_, l)| l.is_none()).map(|(k, _)| k).collect();
+        let (n, letters) = (keys.len(), alphabet.chars().count());
         let few = n <= letters;
         if !few && !(n..=2 * n).contains(&set.size) {
             set.size = size_for(n, letters);
@@ -49,7 +70,6 @@ impl Letters {
         let pool = leaves(if few { letters } else { set.size }, alphabet);
         let known = if few { &mut set.few } else { &mut set.many };
         let place: HashMap<&str, usize> = pool.iter().enumerate().map(|(i, l)| (l.as_str(), i)).collect();
-        let keys = keys(elements);
 
         let mut taken = vec![false; pool.len()];
         let mut chosen: Vec<Option<usize>> = keys
@@ -74,17 +94,46 @@ impl Letters {
             chosen.iter_mut().filter(|c| c.is_none()).for_each(|c| *c = free.next());
             self.changed = true;
         }
-        let labels: Vec<String> = chosen.into_iter().map(|c| pool[c.expect("enough for all")].clone()).collect();
-        for (key, label) in keys.into_iter().zip(&labels) {
+        let mut chosen = chosen.into_iter().map(|c| pool[c.expect("enough for all")].clone());
+        for (key, open) in keys.into_iter().zip(labels.iter_mut().filter(|l| l.is_none())) {
+            let label = chosen.next().expect("one for each");
             known.insert(key, Known { label: label.clone(), seen: self.clock });
+            *open = Some(label);
         }
         forget(known, KEPT);
         if self.sets.len() > SETS {
             let last_use = |s: &Set| s.few.values().chain(s.many.values()).map(|k| k.seen).max();
-            let oldest = self.sets.iter().min_by_key(|(_, s)| last_use(s)).map(|(name, _)| name.clone());
+            // What the user chose is never forgotten.
+            let sets = self.sets.iter().filter(|(_, s)| s.fixed.is_empty());
+            let oldest = sets.min_by_key(|(_, s)| last_use(s)).map(|(name, _)| name.clone());
             oldest.map(|name| self.sets.remove(&name));
         }
-        labels
+        labels.into_iter().flatten().collect()
+    }
+
+    /// Gives the item at `index` a key that is always its label, or takes it away again.
+    pub fn fix(&mut self, app: &str, find: Find, elements: &[Element], index: usize, key: Option<char>, alphabet: &str) -> Result<(), &'static str> {
+        if elements[index].outside {
+            return Err("Only items of the active window can have a key");
+        }
+        if key.is_some() && unique(elements)[index].is_none() {
+            return Err("Another item here has the same name, so this one can't have a key");
+        }
+        let item = name_and_type(&elements[index]);
+        let set = self.sets.entry(format!("{app} {find:?}")).or_default();
+        let mut fixed = set.fixed.clone();
+        fixed.remove(&item);
+        if let Some(key) = key {
+            fixed.retain(|_, k| *k != key);
+            fixed.insert(item, key);
+        }
+        let left = alphabet.chars().filter(|c| !fixed.values().any(|k| k == c)).count();
+        if key.is_some_and(|k| alphabet.contains(k)) && left < FEWEST {
+            return Err("Too few letters are left for the other hints. Use a number");
+        }
+        set.fixed = fixed;
+        self.changed = true;
+        Ok(())
     }
 
     pub fn parse(text: &str) -> Self {
@@ -100,6 +149,10 @@ impl Letters {
             let parts: Vec<_> = line.split(' ').collect();
             let (Some(set), [kind, key, label, seen]) = (&mut set, &parts[..]) else { continue };
             let (Ok(key), Ok(seen)) = (u64::from_str_radix(key, 16), seen.parse()) else { continue };
+            if *kind == "3" {
+                set.fixed.extend(label.chars().next().map(|c| (key, c)));
+                continue;
+            }
             let known = if *kind == "1" { &mut set.few } else { &mut set.many };
             known.insert(key, Known { label: label.to_string(), seen });
             all.clock = all.clock.max(seen);
@@ -113,6 +166,11 @@ impl Letters {
         let mut out = String::new();
         for (name, set) in &self.sets {
             let _ = writeln!(out, "[{name}] {}", set.size);
+            let mut fixed: Vec<_> = set.fixed.iter().collect();
+            fixed.sort();
+            for (key, c) in fixed {
+                let _ = writeln!(out, "3 {key:x} {c} 0");
+            }
             for (kind, known) in [(1, &set.few), (2, &set.many)] {
                 let mut newest: Vec<_> = known.iter().collect();
                 newest.sort_by_key(|(key, k)| (u32::MAX - k.seen, **key));
@@ -146,12 +204,29 @@ fn forget(known: &mut HashMap<u64, Known>, most: usize) {
     }
 }
 
+fn name_and_type(e: &Element) -> u64 {
+    checksum(without_counter(&e.name).chain(e.kind.to_le_bytes()))
+}
+
+/// Items by name and type. None for those that have the same as another one: which of them is which
+/// changes when one goes away, and a key that is known by heart would click the wrong one. Also None
+/// outside the active window: a key belongs to an app, and another one can have an item of that name.
+fn unique(elements: &[Element]) -> Vec<Option<u64>> {
+    let all: Vec<u64> = elements.iter().map(name_and_type).collect();
+    let mut count: HashMap<u64, usize> = HashMap::new();
+    for (&item, _) in all.iter().zip(elements).filter(|(_, e)| !e.outside) {
+        *count.entry(item).or_default() += 1;
+    }
+    let only = |(item, e): (u64, &Element)| (!e.outside && count[&item] == 1).then_some(item);
+    all.into_iter().zip(elements).map(only).collect()
+}
+
 /// Tells items apart by name and type. Of several equal ones, by which of them it is.
 fn keys(elements: &[Element]) -> Vec<u64> {
     let mut seen = HashSet::new();
     let mut count: HashMap<u64, u64> = HashMap::new();
     let key = |e: &Element| {
-        let first = checksum(without_counter(&e.name).chain(e.kind.to_le_bytes()));
+        let first = name_and_type(e);
         let n = count.entry(first).or_default();
         *n += 1;
         let mut key = first.wrapping_add((*n - 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -181,6 +256,11 @@ fn without_counter(name: &str) -> impl Iterator<Item = u8> + '_ {
     .flat_map(|c| (c as u32).to_le_bytes())
 }
 
+/// To recognise a text without keeping it.
+pub fn checksum_of(text: &str) -> u64 {
+    checksum(text.bytes())
+}
+
 /// FNV-1a. It has to stay the same between versions, because it is in the file.
 fn checksum(bytes: impl Iterator<Item = u8>) -> u64 {
     bytes.fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3))
@@ -194,7 +274,7 @@ mod tests {
     const ABC: &str = "SADFJKLEWCMPGH";
 
     fn items(names: impl IntoIterator<Item = String>) -> Vec<Element> {
-        let item = |name| Element { rect: Rect::new(0, 0, 9, 9), name, kind: 0, invokable: true, opens_menu: false };
+        let item = |name| Element { rect: Rect::new(0, 0, 9, 9), name, kind: 0, invokable: true, opens_menu: false, outside: false };
         names.into_iter().map(item).collect()
     }
     fn numbered(from: usize, to: usize) -> Vec<Element> {
@@ -263,6 +343,81 @@ mod tests {
         assert_eq!(l.assign("app", Find::Clickable, &numbered(3, 9), ABC), few);
         assert!(!l.changed, "nothing new was learned");
         Letters::parse("junk\n1 2\n[x\n[app Clickable] many\n1 zz A 1\n1 a b c d");
+    }
+
+    #[test]
+    fn an_item_keeps_the_key_it_was_given() {
+        let mut l = Letters::default();
+        let of = |l: &mut Letters, from, to| l.assign("app", Find::Clickable, &numbered(from, to), ABC);
+        let fix = |l: &mut Letters, item, key| l.fix("app", Find::Clickable, &numbered(0, 100), item, key, ABC);
+        let before = of(&mut l, 0, 100);
+        // A number changes nothing else.
+        fix(&mut l, 7, Some('1')).unwrap();
+        let after = of(&mut l, 0, 100);
+        assert_eq!((after[7].as_str(), same(&before, &after)), ("1", 99));
+        // With a letter no other label begins with it, also in a window without that item.
+        fix(&mut l, 8, Some('S')).unwrap();
+        for (from, to) in [(0, 100), (20, 100), (20, 25), (0, 10)] {
+            let mut labels = of(&mut l, from, to);
+            if from == 0 {
+                assert_eq!((labels[7].as_str(), labels[8].as_str()), ("1", "S"));
+            }
+            labels.sort();
+            assert!(labels.windows(2).all(|w| !w[1].starts_with(w[0].as_str())));
+            assert_eq!(labels.iter().filter(|l| l.starts_with('S')).count(), (from == 0) as usize);
+        }
+        // It moves to another item, and survives a restart.
+        fix(&mut l, 9, Some('1')).unwrap();
+        let labels = of(&mut l, 0, 100);
+        let mut l = Letters::parse(&l.saved());
+        assert_eq!(of(&mut l, 0, 100), labels);
+        assert_eq!(labels[9], "1");
+        assert_ne!(labels[7], "1");
+        // Taken away.
+        fix(&mut l, 9, None).unwrap();
+        fix(&mut l, 8, None).unwrap();
+        assert!(!of(&mut l, 0, 100).contains(&"1".to_string()));
+    }
+
+    #[test]
+    fn enough_letters_are_left_for_the_others() {
+        let mut l = Letters::default();
+        let items = numbered(0, 9);
+        l.fix("app", Find::Clickable, &items, 0, Some('A'), "ASDFG").unwrap();
+        assert!(l.fix("app", Find::Clickable, &items, 1, Some('S'), "ASDFG").is_err());
+        l.fix("app", Find::Clickable, &items, 0, Some('S'), "ASDFG").unwrap();
+        l.fix("app", Find::Clickable, &items, 1, Some('2'), "ASDFG").unwrap();
+        l.fix("app", Find::Clickable, &items, 2, Some('Q'), "ASDFG").unwrap();
+        // Other hint letters were chosen since.
+        let labels = l.assign("app", Find::Clickable, &items, "SQDF");
+        assert_eq!(labels[1], "2");
+        assert_eq!((labels[0].as_str(), labels[2].as_str()), ("S", "Q"), "they keep theirs");
+        assert!(labels[3..].iter().all(|l| !l.starts_with(['S', 'Q'])));
+        // Not possible any more. The number and what is no hint letter still are.
+        let labels = l.assign("app", Find::Clickable, &items, "SB");
+        assert_eq!((labels[1].as_str(), labels[2].as_str()), ("2", "Q"));
+        assert_eq!(labels.iter().collect::<HashSet<_>>().len(), 9);
+    }
+
+    #[test]
+    fn a_key_never_goes_to_another_item_of_that_name() {
+        let mut l = Letters::default();
+        let of = |names: &[&str]| items(names.iter().map(|n| n.to_string()));
+        let two = of(&["report (1).pdf", "report (2).pdf", "Save"]);
+        assert!(l.fix("app", Find::Clickable, &two, 1, Some('1'), ABC).is_err());
+        l.fix("app", Find::Clickable, &two, 2, Some('1'), ABC).unwrap();
+        assert_eq!(l.assign("app", Find::Clickable, &two, ABC)[2], "1");
+        // Now there are two, and it could be either.
+        assert!(!l.assign("app", Find::Clickable, &of(&["Save", "x", "Save"]), ABC).contains(&"1".to_string()));
+        // In another window it is another item, and does not count.
+        let mut windows = of(&["Save", "x", "Save"]);
+        windows[2].outside = true;
+        assert_eq!(l.assign("app", Find::Clickable, &windows, ABC)[0], "1");
+        assert!(l.fix("app", Find::Clickable, &windows, 2, Some('2'), ABC).is_err());
+        assert!(!l.assign("app", Find::Clickable, &windows[1..], ABC).contains(&"1".to_string()));
+        // It can be taken away also while there are two.
+        l.fix("app", Find::Clickable, &of(&["Save", "x", "Save"]), 2, None, ABC).unwrap();
+        assert!(!l.assign("app", Find::Clickable, &of(&["Save"]), ABC).contains(&"1".to_string()));
     }
 
     #[test]

@@ -4,9 +4,11 @@ use crate::arrange::{self, Change, Side};
 use crate::commands::Command;
 use crate::model::Rect;
 use crate::scanner::{class_name, window_rect};
+use crate::scenes::{self, Open, Placed};
 use crate::virtual_desktop::{self, Locator, To};
 use std::ffi::c_void;
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 use windows::core::{w, Result, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -202,6 +204,18 @@ fn name_of(process: HANDLE) -> String {
     let path = String::from_utf16_lossy(&path[..n as usize]).to_lowercase();
     let file = path.rsplit('\\').next().unwrap_or_default();
     file.strip_suffix(".exe").unwrap_or(file).to_string()
+}
+
+/// True for a window of the user's that is still there, also on another desktop. Not for the UI thread,
+/// and COM must be initialised.
+pub fn can_go_to(hwnd: HWND) -> bool {
+    let is_here = || match cloak_of(hwnd) {
+        0 => true,
+        // The shell hides closed windows of its own like this, too.
+        DWM_CLOAKED_SHELL => Locator::new().is_ok_and(|p| p.desktop_of(hwnd).is_some_and(|d| d != p.all.current)),
+        _ => false,
+    };
+    unsafe { IsWindowVisible(hwnd) }.as_bool() && is_app_window(hwnd) && !is_shell(hwnd) && is_here()
 }
 
 pub fn exists(hwnd: HWND) -> bool {
@@ -406,6 +420,82 @@ unsafe fn arrange_window(hwnd: HWND, command: Command, resizable: bool) -> Resul
         let _ = ShowWindowAsync(hwnd, SW_MAXIMIZE);
     }
     Ok(None)
+}
+
+/// Where all windows of this desktop are, the topmost first. Without minimized ones, and those that
+/// can't be moved.
+pub fn placed() -> Vec<Placed> {
+    let windows = on_screen().into_iter().filter(|&h| is_app_window(h) && !is_shell(h)).map(Window::new);
+    let placed = windows.filter(|w| !w.out_of_reach).filter_map(|w| {
+        let rect = window_rect(w.hwnd).ok()?;
+        let maximized = unsafe { IsZoomed(w.hwnd) }.as_bool();
+        Some(Placed::new(Open { id: w.hwnd.0 as isize, app: w.app, title: w.title }, rect, maximized))
+    });
+    placed.collect()
+}
+
+/// Puts windows back where they were, and the topmost one in front. Returns how many could not be.
+/// Others stay as they are. It waits for the apps, or a slow one would end up above the others. So it is
+/// not for the UI thread.
+pub fn put_back(saved: &[Placed]) -> usize {
+    /// After that the user is doing something else.
+    const LATE: Duration = Duration::from_secs(3);
+    let started = Instant::now();
+    let open = open_windows().into_iter().filter(|&h| is_app_window(h) && !is_shell(h)).map(Window::new);
+    let open: Vec<_> = open.filter(|w| !w.out_of_reach).map(|w| Open { id: w.hwnd.0 as isize, app: w.app, title: w.title }).collect();
+    let screens = screens();
+    let mut top = None;
+    let mut missing = 0;
+    // The topmost one last, so it ends above the others.
+    for (window, found) in saved.iter().zip(scenes::find(saved, &open, |id| exists(HWND(id as _)))).rev() {
+        let hwnd = found.map(|i| HWND(open[i].id as _));
+        match hwnd.filter(|&h| unsafe { put(h, window, &screens) }.is_ok_and(|done| done)) {
+            Some(hwnd) => top = Some(hwnd),
+            None => missing += 1,
+        }
+    }
+    if started.elapsed() < LATE {
+        let _ = top.map(focus);
+    }
+    missing
+}
+
+/// False if the app does not respond.
+unsafe fn put(hwnd: HWND, wanted: &Placed, screens: &[Rect]) -> Result<bool> {
+    // Without activating it, or every window would flash and get the focus for a moment.
+    let restore = || {
+        for _ in 0..2 {
+            // One that was maximized before it was minimized gets maximized first.
+            if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+    };
+    // Windows itself takes seconds to notice that one hangs.
+    const PATIENCE_MS: u32 = 500;
+    if SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, PATIENCE_MS, None).0 == 0 {
+        return Ok(false);
+    }
+    let raise = SWP_NOACTIVATE;
+    let screen = scenes::screen_for(wanted.rect, screens);
+    if wanted.maximized && IsZoomed(hwnd).as_bool() && screen == screen_of(hwnd).ok() {
+        SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, raise | SWP_NOMOVE | SWP_NOSIZE)?;
+        return Ok(true);
+    }
+    restore();
+    let to = match screen {
+        Some(screen) if wanted.maximized => arrange::centered(window_rect(hwnd)?, screen),
+        _ => scenes::fit(wanted.rect, screens),
+    };
+    let size = if is_resizable(hwnd) { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOSIZE };
+    // An app may change its size when it arrives on a screen with another scaling, so say it twice.
+    for _ in 0..if screen == screen_of(hwnd).ok() { 1 } else { 2 } {
+        SetWindowPos(hwnd, Some(HWND_TOP), to.left, to.top, to.width(), to.height(), raise | size)?;
+    }
+    if wanted.maximized {
+        let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+    }
+    Ok(true)
 }
 
 /// True if a click at the point reaches this window, not one covering it (a full-screen app hides

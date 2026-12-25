@@ -57,6 +57,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
     let mut desktops = group(format!("Leader, {}: desktops", opens("key_desktops")), Group::Desktops);
     desktops.rows.push(("1-9".into(), "Go to that desktop".into()));
     desktops.rows.push(("Shift+1-9".into(), "Take this window there".into()));
+    // In an order that makes columns of about the same height, or they would not fit on a small screen.
     let mut all = vec![
         Section { title: "Anywhere".into(), rows: hotkeys.collect() },
         section(
@@ -77,9 +78,12 @@ pub fn sections(c: &Config) -> Vec<Section> {
             "Scroll",
             &[("j k", "Down, up"), ("d u", "Page down, up"), ("h l", "Left, right"), ("g G", "Top, end"), ("Tab 1-9", "Another area")],
         ),
+        section(
+            "Grid",
+            &[("q w e a s d z x c", "Zoom in"), ("Space", "Click"), ("m", "Go on with the mouse")],
+        ),
         group("Leader".into(), Group::Main),
         group(format!("Leader, {}: windows", opens("key_windows")), Group::Windows),
-        desktops,
         section(
             "Mouse",
             &[
@@ -91,10 +95,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
                 ("v", "Hold the button, let go"),
             ],
         ),
-        section(
-            "Grid",
-            &[("q w e a s d z x c", "Zoom in"), ("Space", "Click"), ("m", "Go on with the mouse")],
-        ),
+        desktops,
     ];
     let own = c.sequences.iter().map(|s| (s.key.to_string(), s.name.clone()));
     if !c.sequences.is_empty() {

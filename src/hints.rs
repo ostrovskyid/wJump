@@ -95,8 +95,9 @@ impl HintMode {
                     Outcome::Ignore
                 }
             }
-            Key::Letter(c) => {
-                let next = format!("{}{c}", self.typed);
+            // Items can have a number that the user gave them.
+            Key::Letter(_) | Key::Digit(_) => {
+                let next = format!("{}{}", self.typed, p.key.label().unwrap_or_default());
                 if let Some(index) = self.labels.iter().position(|l| *l == next) {
                     return self.pick(index, p);
                 }

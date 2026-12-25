@@ -345,6 +345,18 @@ try {
         Check 'a notification can be dismissed' (WaitFor { (& $gone) -gt $n } 1500)
     } else { 'SKIP  notifications, because Windows does not show ours now (do not disturb?)' }
 
+    # A number, so the labels of the other items stay as they are.
+    LeaderHints 'k'; TypeLabel $l; Start-Sleep -Milliseconds 60; Tap ([byte][char]'7')
+    Check 'leader, k gives an item a key' ((WaitFor { (Lines $log) -contains 'key of an item Ok(())' } 1500) -and (WaitFor { (Get-Content -Raw "$dir\config.letters") -match '(?m)^3 [0-9a-f]+ 7 0' } 1500))
+    $n = Count 'click:Alpha'; Hints; Tap ([byte][char]'7')
+    Check 'which is its hint from then on' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+    LeaderHints 'k'; Tap ([byte][char]'7'); Start-Sleep -Milliseconds 60; Tap 8; [void](WaitFor { @((Lines $log) -eq 'key of an item Ok(())').Count -eq 2 } 1500)
+    $free = LabelOf 'Alpha'; $n = Count 'click:Alpha'; Hints; TypeLabel $free
+    Check 'and can be taken away' ($free -ne '7' -and (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500))
+    # From the text field to a button and back.
+    LeaderHints 'i'; Start-Sleep -Milliseconds 100; Hints; TypeLabel $l; Start-Sleep -Milliseconds 200; Guard; Leader 'o'; Start-Sleep -Milliseconds 300; Guard; TypeText 'z'
+    Check 'leader, o goes back to the text field' (WaitFor { (LastText) -like '*z*' } 1500)
+
     LeaderHints 'c'; TypeLabel $l
     Check 'leader, c middle-clicks' (Saw 'middle:Alpha')
     [void][W.U]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 100; $n = Count 'hover:Alpha'; $clicks = Count 'click:Alpha'
@@ -378,6 +390,17 @@ try {
     Leader 'wH'; [void](WaitFor { [void][W.U]::GetWindowRect($hwnd, $r); $r[1] -lt 20 } 1500)
     LeaderPalette 'quokka'
     Check 'the palette goes to a window by name' (WaitFor { (Active) -eq $other } 1500)
+    $hwnd = $other; Leader 'o'
+    Check 'leader, o goes back to the window before' (WaitFor { (Active) -eq $first } 1500)
+    $hwnd = $first; Leader 'o'
+    Check 'and pressed again, returns' (WaitFor { (Active) -eq $other } 1500)
+    # All windows are saved, so they only go back to where they are now.
+    $was = [int[]]::new(4); [void][W.U]::GetWindowRect($first, $was); $hwnd = $other; Leader 'wS'; Start-Sleep -Milliseconds 60; Tap ([byte][char]'Q')
+    Check 'leader, w, S saves where the windows are, without their titles' ((WaitFor { Test-Path "$dir\config.windows" } 1500) -and (Get-Content -Raw "$dir\config.windows") -notmatch 'Quokka')
+    $hwnd = $first; FocusTarget; Leader 'wL'; [void](WaitFor { (Left $first) -gt 300 } 1500)
+    Leader 'ww'; Start-Sleep -Milliseconds 60; Tap ([byte][char]'Q')
+    $now = [int[]]::new(4)
+    Check 'leader, w, w puts them back, the one in front too' (WaitFor { [void][W.U]::GetWindowRect($first, $now); "$now" -eq "$was" -and (Active) -eq $other } 2500)
     $hwnd = $other; Leader 'wL'
     Check 'window snaps to the right half' (WaitFor { (Left $other) -gt (Left $first) + 300 } 1500)
     Start-Sleep -Milliseconds 300; Leader 'wh'

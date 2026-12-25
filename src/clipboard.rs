@@ -10,7 +10,7 @@ use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP};
 
-/// Posted to the overlay's window when something with the selected text did not work. wparam is a `Problem`.
+/// Posted to the overlay's window when something in the background did not work, mostly with the selected text. wparam is a `Problem`.
 pub const MSG_PROBLEM: u32 = WM_APP + 33;
 
 #[derive(Clone, Copy)]
@@ -19,15 +19,17 @@ pub enum Problem {
     ManyLines,
     NoReading,
     CantBeSelected,
+    NowhereToGo,
 }
 
 impl Problem {
     /// In the order of the enum.
-    const TEXTS: [&str; 4] = [
+    const TEXTS: [&str; 5] = [
         "Select the text first",
         "Select text on one line",
         "No other keyboard layout can type this",
         "This text can't be selected",
+        "Nowhere to go back to",
     ];
 
     pub fn text(number: usize) -> Option<&'static str> {

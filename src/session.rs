@@ -31,8 +31,10 @@ pub enum Mode {
     Scroll(usize),
     /// The leader key was pressed; one of these commands is next.
     Leader(Group),
-    /// Waiting for the letter of a window mark, to set it or to go there.
-    Mark { set: bool },
+    /// Waiting for the letter of one of these, to set it or to use it.
+    Letter { of: Slot, set: bool },
+    /// Waiting for the key that this item gets.
+    GiveKey(usize),
     Mouse,
     /// Moving the window and changing its size, if it can be changed.
     Adjust { resizable: bool },
@@ -40,6 +42,15 @@ pub enum Mode {
     Switch(Switcher),
     /// The cheat sheet, and what was showing before.
     Help(Box<Mode>),
+}
+
+/// What can be saved under a letter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// The active window.
+    Mark,
+    /// Where all windows are.
+    Scene,
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,6 +90,12 @@ pub enum Effect {
     CloseDesktop,
     SetMark(char),
     GoToMark(char),
+    SaveScene(char),
+    PutScene(char),
+    /// Go to the window or text field from before.
+    GoBack,
+    /// Give the element this key, or take it away.
+    GiveKey(usize, Option<char>),
     Copy(String),
     SelectText((i32, i32), (i32, i32), Purpose),
     /// Select from here to there and look it up. The first and last word are to check what got selected.
@@ -104,7 +121,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | Play(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | Play(_) | HandOver(_)
         )
     }
 }
@@ -120,12 +137,14 @@ pub struct Session {
     pub elements: Vec<Element>,
     pub menu: Vec<MenuItem>,
     pub mode: Mode,
-    /// The row chosen with arrows in the list after the leader key, or in the list of marks.
+    /// The row chosen with arrows in the list after the leader key, or in a list of letters.
     pub row: Option<usize>,
     /// How many desktops there are.
     pub desktops: usize,
     /// The letters of marked windows.
     pub marks: Vec<char>,
+    /// The letters of saved window layouts.
+    pub scenes: Vec<char>,
     keys: Keys,
     /// The keys of the user's own sequences.
     sequences: Vec<char>,
@@ -168,6 +187,7 @@ impl Session {
             row: None,
             desktops: 0,
             marks: vec![],
+            scenes: vec![],
             keys: Keys::default(),
             sequences: vec![],
             action: Action::Click,
@@ -213,6 +233,7 @@ impl Session {
             Command::Copy => scan(Action::Copy, Find::Clickable),
             Command::CopyLink => scan(Action::Copy, Find::Links),
             Command::Notifications => scan(Action::Click, Find::Notifications),
+            Command::GiveKey => scan(Action::GiveKey, Find::Clickable),
             Command::Hover => scan(Action::Hover, Find::Clickable),
             Command::MiddleClick => scan(Action::MiddleClick, Find::Clickable),
             Command::SelectText => self.choose_text(Purpose::Copy),
@@ -238,8 +259,12 @@ impl Session {
             Command::TakeRight => Effect::TakeToDesktop(To::Right),
             Command::AddDesktop => Effect::AddDesktop,
             Command::CloseDesktop => Effect::CloseDesktop,
-            Command::Mark => self.show_mode(Mode::Mark { set: true }),
-            Command::Jump => self.show_mode(Mode::Mark { set: false }),
+            Command::Mark => self.show_mode(Mode::Letter { of: Slot::Mark, set: true }),
+            Command::Jump => self.show_mode(Mode::Letter { of: Slot::Mark, set: false }),
+            Command::SaveScene => self.show_mode(Mode::Letter { of: Slot::Scene, set: true }),
+            Command::Scene if self.scenes.is_empty() => Effect::Fail("No window layout is saved yet"),
+            Command::Scene => self.show_mode(Mode::Letter { of: Slot::Scene, set: false }),
+            Command::Back => Effect::GoBack,
             Command::Mouse => self.show_mode(Mode::Mouse),
             Command::Adjust => Effect::StartAdjusting,
             Command::Grid => self.show_mode(Mode::Grid(Grid::new(self.window))),
@@ -285,8 +310,16 @@ impl Session {
                 };
                 self.keys.group(group).count() + more + 1
             }
-            Mode::Mark { set: false } => self.marks.len(),
+            Mode::Letter { of, set: false } => self.saved(of).len(),
             _ => 0,
+        }
+    }
+
+    /// The letters that are in use.
+    pub fn saved(&self, of: Slot) -> &[char] {
+        match of {
+            Slot::Mark => &self.marks,
+            Slot::Scene => &self.scenes,
         }
     }
 
@@ -305,9 +338,13 @@ impl Session {
     }
 
     fn run_row(&mut self, row: usize, press: Press) -> Option<Effect> {
-        let Mode::Leader(group) = self.mode else { return self.marks.get(row).map(|&m| Effect::GoToMark(m)) };
+        let group = match self.mode {
+            Mode::Leader(group) => group,
+            Mode::Letter { of, .. } => return self.saved(of).get(row).map(|&letter| use_letter(of, letter)),
+            _ => return None,
+        };
         let command = self.keys.group(group).nth(row).map(|(info, _)| info.command);
-        if press.key == Key::Right && !matches!(command, Some(Command::Windows | Command::Desktops | Command::Jump)) {
+        if press.key == Key::Right && !matches!(command, Some(Command::Windows | Command::Desktops | Command::Jump | Command::Scene)) {
             return None; // it only goes into other lists
         }
         if let Some(command) = command {
@@ -344,7 +381,7 @@ impl Session {
         };
         self.find != Find::Notifications
             && match mode {
-                Mode::Hints { .. } | Mode::Select(_) => true,
+                Mode::Hints { .. } | Mode::Select(_) | Mode::GiveKey(_) => true,
                 Mode::Search(_) => !self.elements.is_empty(),
                 Mode::Scanning(_) => self.several,
                 _ => false,
@@ -486,7 +523,12 @@ impl Session {
         let searching = !search.query().is_empty();
         // Shift is only needed for the first letter of a hint. Ctrl types nothing, so it is for hints too.
         let in_hint = !mode.typed().is_empty() && matches!(press.key, Key::Letter(_) | Key::Backspace);
-        let for_hint = matches!(press.key, Key::Letter(_)) && (press.mods.shift || press.mods.ctrl);
+        let for_hint = match press.key {
+            Key::Letter(_) => press.mods.shift || press.mods.ctrl,
+            // Only those that the user gave to an item.
+            Key::Digit(n) => (press.mods.shift || press.mods.ctrl || !searching) && mode.labels().contains(&n.to_string()),
+            _ => false,
+        };
         if in_hint || for_hint {
             let mods = Mods { shift: false, ..press.mods };
             return Some(match mode.key(Press { mods, ..press }) {
@@ -619,10 +661,10 @@ impl Session {
                 }
                 scroll::Outcome::Area(n) => (n < self.elements.len()).then(|| self.start_scroll(n)),
             },
-            Mode::Leader(_) | Mode::Mark { .. } if matches!(press.key, Key::Up | Key::Down) => self.choose(press),
-            Mode::Leader(_) | Mode::Mark { .. } if press.repeat => None,
-            Mode::Leader(_) | Mode::Mark { .. } if matches!(press.key, Key::Enter | Key::Right) => self.choose(press),
-            Mode::Leader(_) | Mode::Mark { .. } if press.key == Key::Escape => Some(Effect::End),
+            Mode::Leader(_) | Mode::Letter { .. } if matches!(press.key, Key::Up | Key::Down) => self.choose(press),
+            Mode::Leader(_) | Mode::Letter { .. } if press.repeat => None,
+            Mode::Leader(_) | Mode::Letter { .. } if matches!(press.key, Key::Enter | Key::Right) => self.choose(press),
+            Mode::Leader(_) | Mode::Letter { .. } if press.key == Key::Escape => Some(Effect::End),
             Mode::Leader(Group::Windows | Group::Desktops) if matches!(press.key, Key::Backspace | Key::Left) => {
                 Some(self.show_mode(Mode::Leader(Group::Main)))
             }
@@ -637,10 +679,19 @@ impl Session {
                 let own = self.sequences.iter().position(|&k| k == key);
                 own.filter(|_| *group == Group::Main).map(Effect::Play)
             }
-            Mode::Mark { set } => match press.key {
-                Key::Letter(c) if *set => Some(Effect::SetMark(c)),
-                Key::Letter(c) => Some(Effect::GoToMark(c)),
+            &mut Mode::Letter { of, set } => match press.key {
+                Key::Letter(c) if set => Some(match of {
+                    Slot::Mark => Effect::SetMark(c),
+                    Slot::Scene => Effect::SaveScene(c),
+                }),
+                Key::Letter(c) => Some(use_letter(of, c)),
                 _ => None,
+            },
+            Mode::GiveKey(_) if press.repeat => None,
+            &mut Mode::GiveKey(index) => match press.key {
+                Key::Escape => Some(Effect::End),
+                Key::Backspace => Some(Effect::GiveKey(index, None)),
+                key => key.label().map(|c| Effect::GiveKey(index, Some(c))),
             },
             Mode::Switch(switcher) => {
                 let outcome = switcher.key(press);
@@ -687,6 +738,15 @@ impl Session {
 
     /// The items are the elements on the screen, followed by the entries of closed menus.
     fn run(&mut self, index: usize, action: Action) -> Option<Effect> {
+        if action == Action::GiveKey {
+            return Some(match self.elements.get(index) {
+                // Those have new hints every time.
+                _ if self.find != Find::Clickable => Effect::Fail("Text on the screen can't have a key of its own"),
+                None => Effect::Fail("An entry of a closed menu can't have a key of its own"),
+                Some(e) if e.name.trim().is_empty() => Effect::Fail("This item has no name to recognise it by"),
+                Some(_) => self.show_mode(Mode::GiveKey(index)),
+            });
+        }
         if let Some(e) = self.elements.get(index) {
             self.done = Some(Done::item(e, action, self.find, self.window));
             if action == Action::Copy {
@@ -722,6 +782,13 @@ impl Session {
     }
 }
 
+fn use_letter(of: Slot, letter: char) -> Effect {
+    match of {
+        Slot::Mark => Effect::GoToMark(letter),
+        Slot::Scene => Effect::PutScene(letter),
+    }
+}
+
 /// With Shift the window comes along.
 fn go_to_desktop(number: usize, press: Press) -> Effect {
     let to = To::Number(number);
@@ -748,6 +815,7 @@ mod tests {
             kind: 0,
             invokable: true,
             opens_menu: n.ends_with("..."),
+            outside: false,
         };
         Found {
             elements: names.iter().enumerate().map(element).collect(),
@@ -1085,6 +1153,37 @@ mod tests {
         assert_eq!(after_leader("wH").1, [Redraw, Window(Command::SnapLeft)]);
         assert_eq!(after_leader("wmc").1, [Redraw, Redraw, SetMark('C')]);
         assert_eq!(after_leader("'c").1, [Redraw, GoToMark('C')]);
+        assert_eq!(after_leader("o").1, [GoBack]);
+    }
+
+    #[test]
+    fn window_layouts_are_saved_and_used_by_letter() {
+        assert_eq!(after_leader("wSc").1, [Redraw, Redraw, SaveScene('C')]);
+        assert_eq!(after_leader("ww").1, [Redraw, Fail("No window layout is saved yet")]);
+        let new = || {
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default(), vec![]);
+            (s.marks, s.scenes) = (vec!['M'], vec!['A', 'B']);
+            s
+        };
+        assert_eq!(keys(&mut new(), "wwb").last(), Some(&PutScene('B')));
+        assert_eq!(keys(&mut new(), "ww↓↓\n").last(), Some(&PutScene('B')));
+        assert_eq!(keys(&mut new(), "'↓\n").last(), Some(&GoToMark('M')));
+    }
+
+    #[test]
+    fn an_item_gets_a_key_of_its_own() {
+        let first = LETTERS.chars().next().unwrap().to_ascii_lowercase();
+        let second = LETTERS.chars().nth(1).unwrap().to_ascii_lowercase();
+        let choose = |typed: &str| {
+            let typed = typed.replace('1', &first.to_string()).replace('2', &second.to_string());
+            leader_then("k", Find::Clickable, found(&["Save", " "], &[("File > Open", 5)]), &typed)
+        };
+        assert_eq!(choose("17"), [Redraw, GiveKey(0, Some('7'))]);
+        assert_eq!(choose("1q"), [Redraw, GiveKey(0, Some('Q'))]);
+        assert_eq!(choose("1\x08"), [Redraw, GiveKey(0, None)]);
+        assert_eq!(choose("1\x1b"), [Redraw, End]);
+        assert!(matches!(choose("2")[..], [Fail(_)]), "no name");
+        assert!(matches!(choose("/open\n").last(), Some(Fail(_))), "not on the screen");
         assert_eq!(after_leader("w\x08f").1, [Redraw, Redraw, Scan(Find::Clickable)]);
         assert_eq!(after_leader("b").1, [ListWindows]);
         assert_eq!(after_leader("z\x1b").1, [End], "an unknown key does nothing");

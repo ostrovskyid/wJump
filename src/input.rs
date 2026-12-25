@@ -28,6 +28,15 @@ pub struct Mods {
 }
 
 impl Key {
+    /// What it is in a hint.
+    pub fn label(self) -> Option<char> {
+        match self {
+            Key::Letter(c) => Some(c),
+            Key::Digit(n) => char::from_digit(n as u32, 10),
+            _ => None,
+        }
+    }
+
     pub fn is_arrow(self) -> bool {
         matches!(self, Key::Up | Key::Down | Key::Left | Key::Right)
     }

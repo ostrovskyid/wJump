@@ -61,7 +61,7 @@ mod tests {
 
     fn el(kind: i32, name: &str, top: i32) -> Element {
         let rect = Rect::new(0, top, 100, top + 20);
-        Element { rect, name: name.into(), kind, invokable: true, opens_menu: false }
+        Element { rect, name: name.into(), kind, invokable: true, opens_menu: false, outside: false }
     }
     fn names(items: &[Element]) -> Vec<&str> {
         items.iter().map(|e| e.name.as_str()).collect()

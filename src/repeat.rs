@@ -55,7 +55,7 @@ mod tests {
 
     fn item(name: &str, x: i32, y: i32) -> Element {
         let rect = Rect::new(x, y, x + 20, y + 20);
-        Element { rect, name: name.into(), kind: 0, invokable: true, opens_menu: false }
+        Element { rect, name: name.into(), kind: 0, invokable: true, opens_menu: false, outside: false }
     }
     const WINDOW: Rect = Rect::new(100, 100, 900, 700);
 

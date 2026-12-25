@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::letters::Letters;
+use crate::scenes::Scenes;
 use std::io;
 use std::path::{Path, PathBuf};
 use windows::core::{w, Result, HSTRING, PCWSTR};
@@ -49,6 +50,19 @@ pub fn load_letters(config: &Path) -> Letters {
 
 pub fn save_letters(config: &Path, known: &mut Letters) -> io::Result<()> {
     write(&letters(config), &known.saved())
+}
+
+/// Saved window layouts, also next to the settings.
+fn scenes(config: &Path) -> PathBuf {
+    config.with_extension("windows")
+}
+
+pub fn load_scenes(config: &Path) -> Scenes {
+    Scenes::parse(&std::fs::read_to_string(scenes(config)).unwrap_or_default())
+}
+
+pub fn save_scenes(config: &Path, all: &Scenes) -> io::Result<()> {
+    write(&scenes(config), &all.to_string())
 }
 
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {

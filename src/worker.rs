@@ -232,7 +232,7 @@ fn find(
     for part in parts {
         let hwnd = HWND(part.hwnd as _);
         let reachable = part.elements.into_iter().filter(|e| desktop::is_on_top(hwnd, e.rect.center()));
-        elements.extend(reachable);
+        elements.extend(reachable.map(|e| Element { outside: true, ..e }));
     }
     Ok(Found { elements: dedup(elements), menu })
 }

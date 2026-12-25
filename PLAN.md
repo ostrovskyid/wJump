@@ -201,6 +201,9 @@ Replaces Fluent Search. Raycast stays for apps, files and the clipboard.
 - [x] Google the text that is chosen, or replace it: leader, `q` and `e`
 - [x] Move and resize a window in steps: leader, `w`, `r`
 - [ ] (written) Mark administrator windows in the switcher and the palette
+- [x] Go back to the last window or text field: leader, `o`
+- [x] Save where all windows are under a letter and put them back: leader, `w`, `S` and `w`
+- [x] Give an item a key of its own: leader, `k`
 - [x] File Explorer: read only the folders in view (about 40% less time in a large folder, same items)
 
 **Done when** the letters of the buttons used every day are known by heart.

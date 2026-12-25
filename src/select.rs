@@ -401,7 +401,7 @@ mod tests {
         for &(mut x, y, text) in lines {
             for word in text.split(' ') {
                 let right = x + 10 * word.chars().count() as i32;
-                out.push(Element { rect: Rect::new(x, y, right, y + 20), name: word.into(), kind: 0, invokable: false, opens_menu: false });
+                out.push(Element { rect: Rect::new(x, y, right, y + 20), name: word.into(), kind: 0, invokable: false, opens_menu: false, outside: false });
                 x = right + 10;
             }
         }
