@@ -1,8 +1,9 @@
 //! Fixes selected text that was typed in the wrong keyboard layout. The Windows part; what the text
 //! becomes is decided in `layouts.rs`.
 
+use crate::clipboard::{self, Problem};
 use crate::layouts::{self, Layout};
-use crate::{action, clipboard, desktop, keyboard, overlay};
+use crate::{action, desktop, keyboard};
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -11,15 +12,7 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Globalization::LocaleNameToLCID;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_MULTI_SZ};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP, WM_INPUTLANGCHANGEREQUEST};
-
-/// Posted to the overlay's window when it did not work. wparam is an index into `PROBLEMS`.
-pub const MSG_NOT_FIXED: u32 = WM_APP + 33;
-pub const PROBLEMS: [&str; 3] =
-    ["Select the text first", "Select text on one line", "No other keyboard layout can type this"];
-const NOT_SELECTED: usize = 0;
-const MANY_LINES: usize = 1;
-const NO_READING: usize = 2;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_INPUTLANGCHANGEREQUEST};
 
 /// Pressed again within this time, the next layout is tried.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -40,15 +33,12 @@ static LAST: Mutex<Option<Last>> = Mutex::new(None);
 pub fn fix_selection() {
     clipboard::in_background(|| {
         if let Ok(Some(problem)) = fix() {
-            let _ = unsafe {
-                FindWindowW(overlay::CLASS, None)
-                    .and_then(|w| PostMessageW(Some(w), MSG_NOT_FIXED, WPARAM(problem), LPARAM(0)))
-            };
+            problem.tell();
         }
     });
 }
 
-fn fix() -> Result<Option<usize>> {
+fn fix() -> Result<Option<Problem>> {
     let window = desktop::active().0 as isize;
     let last = LAST.lock().unwrap().take().filter(|l| l.window == window && l.time.elapsed() < AGAIN);
     let selected = clipboard::copied_selection()?.filter(|t| !t.trim().is_empty());
@@ -66,21 +56,21 @@ fn fix() -> Result<Option<usize>> {
                     action::press(VK_RIGHT.0, false)?; // let go of the selection
                     action::press(VK_RIGHT.0, true)?;
                 }
-                return Ok(Some(NOT_SELECTED));
+                return Ok(Some(Problem::NotSelected));
             }
             last.shown = (last.shown + 1) % last.readings.len();
             last
         }
         _ => {
-            let Some(text) = selected else { return Ok(Some(NOT_SELECTED)) };
+            let Some(text) = selected else { return Ok(Some(Problem::NotSelected)) };
             if !one_line {
-                return Ok(Some(MANY_LINES));
+                return Ok(Some(Problem::ManyLines));
             }
             let (ids, layouts): (Vec<isize>, Vec<Layout>) = installed().into_iter().unzip();
             let mut readings: Vec<_> =
                 layouts::readings(&text, &layouts).into_iter().map(|(t, i)| (t, ids[i])).collect();
             let original = layouts::typed_in(&text, &layouts).filter(|_| !readings.is_empty());
-            let Some(original) = original else { return Ok(Some(NO_READING)) };
+            let Some(original) = original else { return Ok(Some(Problem::NoReading)) };
             readings.push((text, ids[original]));
             Last { window, readings, shown: 0, time: Instant::now() }
         }

@@ -67,10 +67,15 @@ fn wide(s: &str) -> Vec<u16> {
 /// Sizes are for a screen at 100%. This asks about the screen, because old programs that Windows
 /// enlarges itself always say 100%.
 pub fn scale(target: HWND, v: i32) -> i32 {
+    v * screen_dpi(target) as i32 / 96
+}
+
+/// The scaling of the screen a window is on, 96 at 100%.
+pub fn screen_dpi(window: HWND) -> u32 {
     let (mut x, mut y) = (0, 0);
-    let screen = unsafe { MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST) };
+    let screen = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
     let _ = unsafe { GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
-    v * x.max(96) as i32 / 96
+    x.max(96)
 }
 
 impl Overlay {

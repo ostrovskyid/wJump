@@ -301,10 +301,10 @@ try {
     $n = Count 'click:Alpha'; Leader "g$path"; Start-Sleep -Milliseconds 60; Tap $SPACE
     Check 'leader, g clicks a place through the grid' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
 
-    Reload "taskbar = false`nocr_when_empty = false`nsequence = N | Test | click `"Alpha`" click `"Editor`" ctrl+a type `"Ґanok 1`" wait 50 shift+home`nsequence = q | Nothing | click `"Nowhere`" type `"never`""
+    Reload "taskbar = false`nocr_when_empty = false`nsequence = N | Test | click `"Alpha`" click `"Editor`" ctrl+a type `"Ґanok 1`" wait 50 shift+home`nsequence = z | Nothing | click `"Nowhere`" type `"never`""
     $n = Count 'click:Alpha'; Leader 'N'
     Check 'a sequence clicks by name, presses keys and types' (WaitFor { (Count 'click:Alpha') -eq $n + 1 -and (LastText) -eq 'text:Ґanok 1' } 4000)
-    Leader 'q'
+    Leader 'z'
     Check 'a sequence stops when an item is missing' ((WaitFor { (Lines $log) -contains 'sequence stopped' } 5000) -and (LastText) -notlike '*never*')
     Reload "taskbar = false`nocr_when_empty = false"
 
@@ -368,8 +368,12 @@ try {
     Check 'window snaps to the left half' (WaitFor { (Left $hwnd) -lt $firstLeft -and (Left $hwnd) -lt 20 } 1500)
     Leader 'wc'
     Check 'window goes to the center' (WaitFor { (Left $hwnd) -gt 20 } 1500)
+    $r = [int[]]::new(4); $old4 = [int[]]::new(4); [void][W.U]::GetWindowRect($hwnd, $old4)
+    Leader 'wr'; Start-Sleep -Milliseconds 100; Tap ([byte][char]'L'); Start-Sleep -Milliseconds 60; Down $SHIFT; Tap ([byte][char]'K'); Start-Sleep -Milliseconds 40; Up $SHIFT
+    $stepped = WaitFor { [void][W.U]::GetWindowRect($hwnd, $r); $r[0] -gt $old4[0] -and $r[1] -eq $old4[1] -and ($r[2] - $r[0]) -eq ($old4[2] - $old4[0]) -and $r[3] -lt $old4[3] } 1500
+    Tap $ESC
+    Check 'leader, w, r moves the window and makes it shorter in steps' ($stepped -and (WaitFor { -not (OverlayVisible) } 1000))
     Leader 'wb'
-    $r = [int[]]::new(4)
     Check 'window goes to the bottom left quarter' (WaitFor { [void][W.U]::GetWindowRect($hwnd, $r); $r[0] -lt 20 -and $r[1] -gt 200 } 1500)
     Leader 'wH'; [void](WaitFor { [void][W.U]::GetWindowRect($hwnd, $r); $r[1] -lt 20 } 1500)
     LeaderPalette 'quokka'
@@ -459,6 +463,22 @@ try {
         NewTarget '-Words'; Start-Sleep -Milliseconds 300; Set-Clipboard 'before'
         LeaderHints 'v'; Tap ([byte][char]'A'); Start-Sleep -Milliseconds 50; Tap ([byte][char]'D')
         Check 'leader, v selects from word to word and copies' (WaitFor { "$(Get-Clipboard -Raw)".Trim() -eq 'second third' } 2500)
+
+        # One letter at a time: each is seen by wJump before the next is sent.
+        function Slowly($text) { foreach ($c in $text.ToCharArray()) { TypeText "$c"; Start-Sleep -Milliseconds 60 } }
+        NewTarget '-Words'; Start-Sleep -Milliseconds 300
+        LeaderHints 'a'; Slowly 'D'; Start-Sleep -Milliseconds 100; Guard; TypeText 'x'
+        Check 'leader, a puts the cursor before a word' (WaitFor { (LastText) -eq 'text:first second xthird fourth' } 1500)
+        NewTarget '-Words'; Start-Sleep -Milliseconds 300
+        LeaderHints 'a'; Down $SHIFT; Tap ([byte][char]'A'); Start-Sleep -Milliseconds 40; Up $SHIFT; Start-Sleep -Milliseconds 100; Guard; TypeText 'x'
+        Check 'and with Shift behind it' (WaitFor { (LastText) -eq 'text:first secondx third fourth' } 1500)
+        NewTarget '-Words'; Start-Sleep -Milliseconds 300; Set-Clipboard 'before'
+        LeaderHints 'e'; Slowly 'AD'; Start-Sleep -Milliseconds 600; Guard; TypeText 'x'
+        Check 'leader, e selects text to type over it' ((WaitFor { (LastText) -eq 'text:first x fourth' } 1500) -and (Get-Clipboard -Raw) -eq 'before')
+        # What can be selected would be sent to Google, so this is only tried where nothing can.
+        NewTarget '-Painted'; Start-Sleep -Milliseconds 300
+        LeaderHints 'q'; Tap $ENTER
+        Check 'leader, q says so when text can not be selected' (WaitFor { (Lines $log) -contains 'selected text: nothing done' } 3000)
 
         NewTarget '-Page'; Start-Sleep -Milliseconds 300
         function Copied($text) { WaitFor { ("$(Get-Clipboard -Raw)".Trim() -replace '\s+', ' ') -eq $text } 2500 }

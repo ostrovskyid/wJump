@@ -54,8 +54,8 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/repeat.rs` | the last action, and finding its item again. No Windows code |
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
-| `src/arrange.rs`, `src/mouse.rs`, `src/grid.rs` | window geometry; keys of mouse mode and of the grid. No Windows code |
-| `src/select.rs` | choosing text to copy: by line, first letters or word. No Windows code |
+| `src/arrange.rs`, `src/mouse.rs`, `src/grid.rs`, `src/adjust.rs` | window geometry; keys of mouse mode, of the grid and for moving a window. No Windows code |
+| `src/select.rs` | choosing text to copy, Google or replace, or a place for the cursor: by line, first letters or word. No Windows code |
 | `src/picture.rs` | pixels of the screen, and whether a place is empty |
 | `src/sequence.rs` | the user's own key sequences: parsing, and which item a name means. No Windows code |
 | `src/layouts.rs` | what a text would be in another keyboard layout. No Windows code |
@@ -93,6 +93,9 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   must be added to the cache request. Compare `--scan` before and after touching the scanner.
 - **Skip-hidden scan:** browser windows only. In tree lists (File Explorer) a visible item can sit
   below a hidden parent and would be lost. After changing it, compare element counts, not just time.
+- **Folder tree** of File Explorer (`scan_explorer`): UI Automation reads every unfolded folder, also out of view.
+  So the tree is asked for the visible ones. `--dump` must give the same items in the same order as a full scan,
+  or items with the same name change their letters.
 - **Focus:** the overlay must never take focus, or open menus close. That is why keys come from
   a hook instead of a focused window.
 - **Hook:** keep the callback tiny, it delays every keystroke on the system. It must also stay
@@ -168,5 +171,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Held Shift:** ask `SHIFT` in `keyboard.rs`, not Windows. It forgets Shift once we sent it up for a click or the wheel.
 - **Keys typed ahead** stay in `Mode::Scanning` until the next hints. `wait_for` must not drop them.
 - **Key of a new command:** the user may have that key in use. `make_room` then moves the new command, never theirs.
+- **Google a chosen text:** the drag may select nothing and leave an older selection, which can be private.
+  `search_dragged` sends only what is surely the dragged text.
+- **Google in tests:** never let `e2e.ps1` select real text for it, that would be sent.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding
   another.

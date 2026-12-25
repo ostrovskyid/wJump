@@ -1,14 +1,18 @@
 //! Finds clickable elements through UI Automation, in one bulk cached query per window.
 
 use crate::model::{dedup, Element, Rect, BUTTON, LINK};
+use crate::overlay::screen_dpi;
 use crate::strategy::{History, Method};
 use std::collections::HashMap;
 use std::time::Instant;
 use windows::core::{Interface, Result, BOOL, BSTR, HRESULT};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::MapWindowPoints;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Variant::{VARIANT, VT_BSTR};
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const MAX_ELEMENTS: usize = 1500;
@@ -41,6 +45,7 @@ pub struct Scanner {
     walk_cache: IUIAutomationCacheRequest,
     history: HashMap<isize, History>,
     scrollable: IUIAutomationCondition,
+    scroll_bar: IUIAutomationCondition,
     typable: IUIAutomationCondition,
     link: IUIAutomationCondition,
     /// Like `cache`, with the address of a link. Reading it costs time, so other scans leave it out.
@@ -120,6 +125,7 @@ impl Scanner {
                 Ok(cache)
             };
             let walk_cache = new_cache()?;
+            walk_cache.AddProperty(UIA_IsOffscreenPropertyId)?;
             let cache = new_cache()?;
             // Only cached values are read, so skip creating a live reference per element.
             cache.SetAutomationElementMode(AutomationElementMode_None)?;
@@ -137,8 +143,9 @@ impl Scanner {
                     &VARIANT::from(true),
                 )?,
             )?;
+            let scroll_bar = is(UIA_ControlTypePropertyId, UIA_ScrollBarControlTypeId.0.into())?;
             let history = HashMap::new();
-            Ok(Self { uia, condition, cache, visible, walk_cache, history, scrollable, typable, link, link_cache })
+            Ok(Self { uia, condition, cache, visible, walk_cache, history, scrollable, scroll_bar, typable, link, link_cache })
         }
     }
 
@@ -225,6 +232,10 @@ impl Scanner {
         let window = window_rect(hwnd)?;
         let root = unsafe { self.uia.ElementFromHandle(hwnd)? };
         if !is_browser(hwnd) {
+            if let Some(found) = folder_tree(hwnd).and_then(|tree| self.scan_explorer(&root, tree, &window)) {
+                out.extend(found);
+                return Ok(());
+            }
             return self.query_all(&root, &window, out);
         }
         let history = self.history.get(&(hwnd.0 as isize)).copied().unwrap_or_default();
@@ -237,6 +248,70 @@ impl Scanner {
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         self.history.entry(hwnd.0 as isize).or_default().record(method, ms);
         Ok(())
+    }
+
+    /// File Explorer, or a dialog to open or save a file, with its folder tree. UI Automation reads all folders that are unfolded, also those
+    /// out of view, about 2 ms each. So the tree is asked for the visible ones, and the rest is read
+    /// around it. The order is that of a full scan, on which the letters of items with the same name depend.
+    /// None if anything is not as expected.
+    fn scan_explorer(&self, root: &IUIAutomationElement, tree: HWND, window: &Rect) -> Option<Vec<Element>> {
+        let folders = visible_folders(tree, window)?;
+        let mut found = vec![];
+        unsafe {
+            let up = self.uia.ControlViewWalker().ok()?;
+            // From the tree up to the window.
+            let mut path = vec![self.uia.ElementFromHandle(tree).ok()?];
+            while !self.uia.CompareElements(path.last()?, root).ok()?.as_bool() {
+                if path.len() as u32 > MAX_WALK_DEPTH {
+                    return None;
+                }
+                path.push(up.GetParentElement(path.last()?).ok()?);
+            }
+            path.pop();
+            // Its scroll bar comes first.
+            let mut in_tree = vec![];
+            if let Ok(bar) = path.first()?.FindFirst(TreeScope_Children, &self.scroll_bar) {
+                self.query_all(&bar, window, &mut in_tree).ok()?;
+            }
+            in_tree.extend(folders);
+            let folders = in_tree;
+            self.scan_around(root, &path, folders, window, &mut found).ok()?;
+        }
+        Some(found)
+    }
+
+    /// Reads everything below `node`, but `folders` instead of the end of the path that starts there.
+    /// The next element of the path is the last one in the list.
+    fn scan_around(
+        &self,
+        node: &IUIAutomationElement,
+        path: &[IUIAutomationElement],
+        folders: Vec<Element>,
+        window: &Rect,
+        out: &mut Vec<Element>,
+    ) -> Result<()> {
+        let Some((next, rest)) = path.split_last() else {
+            out.extend(folders);
+            return Ok(());
+        };
+        let mut folders = Some(folders);
+        unsafe {
+            // Also those that say they are out of view: the title bar does, but its buttons are not.
+            let all = self.uia.ControlViewCondition()?;
+            let children = node.FindAllBuildCache(TreeScope_Children, &all, &self.walk_cache)?;
+            for i in 0..children.Length()? {
+                let child = children.GetElement(i)?;
+                if folders.is_some() && self.uia.CompareElements(&child, next)?.as_bool() {
+                    self.scan_around(&child, rest, folders.take().unwrap_or_default(), window, out)?;
+                } else {
+                    let hidden = cached_bool(&child, UIA_IsOffscreenPropertyId);
+                    out.extend(read_clickable(&child, window).filter(|_| !hidden));
+                    self.query_all(&child, window, out)?;
+                }
+            }
+        }
+        // The path must have been found, or the folders would be missing.
+        folders.map_or(Ok(()), |_| Err(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into()))
     }
 
     /// Everything clickable below `root`, in one cross-process call.
@@ -264,12 +339,8 @@ impl Scanner {
             let count = children.Length()?;
             for i in 0..count {
                 let child = children.GetElement(i)?;
-                let enabled = cached_bool(&child, UIA_IsEnabledPropertyId);
-                let element = read(&child, window).filter(|e| {
-                    enabled && (e.invokable || CLICKABLE.iter().any(|t| t.0 == e.kind))
-                });
                 let is_tree = child.CachedControlType()? == UIA_TreeControlTypeId;
-                out.extend(element);
+                out.extend(read_clickable(&child, window));
                 if count >= MANY_CHILDREN || depth >= MAX_WALK_DEPTH || is_tree {
                     self.query_all(&child, window, out)?;
                 } else {
@@ -279,6 +350,81 @@ impl Scanner {
         }
         Ok(())
     }
+}
+
+/// Like `read`, for elements that were not found by `condition`.
+fn read_clickable(e: &IUIAutomationElement, window: &Rect) -> Option<Element> {
+    let enabled = cached_bool(e, UIA_IsEnabledPropertyId);
+    read(e, window).filter(|e| enabled && (e.invokable || CLICKABLE.iter().any(|t| t.0 == e.kind)))
+}
+
+/// The folder tree at the side of File Explorer and of its dialogs, if it is showing.
+fn folder_tree(window: HWND) -> Option<HWND> {
+    if !matches!(class_name(window).as_str(), "CabinetWClass" | "#32770") {
+        return None;
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
+        let found = &mut *(param.0 as *mut Vec<HWND>);
+        // Other programs have trees in dialogs too, but not in this.
+        let of_explorer = || GetParent(hwnd).is_ok_and(|p| class_name(p) == "NamespaceTreeControl");
+        if class_name(hwnd) == "SysTreeView32" && IsWindowVisible(hwnd).as_bool() && of_explorer() {
+            found.push(hwnd);
+        }
+        true.into()
+    }
+    let mut found: Vec<HWND> = vec![];
+    let _ = unsafe { EnumChildWindows(Some(window), Some(visit), LPARAM(&mut found as *mut _ as isize)) };
+    // Tabs that are not active have a tree of their own, which is hidden.
+    if let [tree] = found[..] { Some(tree) } else { None }
+}
+
+/// A window without its scroll bars, on the screen.
+fn client_rect(hwnd: HWND) -> Option<Rect> {
+    let mut corners = [POINT::default(); 2];
+    unsafe {
+        let mut r = RECT::default();
+        GetClientRect(hwnd, &mut r).ok()?;
+        corners[1] = POINT { x: r.right, y: r.bottom };
+        // Both at once, because it is mirrored in languages that are written from right to left.
+        MapWindowPoints(Some(hwnd), None, &mut corners);
+    }
+    let [a, b] = corners;
+    Some(Rect::new(a.x.min(b.x), a.y, a.x.max(b.x), b.y))
+}
+
+/// The folders of a tree that are in view, asked from the tree itself.
+fn visible_folders(tree: HWND, window: &Rect) -> Option<Vec<Element>> {
+    // In a program that Windows scales up, the tree would tell places in other units than ours.
+    if unsafe { GetDpiForWindow(tree) != screen_dpi(GetAncestor(tree, GA_ROOT)) } {
+        return None;
+    }
+    let ask = |message, w: usize, l: isize| {
+        let mut answer = 0;
+        let flags = SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT;
+        let sent = unsafe { SendMessageTimeoutW(tree, message, WPARAM(w), LPARAM(l), flags, TIMEOUT_MS, Some(&mut answer)) };
+        (sent.0 != 0).then_some(answer)
+    };
+    let area = client_rect(tree)?.intersect(window)?;
+    let mut accessible: Option<IAccessible> = None;
+    unsafe { AccessibleObjectFromWindow(tree, OBJID_CLIENT.0 as u32, &IAccessible::IID, &mut accessible as *mut _ as _).ok()? };
+    let accessible = accessible?;
+    let mut found = vec![];
+    let mut item = ask(TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE as usize, 0)?;
+    // The next "visible" one is only unfolded, and can be below the end.
+    while item != 0 && found.len() < MAX_ELEMENTS {
+        let id = VARIANT::from(ask(TVM_MAPHTREEITEMTOACCID, item, 0)? as i32);
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+        unsafe { accessible.accLocation(&mut x, &mut y, &mut w, &mut h, &id).ok()? };
+        if y >= area.bottom {
+            break;
+        }
+        if let Some(rect) = Rect::new(x, y, x + w, y + h).intersect(&area).filter(|r| r.width() >= 4 && r.height() >= 4) {
+            let name = unsafe { accessible.get_accName(&id) }.map(|n| n.to_string()).unwrap_or_default();
+            found.push(Element { rect, name, kind: UIA_TreeItemControlTypeId.0, invokable: false, opens_menu: false });
+        }
+        item = ask(TVM_GETNEXTITEM, TVGN_NEXTVISIBLE as usize, item as isize)?;
+    }
+    (!found.is_empty()).then_some(found)
 }
 
 /// Converts a cached element, or None if it has no usable area inside the window.

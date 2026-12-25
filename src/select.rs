@@ -1,4 +1,4 @@
-//! Choosing a piece of text: its first word, then its last. Pure logic, no Windows calls.
+//! Choosing a place in a text, or a piece of it: its first word, then its last. Pure logic, no Windows calls.
 
 use crate::hints::{labels, rooted};
 use crate::input::{Key, Press};
@@ -16,6 +16,17 @@ pub enum By {
     Letters,
     /// A hint for each word on the screen.
     Word,
+}
+
+/// What the text is chosen for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Copy,
+    Google,
+    /// Only select it, so that typing or pasting replaces it.
+    Replace,
+    /// Put the cursor there. One word is enough for that.
+    Cursor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +50,8 @@ pub enum Outcome {
     Cancel,
     /// From this word to that one, in the order of the text.
     Done(usize, usize),
+    /// The cursor goes before this word, or behind it.
+    Cursor { word: usize, behind: bool },
 }
 
 struct Line {
@@ -48,6 +61,7 @@ struct Line {
 
 pub struct Select {
     by: By,
+    purpose: Purpose,
     words: Vec<Rect>,
     /// How each word starts, as `plain` has it. Two characters, or one if there are no more.
     starts: Vec<String>,
@@ -80,6 +94,26 @@ fn start_of(word: &str) -> String {
     if letters.is_empty() { word.chars().take(2).map(plain).collect() } else { letters }
 }
 
+/// True if `text` begins and ends about like these words, which were read from the screen and may have
+/// wrong letters. If not, it can be something else that was selected.
+pub fn is_about(text: &str, first: &str, last: &str) -> bool {
+    let letters = |word: &str| -> Vec<char> { word.chars().filter(|c| c.is_alphanumeric()).map(plain).collect() };
+    let is_like = |a: Option<&str>, b: &str| {
+        let (a, b) = (letters(a.unwrap_or_default()), letters(b));
+        // The longest row of letters that both have, with others in between.
+        let mut row = vec![0; b.len() + 1];
+        for x in &a {
+            let mut before = 0;
+            for (j, y) in b.iter().enumerate() {
+                let best = if x == y { before + 1 } else { row[j].max(row[j + 1]) };
+                before = std::mem::replace(&mut row[j + 1], best);
+            }
+        }
+        !b.is_empty() && 3 * row[b.len()] >= 2 * a.len().max(b.len())
+    };
+    is_like(text.split_whitespace().next(), first) && is_like(text.split_whitespace().last(), last)
+}
+
 /// Words next to each other. A wide gap starts a new line, as between columns.
 fn lines(words: &[Rect]) -> Vec<Line> {
     let mut out: Vec<Line> = vec![];
@@ -100,11 +134,12 @@ fn lines(words: &[Rect]) -> Vec<Line> {
 }
 
 impl Select {
-    pub fn new(words: &[Element], by: By, letters: &str, layouts: Rc<[Layout]>) -> Self {
+    pub fn new(words: &[Element], by: By, purpose: Purpose, letters: &str, layouts: Rc<[Layout]>) -> Self {
         let rects: Vec<_> = words.iter().map(|w| w.rect).collect();
         let lines = lines(&rects);
         let mut new = Self {
             by,
+            purpose,
             open: (by == By::Line && lines.len() == 1).then_some(0),
             starts: words.iter().map(|w| start_of(&w.name)).collect(),
             words: rects,
@@ -150,6 +185,16 @@ impl Select {
 
     /// What can be done next. None where the hints say enough.
     pub fn help(&self) -> Option<String> {
+        if self.purpose == Purpose::Cursor {
+            let ends = "Shift  behind the word    Enter  end of the line    Shift+Enter  end of the paragraph";
+            return Some(match self.by {
+                By::Letters if !self.query.is_empty() => format!("Word:  {}", self.query),
+                By::Letters => "Cursor:  type the first two letters of a word    Shift  behind it".into(),
+                By::Line if self.open.is_none() => return None,
+                By::Line => format!("Cursor    {ends}"),
+                By::Word => return None,
+            });
+        }
         let start = self.from.is_none();
         let ends = "Enter  to the end of the line    Shift+Enter  to the end of the paragraph";
         Some(match self.by {
@@ -175,7 +220,7 @@ impl Select {
             Key::Letter(c) => {
                 let next = format!("{}{c}", self.typed);
                 if let Some(hint) = self.hints.iter().find(|h| h.label == next) {
-                    return self.pick(hint.target);
+                    return self.pick(hint.target, p.mods.shift);
                 }
                 if !self.hints.iter().any(|h| h.label.starts_with(&next)) {
                     return Outcome::Ignore;
@@ -221,7 +266,7 @@ impl Select {
         let complete = c == ' ' || found.0.chars().count() == 2;
         (self.query, self.matches) = found;
         match self.matches[..] {
-            [only] if complete => self.pick(Target::Word(only)),
+            [only] if complete => self.pick(Target::Word(only), p.mods.shift),
             _ if complete => {
                 let labels = labels(self.matches.len(), &self.letters);
                 self.hints = labels.into_iter().zip(&self.matches).map(|(label, &w)| Hint { label, target: Target::Word(w) }).collect();
@@ -248,8 +293,9 @@ impl Select {
         others.iter().map(|(text, _)| find(text)).find(|f| !f.is_empty()).unwrap_or_default()
     }
 
-    fn pick(&mut self, target: Target) -> Outcome {
+    fn pick(&mut self, target: Target, shift: bool) -> Outcome {
         match (target, self.from) {
+            (Target::Word(word), _) if self.purpose == Purpose::Cursor => return Outcome::Cursor { word, behind: shift },
             (Target::Line(line), _) => self.open = Some(line),
             (Target::Word(word), None) => self.from = Some(word),
             (Target::Word(word), Some(from)) => return self.done(from, word),
@@ -265,6 +311,9 @@ impl Select {
         let Some(line) = self.open.or(self.from.map(|w| self.line_of(w))) else { return Outcome::Ignore };
         let (first, last) = if paragraph { self.paragraph(line) } else { (line, line) };
         let (first, last) = (self.lines[first].words.start, self.lines[last].words.end - 1);
+        if self.purpose == Purpose::Cursor {
+            return Outcome::Cursor { word: last, behind: true };
+        }
         match self.from {
             None => Outcome::Done(first, last),
             // A line above the first word: from its start.
@@ -363,7 +412,7 @@ mod tests {
         page(&[(0, 0, "The quick brown fox"), (400, 0, "Side bar"), (0, 30, "jumps over the"), (0, 60, "lazy dog."), (0, 110, "A new one")])
     }
     fn select(by: By) -> Select {
-        Select::new(&text(), by, ABC, Rc::new([]))
+        Select::new(&text(), by, Purpose::Copy, ABC, Rc::new([]))
     }
     fn press(c: char) -> Press {
         let (key, shift) = match c {
@@ -401,6 +450,18 @@ mod tests {
     }
 
     #[test]
+    fn other_text_than_the_chosen_one_is_noticed() {
+        assert!(is_about("Hello, big world", "Hello,", "world"));
+        assert!(is_about("Hello, big world", "HeIIo", "vvorld"), "misread");
+        assert!(is_about("the quick fox.", "tne", "fox"));
+        assert!(!is_about("the password is hunter", "the", "fox"));
+        assert!(!is_about("my secret password", "File", "Edit"));
+        assert!(!is_about("", "File", "Edit"));
+        assert!(!is_about("--", "--", "--"));
+        assert!(!is_about("a", "banana", "cabbage"));
+    }
+
+    #[test]
     fn a_line_then_its_words() {
         let mut s = select(By::Line);
         assert_eq!(pick(&mut s, Target::Line(2)), Outcome::NewHints);
@@ -425,7 +486,7 @@ mod tests {
                 for words in [1, 9, 40] {
                     let text = vec!["w"; words].join(" ");
                     let page = page(&(0..lines).map(|i| (0, i * 30, text.as_str())).collect::<Vec<_>>());
-                    let mut s = Select::new(&page, By::Line, abc, Rc::new([]));
+                    let mut s = Select::new(&page, By::Line, Purpose::Copy, abc, Rc::new([]));
                     if lines > 1 {
                         pick(&mut s, Target::Line(0));
                     }
@@ -461,6 +522,23 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_needs_one_word() {
+        let cursor = |by| Select::new(&text(), by, Purpose::Cursor, ABC, Rc::new([]));
+        let at = |word, behind| Outcome::Cursor { word, behind };
+        let mut s = cursor(By::Line);
+        pick(&mut s, Target::Line(2));
+        let word = label(&s, Target::Word(7));
+        let shift = |c: char| Press { mods: Mods { shift: true, ctrl: false }, ..press(c) };
+        assert_eq!((word.len(), s.key(shift(word.chars().next().unwrap()))), (1, at(7, true)));
+        assert_eq!(pick(&mut s, Target::Word(7)), at(7, false));
+        assert_eq!(type_all(&mut s, "\n"), at(8, true), "the end of the line");
+        assert_eq!(type_all(&mut s, "⏎"), at(10, true), "the end of the paragraph");
+        assert_eq!(type_all(&mut cursor(By::Letters), "br"), at(2, false));
+        assert_eq!(pick(&mut cursor(By::Word), Target::Word(9)), at(9, false));
+        assert_eq!(type_all(&mut cursor(By::Word), "\n"), Outcome::Ignore);
+    }
+
+    #[test]
     fn backspace_goes_back_one_step_at_a_time() {
         let mut s = select(By::Line);
         for t in [Target::Line(2), Target::Word(7), Target::Line(0)] {
@@ -475,7 +553,7 @@ mod tests {
         assert_eq!((s.open, s.from), (None, None));
         assert_eq!(type_all(&mut s, "\x08"), Outcome::Ignore);
         // With a single line there is nothing to choose first.
-        let mut s = Select::new(&page(&[(0, 0, "one two")]), By::Line, ABC, Rc::new([]));
+        let mut s = Select::new(&page(&[(0, 0, "one two")]), By::Line, Purpose::Copy, ABC, Rc::new([]));
         assert_eq!((s.open, type_all(&mut s, "\x08")), (Some(0), Outcome::Ignore));
     }
 
@@ -499,7 +577,7 @@ mod tests {
         type_all(&mut s, "th\x08");
         assert_eq!((s.hints.len(), s.matches().count()), (0, 2));
         // Easily misread letters are the same, and signs before a word don't count.
-        let mut s = Select::new(&page(&[(0, 0, "(1ist 0ne")]), By::Letters, ABC, Rc::new([]));
+        let mut s = Select::new(&page(&[(0, 0, "(1ist 0ne")]), By::Letters, Purpose::Copy, ABC, Rc::new([]));
         assert_eq!((type_all(&mut s, "li"), type_all(&mut s, "on")), (Outcome::NewHints, Outcome::Done(0, 1)));
     }
 
@@ -507,7 +585,7 @@ mod tests {
     fn first_letters_in_the_wrong_layout() {
         let layout = |keys: &str| -> Layout { keys.chars().map(|c| [Some(c), c.to_uppercase().next()]).collect() };
         let layouts: Rc<[Layout]> = Rc::new([layout("qwertyuiop"), layout("йцукенгшщз")]);
-        let mut s = Select::new(&text(), By::Letters, ABC, layouts);
+        let mut s = Select::new(&text(), By::Letters, Purpose::Copy, ABC, layouts);
         type_all(&mut s, "йг");
         assert_eq!(s.from, Some(1));
     }

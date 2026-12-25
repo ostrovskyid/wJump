@@ -1,5 +1,7 @@
 //! The resident process: hotkey -> scan in the background -> a mode -> an action.
 
+use crate::arrange::Change;
+use crate::clipboard::{Problem, MSG_PROBLEM};
 use crate::commands::Group;
 use crate::config::{Config, Hotkey};
 use crate::keyboard::{self, Keyboard};
@@ -9,9 +11,9 @@ use crate::picture::Picture;
 use crate::overlay::{scale, Item, Overlay, Row};
 use crate::scanner::{is_browser, window_rect};
 use crate::repeat::Done;
-use crate::retype::{self, MSG_NOT_FIXED};
+use crate::retype;
 use crate::search::Search;
-use crate::select::{Select, Target};
+use crate::select::{Purpose, Select, Target};
 use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session};
 use crate::switcher::{self, Switcher};
@@ -19,7 +21,7 @@ use crate::virtual_desktop::{self, Desktops};
 use crate::tabs::{Tabs, MSG_TABS};
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
-use crate::{action, arrange, desktop, files, grid, help, hints, layer_hook, menus, mouse, scroll, settings};
+use crate::{action, adjust, arrange, desktop, files, google, grid, help, hints, layer_hook, menus, mouse, scroll, settings};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
@@ -246,10 +248,10 @@ impl App {
             WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
             WM_TIMER if msg.wParam.0 == PLAY_TIMER => self.next_step(),
             WM_TIMER if msg.wParam.0 == RETURN_TIMER => self.go_back(),
-            MSG_NOT_FIXED => {
-                self.log("layout: nothing to fix");
+            MSG_PROBLEM => {
+                self.log("selected text: nothing done");
                 // It comes up to a second later, and must not replace hints that are showing by then.
-                let why = retype::PROBLEMS.get(msg.wParam.0).filter(|_| self.running.is_none());
+                let why = Problem::text(msg.wParam.0).filter(|_| self.running.is_none());
                 if let Some(why) = why {
                     self.message(desktop::active(), why);
                 }
@@ -760,6 +762,22 @@ impl App {
                     self.message(target, why);
                 }
             }
+            Effect::StartAdjusting => match desktop::can_adjust(target) {
+                Ok(resizable) => {
+                    if let Some(effect) = self.running.as_mut().map(|r| r.session.start_adjusting(resizable)) {
+                        self.apply(effect);
+                    }
+                }
+                Err(why) => self.apply(Effect::Fail(why)),
+            },
+            // The keys that are shown stay where they are, so they can be read.
+            Effect::Adjust(change) => {
+                let change = match change {
+                    Change::Move(x, y) => Change::Move(scale(target, x), scale(target, y)),
+                    Change::Size(x, y) => Change::Size(scale(target, x), scale(target, y)),
+                };
+                self.report("window", desktop::adjust(target, change));
+            }
             Effect::GoToDesktop(to) => {
                 self.end();
                 self.desktop_done(target, virtual_desktop::go(to));
@@ -809,9 +827,18 @@ impl App {
                 self.log(&format!("copy {result:?}"));
                 self.message(target, if result.is_ok() { "Copied" } else { "The clipboard is in use, try again" });
             }
-            Effect::SelectText(from, to) => {
+            Effect::SelectText(from, to, purpose) => {
                 self.end();
-                action::select(from, to);
+                action::select(from, to, move || {
+                    if purpose == Purpose::Copy {
+                        let _ = action::copy_selection();
+                    }
+                });
+                self.log("select");
+            }
+            Effect::GoogleText(from, to, ends) => {
+                self.end();
+                action::select(from, to, move || google::search_dragged(from, to, ends));
                 self.log("select");
             }
             Effect::FixLayout => {
@@ -1287,6 +1314,10 @@ impl App {
                     dim: false,
                 });
                 self.overlay.list(target, rows.collect()).into_iter().collect()
+            }
+            &Mode::Adjust { resizable } => {
+                let text = if resizable { adjust::HELP } else { adjust::HELP_FIXED };
+                self.overlay.line(target, text).into_iter().collect()
             }
             Mode::Mouse => {
                 let text = if self.holding { "Mouse:  the button is down   V  let go   Esc" } else { mouse::HELP };

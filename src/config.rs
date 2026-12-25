@@ -363,8 +363,13 @@ impl Config {
         apps.sort();
         apps.dedup();
         for app in apps {
-            if let Some((a, b)) = c.with_rules(app).keys.clash() {
+            let there = c.with_rules(app);
+            if let Some((a, b)) = there.keys.clash() {
                 problems.push(format!("[{app}] \"{}\" and \"{}\" have the same key", a.label, b.label));
+            }
+            // One for all apps rightly gives way to a rule.
+            if let Some((s, label)) = there.sequence_clash().filter(|(s, _)| !c.sequences.contains(s)) {
+                problems.push(format!("[{app}] sequence: \"{}\" and \"{label}\" have the same key", s.name));
             }
         }
         (c, problems)
@@ -382,11 +387,17 @@ impl Config {
         }
     }
 
+    /// Commands whose key the rules take get another one there. Not reported: the rules stay as they are
+    /// in the file, so it would be again and again, and the settings can't be saved with a problem.
     fn with_rules(&self, app: &str) -> Self {
         let mut c = self.clone();
-        for (name, value) in self.apps.iter().filter(|a| a.app == app).flat_map(|a| &a.lines) {
+        let rules = || self.apps.iter().filter(|a| a.app == app).flat_map(|a| &a.lines);
+        for (name, value) in rules() {
             let _ = c.set(name, value);
         }
+        let named: Vec<_> = rules().map(|(name, _)| name.as_str()).collect();
+        let own: Vec<_> = c.sequences.iter().map(|s| s.key).collect();
+        c.keys.make_room(&named, &own);
         c
     }
 
@@ -549,7 +560,7 @@ mod tests {
 
     #[test]
     fn an_app_can_have_its_own_settings() {
-        let text = "font_size = 15\noff_in = Game.exe, mstsc\n[Chrome.exe]\nletters = asdf\nfont_size = 20\n[code]\nkey_hints = e";
+        let text = "font_size = 15\noff_in = Game.exe, mstsc\n[Chrome.exe]\nletters = asdf\nfont_size = 20\n[code]\nkey_hints = z";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(c.off_in, ["game", "mstsc"]);
@@ -584,7 +595,7 @@ mod tests {
 
     #[test]
     fn keys_after_the_leader_can_be_changed_but_not_doubled() {
-        let (c, problems) = Config::parse("leader = alt+space\nkey_hints = e\nkey_snap_left = z");
+        let (c, problems) = Config::parse("leader = alt+space\nkey_hints = z\nkey_snap_left = z");
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("key_hints = p\nkey_palette = p\nleader = ctrl+;");
@@ -595,21 +606,31 @@ mod tests {
     #[test]
     fn a_new_command_does_not_take_a_key_in_use() {
         use crate::commands::Command;
-        let (c, problems) = Config::parse("key_hover = n\nkey_hints = e");
+        let (c, problems) = Config::parse("key_hover = n\nkey_hints = z");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(c.keys.find(Group::Main, 'n'), Some(Command::Hover));
-        assert_eq!(c.keys.find(Group::Main, 'e'), Some(Command::Hints));
-        assert_eq!(c.keys.find(Group::Main, 'a'), Some(Command::Notifications));
+        assert_eq!(c.keys.find(Group::Main, 'z'), Some(Command::Hints));
+        assert_eq!(c.keys.find(Group::Main, 'f'), Some(Command::Notifications));
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("sequence = n | Note | ctrl+n");
         assert_eq!((c.sequences.len(), problems.len()), (1, 1), "{problems:?}");
-        assert_eq!(c.keys.find(Group::Main, 'a'), Some(Command::Notifications));
+        assert_eq!(c.keys.find(Group::Main, 'j'), Some(Command::Notifications));
         assert_eq!(c.keys.find(Group::Desktops, 'n'), Some(Command::AddDesktop), "another list");
     }
 
     #[test]
-    fn a_doubled_key_in_the_rules_of_an_app_is_reported() {
-        let (_, problems) = Config::parse("[code]\nkey_hints = p\nkey_scroll = e");
+    fn the_rules_of_an_app_win_over_other_keys() {
+        use crate::commands::Command;
+        let (c, problems) = Config::parse("[code]\nkey_hints = e\nsequence = q | Note | ctrl+n");
+        assert_eq!(problems, Vec::<String>::new());
+        let code = c.for_app("code");
+        assert_eq!((code.keys.find(Group::Main, 'e'), code.sequences.len()), (Some(Command::Hints), 1));
+        assert!(code.keys.clash().is_none());
+        assert_eq!(c.keys, Keys::default(), "other apps keep theirs");
+        let (_, problems) = Config::parse("[code]\nkey_hints = e\nsequence = e | Note | ctrl+n");
+        assert!(problems.len() == 1 && problems[0].contains("Note"), "{problems:?}");
+        assert!(Config::parse("sequence = z | Note | ctrl+n\n[code]\nkey_hints = z").1.is_empty());
+        let (_, problems) = Config::parse("[code]\nkey_hints = p\nkey_scroll = p");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("[code] "));
         assert!(Config::parse("[code]\nkey_hints = p\nkey_palette = f").1.is_empty(), "swapping is fine");

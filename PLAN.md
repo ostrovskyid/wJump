@@ -6,7 +6,7 @@ A feature gets in only if it replaces reaching for the mouse. Speed comes before
 
 ## Where we are
 
-All stages are written. 147 unit tests, 41 checks of the settings window and the checks of
+All stages are written. 155 unit tests, 41 checks of the settings window and the checks of
 `tests/e2e.ps1` with real keys and clicks pass (2026-12-24).
 
 Items still marked "(written)" have not been tried on a real desktop yet.
@@ -197,6 +197,11 @@ Replaces Fluent Search. Raycast stays for apps, files and the clipboard.
 - [x] Hints above or beside items where the screen is empty; smaller ones where it is crowded
 - [x] Turning the wheel closes hints, as they no longer fit
 - [x] Switch between scroll areas while scrolling: `Tab` or the number shown on one
+- [x] Put the cursor at any word: leader, `a`
+- [x] Google the text that is chosen, or replace it: leader, `q` and `e`
+- [x] Move and resize a window in steps: leader, `w`, `r`
+- [ ] (written) Mark administrator windows in the switcher and the palette
+- [x] File Explorer: read only the folders in view (about 40% less time in a large folder, same items)
 
 **Done when** the letters of the buttons used every day are known by heart.
 

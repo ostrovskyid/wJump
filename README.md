@@ -96,6 +96,8 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `l`, hint | copy the address of a link |
 | `n`, hint | click in a notification that is showing: open it, press its buttons or dismiss it. The hints are in a list next to it |
 | `v`, line, first word, last word | select text and copy it, see below |
+| `q` / `e`, the same way | select text and Google it / select text to replace it: type over it or paste |
+| `a`, line, word | put the cursor before a word and type there. With `Shift` on the last letter behind it |
 | `h`, hint / `c`, hint | move the mouse there / middle-click |
 | `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button |
 | `g` | click anywhere with a grid, see below |
@@ -105,6 +107,7 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `w`, then `y` `u` `b` `n` | quarters: top left, top right, bottom left, bottom right |
 | `w`, then `a` `s` `d` | left, middle, right third |
 | `w`, then `c` / `o` | center / move to the other screen |
+| `w`, then `r` | move the window in steps with `H` `J` `K` `L`, with `Shift` make it narrower, taller, shorter or wider, with `Ctrl` in small steps, until `Esc` |
 | `w`, then `x` / `m` + letter | close the window / mark it |
 | `d`, then `h` `l` or `1`-`9` | go to another virtual desktop |
 | `d`, then `H` `L` or `Shift` + number | take the window along to that desktop |
@@ -125,6 +128,9 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 
 `Enter` takes the whole line, or what is left of it after the first word. `Shift+Enter` does the same with the
 paragraph. `Backspace` goes back one step.
+
+The words are chosen the same way to Google the text (`q`), replace it (`e`) or put the cursor there (`a`).
+For the cursor one word is enough, and `Enter` puts it at the end of the line.
 
 ### Grid
 
@@ -202,7 +208,8 @@ git push origin v0.1.0
 Tests: `cargo test`, `node tests/settings.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
 mouse for about a minute).
 
-Apps running as administrator can only be clicked if wJump runs as administrator too.
+Apps running as administrator can only be clicked if wJump runs as administrator too. The window list marks
+them with "Admin".
 
 See [PLAN.md](PLAN.md) for what is left. Notes for contributors are in [CLAUDE.md](CLAUDE.md).
 

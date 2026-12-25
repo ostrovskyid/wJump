@@ -11,6 +11,56 @@ pub enum Side {
     Right,
 }
 
+/// A step to the right and down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Move(i32, i32),
+    /// That much wider and taller.
+    Size(i32, i32),
+}
+
+/// What is left of a window at the edge of the screens, and its smallest size.
+const REST: i32 = 100;
+
+/// How far a step may be made longer to get over a gap between two screens, such as a taskbar.
+const JUMP: i32 = 300;
+
+/// Where a window is after a step. `screen` is the one it is on.
+pub fn stepped(window: Rect, change: Change, screen: Rect, screens: &[Rect]) -> Rect {
+    match change {
+        Change::Move(x, y) => {
+            let at = |left, top| Rect::new(left, top, left + window.width(), top + window.height());
+            // The title bar must stay in reach.
+            let in_reach = |r: &Rect| {
+                screens.iter().any(|s| {
+                    (s.top..=s.bottom - REST).contains(&r.top) && r.right.min(s.right) - r.left.max(s.left) >= REST.min(r.width())
+                })
+            };
+            // Large steps mean large scaling, and so a taller taskbar.
+            let longest = (JUMP / x.abs().max(y.abs()).max(1)).max(4);
+            let steps = (1..=longest).map(|n| at(window.left + n * x, window.top + n * y));
+            steps.into_iter().find(in_reach).unwrap_or_else(|| {
+                let left = (window.left + x).min(screen.right - REST).max(screen.left + REST - window.width());
+                at(left, (window.top + y).min(screen.bottom - REST).max(screen.top))
+            })
+        }
+        Change::Size(x, y) => {
+            let (left, right) = sized((window.left, window.right), x, (screen.left, screen.right));
+            let (top, bottom) = sized((window.top, window.bottom), y, (screen.top, screen.bottom));
+            Rect::new(left, top, right, bottom)
+        }
+    }
+}
+
+/// Moves the far edge. Where the screen ends, a window goes on growing at the near one.
+fn sized((near, far): (i32, i32), by: i32, (first, last): (i32, i32)) -> (i32, i32) {
+    if by <= 0 {
+        return (near, far.min((far + by).max(near.max(first) + REST)));
+    }
+    let end = (far + by).min(last).max(far);
+    (near.min((near - (by - (end - far))).max(first)), end)
+}
+
 /// The closest of `others` on that side of `from`.
 pub fn neighbour(from: Rect, others: &[Rect], side: Side) -> Option<usize> {
     let (x, y) = from.center();
@@ -153,6 +203,57 @@ mod tests {
         assert_eq!(next_screen(a, &[a]), None);
         assert_eq!(transferred(Rect::new(1000, 0, 2000, 1000), a, b), Rect::new(-500, 0, 0, 500));
         assert_eq!(transferred(Rect::new(-100, 0, 1000, 1000), a, b), Rect::new(-1000, 0, -500, 500));
+    }
+
+    #[test]
+    fn windows_move_in_steps_and_stay_in_reach() {
+        let (screen, left) = (Rect::new(0, 0, 2000, 1000), Rect::new(-1000, 0, 0, 1000));
+        let moved = |w, x, y| stepped(w, Change::Move(x, y), screen, &[screen, left]);
+        let window = Rect::new(20, 30, 520, 430);
+        assert_eq!(moved(window, -40, 40), Rect::new(-20, 70, 480, 470));
+        assert_eq!(moved(window, 0, -40).top, 0);
+        assert_eq!(moved(window, 5000, 5000), Rect::new(1900, 900, 2400, 1300));
+        let at_the_edge = Rect::new(-1390, 0, -890, 400);
+        assert_eq!(stepped(at_the_edge, Change::Move(-40, 0), left, &[screen, left]).right, -900);
+    }
+
+    #[test]
+    fn a_window_never_goes_where_no_screen_is() {
+        // The right one is lower than the left one, and there is a taskbar above the one below.
+        let (high, low, below) = (Rect::new(0, 0, 2560, 1400), Rect::new(2560, 0, 4480, 1040), Rect::new(0, 1440, 2560, 2840));
+        let moved = |w, x, y, screen| stepped(w, Change::Move(x, y), screen, &[high, low, below]);
+        let mut w = Rect::new(3000, 100, 3500, 500);
+        for _ in 0..100 {
+            w = moved(w, 0, 40, low);
+        }
+        assert_eq!(w.top, 940);
+        assert_eq!(moved(Rect::new(3000, 0, 3500, 400), 0, -40, low).top, 0);
+        // From one to the other and back.
+        assert_eq!(moved(Rect::new(2100, 0, 2600, 400), 40, 0, high).left, 2140);
+        let over = moved(Rect::new(100, 1300, 600, 1700), 0, 40, high);
+        assert_eq!(over.top, 1460);
+        assert_eq!(moved(over, 0, -40, below).top, 1300);
+        // At 300% the steps and the taskbar are three times as large.
+        let screens = [Rect::new(0, 0, 3840, 2016), Rect::new(0, 2160, 3840, 4176)];
+        let down = stepped(Rect::new(0, 1916, 900, 2500), Change::Move(0, 120), screens[0], &screens);
+        assert_eq!(down.top, 2276);
+        assert_eq!(stepped(down, Change::Move(0, -120), screens[1], &screens).top, 1916);
+    }
+
+    #[test]
+    fn a_window_grows_where_there_is_room() {
+        let screen = Rect::new(0, 0, 2000, 1000);
+        let sized = |w, x, y| stepped(w, Change::Size(x, y), screen, &[screen]);
+        let window = Rect::new(100, 100, 600, 500);
+        assert_eq!(sized(window, 40, 0), Rect::new(100, 100, 640, 500));
+        assert_eq!(sized(window, 0, -40), Rect::new(100, 100, 600, 460));
+        assert_eq!(sized(window, -5000, 0), Rect::new(100, 100, 200, 500));
+        // The right half of the screen, and one that is almost there.
+        assert_eq!(sized(Rect::new(1000, 0, 2000, 1000), 40, 40), Rect::new(960, 0, 2000, 1000));
+        assert_eq!(sized(Rect::new(1000, 0, 1990, 500), 40, 0), Rect::new(970, 0, 2000, 500));
+        // What hangs over the edge stays there.
+        assert_eq!(sized(Rect::new(-50, 0, 2100, 500), 40, 0), Rect::new(-50, 0, 2100, 500));
+        assert_eq!(sized(Rect::new(0, 0, 60, 500), -40, 0), Rect::new(0, 0, 60, 500));
     }
 
     #[test]

@@ -2,8 +2,8 @@
 //! when the layer is on. It has its own thread, so nothing wJump does can slow down typing.
 
 use crate::action::{self, is_down};
-use crate::{google, retype};
 use crate::layer::{Event, Layer, Map, Step, CAPSLOCK, RIGHT_SHIFT};
+use crate::{google, retype};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;

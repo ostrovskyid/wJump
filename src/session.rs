@@ -1,6 +1,8 @@
 //! One use of wJump, from the hotkey to the click: what is showing, and what a key or a scan result
 //! leads to. Pure logic: it returns effects, and `app.rs` carries them out.
 
+use crate::adjust;
+use crate::arrange::Change;
 use crate::commands::{Command, Group, Keys};
 use crate::grid::{self, Grid};
 use crate::help;
@@ -12,7 +14,7 @@ use crate::mouse;
 use crate::repeat::Done;
 use crate::search::{self, Search};
 use crate::scroll;
-use crate::select::{self, By, Select};
+use crate::select::{self, By, Purpose, Select};
 use crate::switcher::{self, Switcher};
 use crate::virtual_desktop::To;
 use std::rc::Rc;
@@ -32,6 +34,8 @@ pub enum Mode {
     /// Waiting for the letter of a window mark, to set it or to go there.
     Mark { set: bool },
     Mouse,
+    /// Moving the window and changing its size, if it can be changed.
+    Adjust { resizable: bool },
     Grid(Grid),
     Switch(Switcher),
     /// The cheat sheet, and what was showing before.
@@ -64,6 +68,9 @@ pub enum Effect {
     ListWindows,
     /// A command about windows.
     Window(Command),
+    /// Go on with keys that move the window.
+    StartAdjusting,
+    Adjust(Change),
     FocusWindow(isize),
     GoToDesktop(To),
     /// Move the window there and follow it.
@@ -73,7 +80,9 @@ pub enum Effect {
     SetMark(char),
     GoToMark(char),
     Copy(String),
-    SelectText((i32, i32), (i32, i32)),
+    SelectText((i32, i32), (i32, i32), Purpose),
+    /// Select from here to there and look it up. The first and last word are to check what got selected.
+    GoogleText((i32, i32), (i32, i32), [String; 2]),
     /// Correct the selected text.
     FixLayout,
     /// One of the user's own sequences, by its number.
@@ -95,7 +104,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | ClickHereAndEnd | FixLayout | Play(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | Copy(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | Play(_) | HandOver(_)
         )
     }
 }
@@ -130,6 +139,7 @@ pub struct Session {
     pub browser: bool,
     /// How text is selected, and the letters for its hints.
     pub select_by: By,
+    purpose: Purpose,
     pub letters: String,
     /// To find names that were typed in the wrong keyboard layout.
     pub layouts: Rc<[Layout]>,
@@ -165,6 +175,7 @@ impl Session {
             type_names: false,
             browser: false,
             select_by: By::Line,
+            purpose: Purpose::Copy,
             letters: String::new(),
             layouts: Rc::new([]),
             several: false,
@@ -204,7 +215,10 @@ impl Session {
             Command::Notifications => scan(Action::Click, Find::Notifications),
             Command::Hover => scan(Action::Hover, Find::Clickable),
             Command::MiddleClick => scan(Action::MiddleClick, Find::Clickable),
-            Command::SelectText => scan(Action::Click, Find::Words),
+            Command::SelectText => self.choose_text(Purpose::Copy),
+            Command::GoogleText => self.choose_text(Purpose::Google),
+            Command::ReplaceText => self.choose_text(Purpose::Replace),
+            Command::PutCursor => self.choose_text(Purpose::Cursor),
             Command::Scroll => Effect::Scan(Find::ScrollAreas),
             Command::Switch => Effect::ListWindows,
             Command::Palette => Effect::Scan(Find::Palette),
@@ -227,10 +241,20 @@ impl Session {
             Command::Mark => self.show_mode(Mode::Mark { set: true }),
             Command::Jump => self.show_mode(Mode::Mark { set: false }),
             Command::Mouse => self.show_mode(Mode::Mouse),
+            Command::Adjust => Effect::StartAdjusting,
             Command::Grid => self.show_mode(Mode::Grid(Grid::new(self.window))),
             Command::FixLayout => Effect::FixLayout,
             _ => Effect::Window(command),
         }
+    }
+
+    pub fn start_adjusting(&mut self, resizable: bool) -> Effect {
+        self.show_mode(Mode::Adjust { resizable })
+    }
+
+    fn choose_text(&mut self, purpose: Purpose) -> Effect {
+        self.purpose = purpose;
+        Effect::Scan(Find::Words)
     }
 
     /// The hotkey of the switcher was pressed again.
@@ -413,7 +437,7 @@ impl Session {
             Find::Notifications if self.elements.is_empty() => Effect::Fail("No notification is showing. Win+N opens the last ones"),
             Find::Text | Find::Words if self.elements.is_empty() => Effect::Fail("No text found here"),
             Find::Words => {
-                let select = Select::new(&self.elements, self.select_by, &self.letters, self.layouts.clone());
+                let select = Select::new(&self.elements, self.select_by, self.purpose, &self.letters, self.layouts.clone());
                 self.mode = Mode::Select(select);
                 Effect::PlaceHints
             }
@@ -571,7 +595,16 @@ impl Session {
                 select::Outcome::Cancel => Some(Effect::End),
                 select::Outcome::Done(from, to) => {
                     let (a, b) = (self.elements[from].rect, self.elements[to].rect);
-                    Some(Effect::SelectText((a.left, a.center().1), (b.right, b.center().1)))
+                    let (start, end) = ((a.left, a.center().1), (b.right, b.center().1));
+                    Some(if self.purpose == Purpose::Google {
+                        Effect::GoogleText(start, end, [from, to].map(|w| self.elements[w].name.clone()))
+                    } else {
+                        Effect::SelectText(start, end, self.purpose)
+                    })
+                }
+                select::Outcome::Cursor { word, behind } => {
+                    let r = self.elements[word].rect;
+                    Some(Effect::Click(Action::Click, (if behind { r.right } else { r.left }, r.center().1)))
                 }
             },
             &mut Mode::Scroll(area) => match scroll::key(press, step) {
@@ -622,6 +655,12 @@ impl Session {
                     self.mode = Mode::Mouse;
                     Some(Effect::PutMouse(at))
                 }
+            },
+            &mut Mode::Adjust { resizable } => match adjust::key(press) {
+                adjust::Outcome::Ignore => None,
+                adjust::Outcome::Cancel => Some(Effect::End),
+                adjust::Outcome::Change(Change::Size(..)) if !resizable => None,
+                adjust::Outcome::Change(change) => Some(Effect::Adjust(change)),
             },
             Mode::Mouse => match mouse::key(press) {
                 mouse::Outcome::Ignore => None,
@@ -1089,15 +1128,40 @@ mod tests {
             s.scanned(1, Find::Words, Some(found(&["a", "b", "c"], &[])), &mut labels, STEP);
             keys(&mut s, typed)
         };
-        let wanted = || SelectText((0, 10), (220, 10));
+        let wanted = || SelectText((0, 10), (220, 10), Purpose::Copy);
         assert_eq!(choose(By::Word, "ad"), [PlaceHints, wanted()]);
         assert_eq!(choose(By::Word, "da"), [PlaceHints, wanted()]);
-        assert_eq!(choose(By::Word, "ss"), [PlaceHints, SelectText((100, 10), (120, 10))]);
+        assert_eq!(choose(By::Word, "ss"), [PlaceHints, SelectText((100, 10), (120, 10), Purpose::Copy)]);
         // The gaps are so wide that each word is a line of its own.
-        assert_eq!(choose(By::Line, "s\n"), [PlaceHints, SelectText((100, 10), (120, 10))]);
+        assert_eq!(choose(By::Line, "s\n"), [PlaceHints, SelectText((100, 10), (120, 10), Purpose::Copy)]);
         assert_eq!(choose(By::Letters, "a c "), [PlaceHints, PlaceHints, PlaceHints, wanted()]);
         assert!(choose(By::Word, "/ ").is_empty());
         assert_eq!(choose(By::Line, "↓"), [HandOver(Key::Down)]);
+    }
+
+    #[test]
+    fn chosen_text_can_be_for_other_things() {
+        let choose = |key: &str, typed: &str| {
+            let (mut s, _) = after_leader(key);
+            (s.select_by, s.letters) = (By::Word, LETTERS.into());
+            s.wait_for(1);
+            s.scanned(1, Find::Words, Some(found(&["a", "b", "c"], &[])), &mut labels, STEP);
+            keys(&mut s, typed).pop()
+        };
+        assert_eq!(choose("q", "as"), Some(GoogleText((0, 10), (120, 10), ["a".into(), "b".into()])));
+        assert_eq!(choose("e", "as"), Some(SelectText((0, 10), (120, 10), Purpose::Replace)));
+        assert_eq!(choose("a", "s"), Some(Click(Action::Click, (100, 10))));
+        assert_eq!(choose("a", "S"), Some(Click(Action::Click, (120, 10))), "with Shift behind the word");
+    }
+
+    #[test]
+    fn a_window_is_moved_until_escape() {
+        let (mut s, _) = after_leader("w");
+        assert_eq!(keys(&mut s, "r"), [StartAdjusting]);
+        s.start_adjusting(true);
+        assert_eq!(keys(&mut s, "hJ\x1b"), [Effect::Adjust(Change::Move(-40, 0)), Effect::Adjust(Change::Size(0, 40)), End]);
+        s.start_adjusting(false);
+        assert_eq!(keys(&mut s, "J↓"), [Effect::Adjust(Change::Move(0, 40))]);
     }
 
     #[test]
@@ -1265,7 +1329,7 @@ mod tests {
     fn a_sequence_starts_with_its_key_or_from_the_palette() {
         let leader = || Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec!['x', 'N']);
         assert_eq!(keys(&mut leader(), "N"), [Play(1)]);
-        assert_eq!(keys(&mut leader(), "q"), []);
+        assert_eq!(keys(&mut leader(), "z"), []);
         assert_eq!(keys(&mut leader(), "wN"), [Redraw], "only right after the leader key");
         let mut all = found(&[], &[]);
         all.menu.push(MenuItem { path: "New note".into(), run: Run::Sequence(1) });

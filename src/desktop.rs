@@ -1,11 +1,12 @@
 //! Which windows are on the screen, and what covers what.
 
-use crate::arrange::{self, Side};
+use crate::arrange::{self, Change, Side};
 use crate::commands::Command;
 use crate::model::Rect;
 use crate::scanner::{class_name, window_rect};
 use crate::virtual_desktop::{self, Locator, To};
 use std::ffi::c_void;
+use std::sync::LazyLock;
 use windows::core::{w, Result, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -105,18 +106,26 @@ pub struct Window {
     pub hwnd: HWND,
     pub app: String,
     pub title: String,
+    /// See `is_out_of_reach`.
+    pub out_of_reach: bool,
 }
 
 impl Window {
+    fn new(hwnd: HWND) -> Self {
+        let (app, out_of_reach) = with_process(hwnd, |p| (name_of(p), is_above_us(p))).unwrap_or_default();
+        Self { hwnd, app, title: title(hwnd), out_of_reach }
+    }
+
     pub fn name(&self) -> String {
-        format!("{}   ({})", self.title, self.app)
+        // In front, because the end of a long title is cut off.
+        let mark = if self.out_of_reach { "Admin:  " } else { "" };
+        format!("{mark}{}   ({})", self.title, self.app)
     }
 }
 
 /// All application windows besides `target`, the last used first. Never waits for an app.
 pub fn windows(target: HWND) -> Vec<Window> {
-    let named = |hwnd| Window { hwnd, app: app_name(hwnd), title: title(hwnd) };
-    open_windows().into_iter().filter(|&h| h != target && is_app_window(h)).map(named).collect()
+    open_windows().into_iter().filter(|&h| h != target && is_app_window(h)).map(Window::new).collect()
 }
 
 /// Windows on other desktops, with the name of their desktop. Asks the shell, so not for the UI
@@ -129,7 +138,7 @@ pub fn windows_elsewhere() -> Vec<(Window, String)> {
     }
     let found = hidden.into_iter().filter(|&h| is_app_window(h)).filter_map(|hwnd| {
         let desktop = place.desktop_of(hwnd).filter(|&d| d != place.all.current)?;
-        Some((Window { hwnd, app: app_name(hwnd), title: title(hwnd) }, place.all.name(desktop)))
+        Some((Window::new(hwnd), place.all.name(desktop)))
     });
     found.collect()
 }
@@ -168,23 +177,31 @@ pub fn title(hwnd: HWND) -> String {
 
 /// The program a window belongs to, as "chrome" for chrome.exe.
 pub fn app_name(hwnd: HWND) -> String {
+    with_process(hwnd, name_of).unwrap_or_default()
+}
+
+/// Asks something about the process of a window. None if Windows refuses.
+fn with_process<T>(hwnd: HWND, ask: impl FnOnce(HANDLE) -> T) -> Option<T> {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return String::new();
-        };
-        let mut path = [0u16; 520];
-        let mut n = path.len() as u32;
-        let read = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let answer = ask(process);
         let _ = CloseHandle(process);
-        if read.is_err() {
-            return String::new();
-        }
-        let path = String::from_utf16_lossy(&path[..n as usize]).to_lowercase();
-        let file = path.rsplit('\\').next().unwrap_or_default();
-        file.strip_suffix(".exe").unwrap_or(file).to_string()
+        Some(answer)
     }
+}
+
+fn name_of(process: HANDLE) -> String {
+    let mut path = [0u16; 520];
+    let mut n = path.len() as u32;
+    let read = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n) };
+    if read.is_err() {
+        return String::new();
+    }
+    let path = String::from_utf16_lossy(&path[..n as usize]).to_lowercase();
+    let file = path.rsplit('\\').next().unwrap_or_default();
+    file.strip_suffix(".exe").unwrap_or(file).to_string()
 }
 
 pub fn exists(hwnd: HWND) -> bool {
@@ -257,7 +274,7 @@ fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
             Command::Maximize => _ = ShowWindowAsync(target, SW_MAXIMIZE),
             Command::Minimize => _ = ShowWindowAsync(target, SW_MINIMIZE),
             Command::Close => PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0))?,
-            _ => return arrange_window(target, command, style.contains(WS_THICKFRAME)),
+            _ => return arrange_window(target, command, is_resizable(target)),
         }
     }
     Ok(None)
@@ -313,6 +330,47 @@ fn screens() -> Vec<Rect> {
     found
 }
 
+/// Without the invisible border.
+fn visible_rect(hwnd: HWND) -> Result<Rect> {
+    let mut frame = RECT::default();
+    let out = &mut frame as *mut _ as *mut c_void;
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out, size_of::<RECT>() as u32)? };
+    Ok(Rect::new(frame.left, frame.top, frame.right, frame.bottom))
+}
+
+fn is_resizable(hwnd: HWND) -> bool {
+    WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32).contains(WS_THICKFRAME)
+}
+
+/// Whether a window that can be moved can change its size too, or why it can't be moved.
+pub fn can_adjust(hwnd: HWND) -> std::result::Result<bool, &'static str> {
+    if unsafe { IsHungAppWindow(hwnd) }.as_bool() {
+        return Err("This window is not responding");
+    }
+    if is_shell(hwnd) {
+        return Err("No window is active");
+    }
+    Ok(is_resizable(hwnd))
+}
+
+/// Moves a window or changes its size by one step.
+pub fn adjust(hwnd: HWND, change: Change) -> Result<()> {
+    unsafe {
+        if IsHungAppWindow(hwnd).as_bool() {
+            return Ok(()); // it would block us
+        }
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let visible = visible_rect(hwnd)?;
+        let to = arrange::stepped(visible, change, screen_of(hwnd)?, &screens());
+        let to = arrange::with_border(to, window_rect(hwnd)?, visible);
+        let keep = if matches!(change, Change::Move(..)) { SWP_NOSIZE } else { SET_WINDOW_POS_FLAGS(0) };
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | keep;
+        SetWindowPos(hwnd, None, to.left, to.top, to.width(), to.height(), flags)
+    }
+}
+
 /// Puts a window somewhere else on the screens.
 unsafe fn arrange_window(hwnd: HWND, command: Command, resizable: bool) -> Result<Option<&'static str>> {
     let screen = screen_of(hwnd)?;
@@ -328,10 +386,7 @@ unsafe fn arrange_window(hwnd: HWND, command: Command, resizable: bool) -> Resul
     if maximized {
         let _ = ShowWindow(hwnd, SW_RESTORE);
     }
-    let mut frame = RECT::default();
-    let out = &mut frame as *mut _ as *mut c_void;
-    DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out, size_of::<RECT>() as u32)?;
-    let visible = Rect::new(frame.left, frame.top, frame.right, frame.bottom);
+    let visible = visible_rect(hwnd)?;
     let to = match (command, part, next) {
         (_, Some(part), _) => part,
         (Command::NextScreen, _, Some(next)) if resizable => arrange::transferred(visible, screen, next),
@@ -372,17 +427,13 @@ pub fn is_active(hwnd: HWND) -> bool {
 /// True if the window's app runs as administrator and wJump does not. Windows then blocks our clicks,
 /// and doesn't show us its keys, so letters typed for a hint would land in the app.
 pub fn is_out_of_reach(hwnd: HWND) -> bool {
-    unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
-        };
-        let theirs = is_elevated(process);
-        let _ = CloseHandle(process);
-        // Being refused the token is itself a sign of higher rights.
-        theirs.unwrap_or(true) && !is_elevated(GetCurrentProcess()).unwrap_or(false)
-    }
+    with_process(hwnd, is_above_us).unwrap_or(false)
+}
+
+fn is_above_us(process: HANDLE) -> bool {
+    static WE_ARE: LazyLock<bool> = LazyLock::new(|| unsafe { is_elevated(GetCurrentProcess()) }.unwrap_or(false));
+    // Being refused the token is itself a sign of higher rights.
+    !*WE_ARE && unsafe { is_elevated(process) }.unwrap_or(true)
 }
 
 unsafe fn is_elevated(process: HANDLE) -> Option<bool> {

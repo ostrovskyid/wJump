@@ -65,13 +65,20 @@ pub fn drag(from: Point, to: Point) {
     std::thread::spawn(move || drag_now(from, to));
 }
 
-/// Selects text by dragging over it, then copies it.
-pub fn select(from: Point, to: Point) {
-    std::thread::spawn(move || -> Result<()> {
-        drag_now(from, to)?;
-        std::thread::sleep(Duration::from_millis(60));
-        copy_selection()
+/// Selects text by dragging over it, then does something with it.
+pub fn select(from: Point, to: Point, then: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        if select_now(from, to).is_ok() {
+            then();
+        }
     });
+}
+
+/// Not for the UI thread, it takes a moment.
+pub fn select_now(from: Point, to: Point) -> Result<()> {
+    drag_now(from, to)?;
+    std::thread::sleep(Duration::from_millis(60));
+    Ok(())
 }
 
 pub fn copy_selection() -> Result<()> {

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod action;
+mod adjust;
 mod app;
 mod arrange;
 mod clipboard;

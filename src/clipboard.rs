@@ -4,11 +4,44 @@ use crate::{action, overlay};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 use windows::core::{Error, Result};
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP};
+
+/// Posted to the overlay's window when something with the selected text did not work. wparam is a `Problem`.
+pub const MSG_PROBLEM: u32 = WM_APP + 33;
+
+#[derive(Clone, Copy)]
+pub enum Problem {
+    NotSelected,
+    ManyLines,
+    NoReading,
+    CantBeSelected,
+}
+
+impl Problem {
+    /// In the order of the enum.
+    const TEXTS: [&str; 4] = [
+        "Select the text first",
+        "Select text on one line",
+        "No other keyboard layout can type this",
+        "This text can't be selected",
+    ];
+
+    pub fn text(number: usize) -> Option<&'static str> {
+        Self::TEXTS.get(number).copied()
+    }
+
+    /// Has it shown to the user.
+    pub fn tell(self) {
+        let _ = unsafe {
+            FindWindowW(overlay::CLASS, None)
+                .and_then(|w| PostMessageW(Some(w), MSG_PROBLEM, WPARAM(self as usize), LPARAM(0)))
+        };
+    }
+}
 
 const COPY_MS: u64 = 1000;
 /// Putting the clipboard back is worth waiting for.
