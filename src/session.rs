@@ -165,7 +165,7 @@ pub struct Session {
     pub scenes: Vec<char>,
     /// The usable part of the screen the window is on.
     pub screen: Rect,
-    keys: Keys,
+    pub keys: Keys,
     /// The keys of the user's own sequences.
     sequences: Vec<char>,
     /// What the next hints do.
@@ -192,6 +192,10 @@ pub struct Session {
     find: Find,
     /// What was just done, to be remembered.
     pub done: Option<Done>,
+    /// The command that was just used, to be counted.
+    pub used: Option<Command>,
+    /// The hints are hidden as long as a key is held.
+    pub peeking: bool,
     /// Tabs that were found before the list they belong to was ready.
     early: Vec<MenuItem>,
 }
@@ -224,6 +228,8 @@ impl Session {
             repeating: false,
             find: Find::Clickable,
             done: None,
+            used: None,
+            peeking: false,
             early: vec![],
         }
     }
@@ -234,6 +240,7 @@ impl Session {
 
     /// Carries out what was chosen after the leader key or in the palette.
     pub fn command(&mut self, command: Command) -> Effect {
+        self.used = Some(command);
         let mut scan = |action, find| {
             self.action = action;
             Effect::Scan(find)
@@ -431,6 +438,7 @@ impl Session {
     pub fn wait_for(&mut self, scan: u32) {
         self.scan = scan;
         self.early.clear();
+        self.peeking = false;
         if !matches!(self.mode, Mode::Scanning(_)) {
             self.mode = Mode::Scanning(vec![]);
         }
@@ -678,6 +686,38 @@ impl Session {
         }
     }
 
+    /// A hint was dragged with the mouse, to another one or just to a place. Its item is dragged there.
+    pub fn drop_hint(&self, from: usize, over: Option<Under>, at: (i32, i32)) -> Option<Effect> {
+        // Others are not in the window, or have their hint somewhere else.
+        let Mode::Hints { purpose: Find::Clickable | Find::Opened | Find::Links | Find::Text, .. } = self.mode else { return None };
+        let item = self.elements.get(from)?.rect;
+        let to = match over {
+            Some(Under::Hint(i)) => self.elements.get(i)?.rect.center(),
+            _ => at,
+        };
+        let inside = (item.left..item.right).contains(&to.0) && (item.top..item.bottom).contains(&to.1);
+        (!inside).then(|| Effect::Drag(item.center(), to))
+    }
+
+    /// True if this key hides the hints while it is held.
+    fn peeks(&self, press: &Press) -> bool {
+        let here = match &self.mode {
+            // It can be a letter in other layouts, and those search.
+            Mode::Hints { names: Some(search), .. } => search.query().is_empty() && !press.text.is_some_and(char::is_alphabetic),
+            Mode::Hints { .. } | Mode::Select(_) => true,
+            _ => false,
+        };
+        here && press.key == Key::Quote && !press.repeat && !press.mods.ctrl && !press.mods.shift
+    }
+
+    /// The key for that was let go of.
+    pub fn stop_peeking(&mut self) -> Option<Effect> {
+        if let Mode::Scanning(pending) = &mut self.mode {
+            pending.retain(|p| p.key != Key::Quote);
+        }
+        std::mem::take(&mut self.peeking).then_some(Effect::Redraw)
+    }
+
     /// True if a click next to what is showing closes it. In the other modes there are clicks to be expected.
     pub fn closes_on_click(&self) -> bool {
         !matches!(self.mode, Mode::Scanning(_) | Mode::Scroll(_) | Mode::Mouse | Mode::Adjust { .. })
@@ -744,6 +784,19 @@ impl Session {
 
     /// None if the key means nothing here.
     pub fn key(&mut self, press: Press, step: i32) -> Option<Effect> {
+        if self.peeking && press.key == Key::Quote && press.repeat {
+            return None;
+        }
+        // Another key brings the hints back, also should it be missed that this one went up.
+        let hidden = std::mem::take(&mut self.peeking);
+        if self.peeks(&press) {
+            self.peeking = true;
+            return Some(Effect::Redraw);
+        }
+        self.key_now(press, step).or(hidden.then_some(Effect::Redraw))
+    }
+
+    fn key_now(&mut self, press: Press, step: i32) -> Option<Effect> {
         let typing = match &self.mode {
             Mode::Scanning(_) | Mode::Search(_) | Mode::Help(_) => true,
             Mode::Hints { names: Some(search), .. } => !search.query().is_empty(),
@@ -1016,6 +1069,32 @@ mod tests {
 
     fn keys(s: &mut Session, text: &str) -> Vec<Effect> {
         text.chars().filter_map(|c| s.key(press(c), STEP)).collect()
+    }
+
+    #[test]
+    fn a_held_key_hides_the_hints() {
+        let (quote, held) = (Press { key: Key::Quote, text: Some('\''), ..press('a') }, Press { key: Key::Quote, repeat: true, ..press('a') });
+        let mut s = Session::new(Rect::new(0, 0, 900, 900));
+        s.scanned(0, Find::Clickable, Some(found(&["One", "Two"], &[])), &mut labels, STEP);
+        assert_eq!((s.key(quote, STEP), s.peeking, s.key(held, STEP)), (Some(Redraw), true, None));
+        assert_eq!((s.stop_peeking(), s.peeking, s.stop_peeking()), (Some(Redraw), false, None));
+        // Any other key shows them again, also one that means nothing.
+        s.key(quote, STEP);
+        assert_eq!((s.key(press('z'), STEP), s.peeking), (Some(Redraw), false));
+        s.key(quote, STEP);
+        assert_eq!(s.key(press('s'), STEP), Some(Click(Action::Click, (110, 10))));
+    }
+
+    #[test]
+    fn a_hint_is_dragged_with_the_mouse() {
+        let mut s = Session::new(Rect::new(0, 0, 900, 900));
+        s.scanned(0, Find::Clickable, Some(found(&["One", "Two"], &[])), &mut labels, STEP);
+        assert_eq!(s.drop_hint(0, None, (400, 300)), Some(Drag((10, 10), (400, 300))));
+        assert_eq!(s.drop_hint(0, Some(Under::Hint(1)), (103, 25)), Some(Drag((10, 10), (110, 10))), "to the item of that hint");
+        assert_eq!(s.drop_hint(0, None, (15, 5)), None, "a slip");
+        s.scanned(0, Find::ScrollAreas, Some(found(&["One", "Two"], &[])), &mut labels, STEP);
+        s.mode = Mode::Mouse;
+        assert_eq!(s.drop_hint(0, None, (400, 300)), None);
     }
 
     #[test]

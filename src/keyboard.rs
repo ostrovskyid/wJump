@@ -21,6 +21,9 @@ pub const MSG_UNHOOK: u32 = WM_APP + 3;
 /// Alt was let go of, after `with_alt`.
 pub const MSG_ALT_UP: u32 = WM_APP + 4;
 
+/// The key that hides the hints while it is held was let go of.
+pub const MSG_PEEKED: u32 = WM_APP + 5;
+
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 /// Ctrl may still be held from the hotkey; it only counts once it was released.
@@ -173,6 +176,9 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, shift: bool, was_down: bool, ti
         let ours = slot.swap(false, Relaxed);
         if ours && vk == VK_TAB {
             alt_tab::let_go();
+        }
+        if ours && vk == VK_OEM_7 && CAPTURING.load(Relaxed) {
+            post(MSG_PEEKED, 0, 0);
         }
         if ours && !CAPTURING.load(Relaxed) && !any_swallowed() {
             post(MSG_UNHOOK, 0, 0);

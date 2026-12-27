@@ -48,6 +48,7 @@ mod tabs;
 mod training;
 mod tray;
 mod tutor;
+mod usage;
 mod virtual_desktop;
 mod webview;
 mod worker;

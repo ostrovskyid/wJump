@@ -50,6 +50,10 @@ In wJump's own lists the arrows choose and `Enter` runs. `Right` and `Left` go i
 Press `?` while hints or any panel are showing, or `Ctrl+Space` and then `?`: every key on one screen,
 as you have set them. Any key goes back to what you were doing.
 
+### Looking under the hints
+
+Hold `'` while hints are showing: they are hidden until you let go.
+
 ### Practising
 
 Right-click the icon next to the clock and choose *Practise the keys*, or press `Ctrl+Space`, `p` and type `practise`.
@@ -104,6 +108,8 @@ Everything wJump shows can be clicked as well: hints, the rows of every list, th
 help, such as `Esc`. On a hint the right button right-clicks, and `Shift` and `Ctrl` mean the same as with a letter. In the window
 list `Shift` and a click close a window. The wheel goes through a list, and a click next to it closes it.
 
+To drag an item, press the button on its hint and let go where the item should be, or on another hint.
+
 ### Searching
 
 Every search is fuzzy: type parts of words in any order (`as sav` finds "Save as") or leave letters out
@@ -112,6 +118,9 @@ Every search is fuzzy: type parts of words in any order (`as sav` finds "Save as
 ### Leader key
 
 Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be changed.
+
+The five commands you use most come first, once you have used them three times. The number is in the settings, 0 turns it off.
+How often each was used is kept in `config.usage`, next to the settings.
 
 | Key | Effect |
 |---|---|
@@ -275,7 +284,7 @@ git push origin v0.1.0
 ```
 
 Tests: `cargo test`, `node tests/settings.mjs`, `node tests/tutor.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
-mouse for about five minutes).
+mouse for about five minutes). `-Only mouse,words` runs only these parts, `-Parts` lists all of them.
 
 Apps running as administrator can only be clicked if wJump runs as administrator too. The window list marks
 them with "Admin".

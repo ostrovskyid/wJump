@@ -27,6 +27,8 @@ pub const CLASS: PCWSTR = w!("wJumpOverlay");
 pub const MSG_CLICKED: u32 = WM_APP + 60;
 /// The wheel was turned over something of ours. wparam = 1 if down.
 pub const MSG_TURNED: u32 = WM_APP + 61;
+/// In the wparam of a mouse message: the left button is down.
+const MK_LBUTTON: usize = 1;
 /// How soft shadows are.
 const HINT_BLUR: i32 = 4;
 const BAR_BLUR: i32 = 15;
@@ -47,6 +49,8 @@ pub struct Row {
     pub text: String,
     pub selected: bool,
     pub dim: bool,
+    /// A line below it, before other rows.
+    pub line: bool,
     /// What a click on it means. Without this, and without a key, it is help that can name keys.
     pub pick: Option<Under>,
 }
@@ -59,6 +63,8 @@ pub struct Click {
     pub inside: bool,
     /// With the other button.
     pub other: bool,
+    /// It is a hint that was dragged: what it was let go on, and where.
+    pub dropped: Option<(Option<Under>, (i32, i32))>,
 }
 
 /// What is at a place.
@@ -86,6 +92,8 @@ struct Scene {
     hover: Option<Rect>,
     /// What the mouse button went down on.
     pressed: Option<Under>,
+    /// That is a hint, and the mouse took it away from its place.
+    dragging: bool,
     click: Click,
 }
 
@@ -360,7 +368,7 @@ impl Overlay {
     }
 
     pub fn hide(&self) {
-        SCENE.with_borrow_mut(|s| (s.hover, s.pressed) = (None, None));
+        SCENE.with_borrow_mut(|s| (s.hover, s.pressed, s.dragging) = (None, None, false));
         let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
     }
 }
@@ -425,6 +433,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut track);
             hover(hwnd, true);
+            let dragging = SCENE.with(|s| {
+                let Ok(mut s) = s.try_borrow_mut() else { return false };
+                let is_hint = matches!(s.pressed, Some(Under::Hint(_)));
+                s.dragging |= is_hint && w.0 & MK_LBUTTON != 0 && hit(&s, event_place()).pick != s.pressed;
+                s.dragging
+            });
+            if dragging {
+                if let Ok(cursor) = LoadCursorW(None, IDC_SIZEALL) {
+                    SetCursor(Some(cursor));
+                }
+            }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -433,16 +452,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             SetCapture(hwnd);
-            SCENE.with_borrow_mut(|s| s.pressed = hit(s, desktop::mouse()).pick);
+            SCENE.with_borrow_mut(|s| (s.pressed, s.dragging) = (hit(s, event_place()).pick, false));
             LRESULT(0)
         }
         // Only now: the click that follows from this one must not come while the button is still down.
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let _ = ReleaseCapture();
             let is_click = SCENE.with_borrow_mut(|s| {
-                let hit = hit(s, desktop::mouse());
-                s.click = Click { pick: hit.pick, inside: hit.inside, other: msg == WM_RBUTTONUP };
-                s.pressed.take() == hit.pick
+                let hit = hit(s, event_place());
+                let pressed = s.pressed.take();
+                let dropped = std::mem::take(&mut s.dragging) && hit.pick != pressed;
+                let pick = if dropped { pressed } else { hit.pick };
+                let dropped = dropped.then(|| (hit.pick, event_place()));
+                s.click = Click { pick, inside: hit.inside, other: msg == WM_RBUTTONUP, dropped };
+                pick == pressed
             });
             if is_click {
                 let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_CLICKED, WPARAM(0), LPARAM(0));
@@ -512,6 +535,12 @@ unsafe fn hover(hwnd: HWND, over: bool) {
 
 fn has(r: &Rect, (x, y): (i32, i32)) -> bool {
     (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)
+}
+
+/// Where the mouse was when this message was sent. By now it can be somewhere else, when a drag starts quickly.
+fn event_place() -> (i32, i32) {
+    let at = unsafe { GetMessagePos() };
+    (at as i16 as i32, (at >> 16) as i16 as i32)
 }
 
 /// What is at this place of the screen.
@@ -662,6 +691,10 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                 for ((row, line), cap) in rows.iter().zip(&lines).zip(&caps) {
                     if row.selected {
                         canvas().fill(line, px((look.bar_corners - EDGE).max(0)), look.bar_selected_color);
+                    }
+                    if row.line {
+                        let rule = Rect::new(line.left + px(INDENT), line.bottom - px(1).max(1), line.right - px(INDENT), line.bottom);
+                        canvas().fill(&rule, 0, hint_of(look.bar_text_color, look.bar_color));
                     }
                     if let Some(cap) = cap {
                         let below = if row.selected { look.bar_selected_color } else { look.bar_color };

@@ -180,13 +180,13 @@ const withPractice = scene => ({ scene, after: () => post('practice', '0'), befo
 // The task never has the words to choose from the scene: it would get hints for them, too.
 const LESSONS = [
   { id: 'hints', title: 'Click with hints', about: 'Click, right-click, double-click, drag', steps: [
-    { need: ['hotkey'], say: () => `Press ${key('hotkey')}, then ${hint('the green button')}.`, more: 'Esc closes the hints without a click.',
+    { need: ['hotkey'], say: () => `Press ${key('hotkey')}, then ${hint('the green button')}.`, more: 'Esc closes the hints without a click. Hold <kbd>\'</kbd> to see what is under them.',
       scene: '<div class="many"><button>Not this</button><button>Nor this</button><button class="go">Click me</button><button>Wrong one</button></div>', watch: clicked('Click me') },
     { need: ['hotkey'], say: () => byName() ? `Right-click "Report": press ${key('hotkey')}, type <kbd>report</kbd>, then <kbd>Shift+Enter</kbd>.` : `Right-click "Report": press ${key('hotkey')}, type its letters and hold <kbd>Shift</kbd> for the last one.`,
       scene: buttons(['Photo', 'Report', 'Music', 'Video']), watch: (on, ok, note) => { on('contextmenu', e => e.target.textContent === 'Report' && ok()); on('click', () => note('That was a normal click. Shift makes it a right-click.')); } },
     { need: ['hotkey'], say: () => `Double-click "Music": press ${key('hotkey')}, type its letters and hold <kbd>Ctrl</kbd> for the last one.`,
       scene: buttons(['Photo', 'Report', 'Music', 'Video']), watch: (on, ok) => on('dblclick', e => e.target.textContent === 'Music' && ok()) },
-    { need: ['hotkey'], say: () => `Drag the box to the basket: press ${key('hotkey')}, press <kbd>Tab</kbd> until it says drag, then type the letters of the box and those of the basket.`,
+    { need: ['hotkey'], say: () => `Drag the box to the basket: press ${key('hotkey')}, press <kbd>Tab</kbd> until it says drag, then type the letters of the box and those of the basket.`, more: 'With the mouse: drag the hint itself to where the item should go.',
       scene: '<div class="two"><button id="box" class="go">Box</button><button id="basket">Basket</button></div>',
       watch: (on, ok) => { let from = false; on('mousedown', e => from = e.target.id === 'box'); on('mouseup', e => { if (from && e.target.id === 'basket') ok(); from = false; }); } },
   ] },

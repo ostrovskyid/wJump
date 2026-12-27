@@ -253,6 +253,16 @@ Decided 2026-12-27.
 - [x] Hints don't take a resting mouse from the app
 - [x] The list after the leader key gets columns where it does not fit on the screen
 
+## Stage 22: small things that save time
+
+Decided 2026-12-28.
+
+- [x] Selecting text works also when another program, such as Grammarly, puts a window over the text at that moment
+- [x] The end-to-end test can run only some parts
+- [x] The commands used most come first after the leader key
+- [x] A hint can be dragged with the mouse
+- [x] Hold `'` to look under the hints
+
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 

@@ -24,7 +24,7 @@ pub fn is_asked(p: &Press) -> bool {
 }
 
 /// While hints show, if typing searches at once.
-const TYPING: [(&str, &str); 9] = [
+const TYPING: [(&str, &str); 10] = [
     ("a-z", "Search by name"),
     ("Enter", "Click, with Shift right, with Ctrl double"),
     ("Shift+a-z", "Click by hint"),
@@ -32,6 +32,7 @@ const TYPING: [(&str, &str); 9] = [
     ("Tab", "Double-click, right-click, drag; next match"),
     ("Space", "Read the text on the screen"),
     ("Arrows", "Choose a match, or go on in the app"),
+    ("'", "While held: hide the hints"),
     ("?", "This help"),
     ("Esc", "Close"),
 ];
@@ -101,6 +102,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
                 ("/", "Search by name"),
                 ("Space", "Read the text on the screen"),
                 ("Arrows", "Close, and go on in the app"),
+                ("'", "While held: hide the hints"),
                 ("?", "This help"),
                 ("Esc", "Close"),
             ] },

@@ -14,7 +14,8 @@ cargo clippy --all-targets        # keep it free of warnings
 cargo build --release             # target\release\wjump.exe
 node tests/settings.mjs           # real settings window, own config; no keyboard or mouse needed
 node tests/tutor.mjs              # real tutor window, the same way
-pwsh tests/e2e.ps1                # real hotkey, keys and clicks in a test window
+pwsh tests/e2e.ps1 -Only mouse,words   # real hotkey, keys and clicks in a test window; only these parts
+pwsh tests/e2e.ps1 -Parts         # names of all parts
 target\release\wjump.exe --settings       # settings window (--config FILE for another file)
 target\release\wjump.exe --tutor         # lessons and training
 target\release\wjump.exe --log FILE       # run with a log (timings, actions)
@@ -32,7 +33,7 @@ target\release\wjump.exe --quit
 - Run `--quit` before a release build and before the e2e test: a running exe is locked, and
   only one instance is allowed.
 - The e2e test takes over keyboard and mouse for about five minutes. Don't run all of it for every change, only the
-  part that covers what changed (its `#region`s, with the setup above and the `finally` below). Tell the user before running
+  parts that cover what changed (`-Only`). A part is a `#region` and must not need anything from another one. Tell the user before running
   it. It can't run while the screen is locked (there is no foreground window then).
 - Tests must pass `--config`, so they never touch the user's settings or the autostart entry.
 - The release exe is a windowed program. PowerShell only waits for it and captures its output
@@ -54,6 +55,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/strategy.rs` | picks full scan or skip-hidden scan per browser window. No Windows code |
 | `src/opened.rs` | which items appeared after a click that opened a menu. No Windows code |
 | `src/commands.rs` | what can follow the leader key: one table for leader, palette and settings. No Windows code |
+| `src/usage.rs` | how often each command was used, for the order after the leader key. No Windows code |
 | `src/repeat.rs` | the last action, and finding its item again. No Windows code |
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
 | `src/history.rs`, `src/places.rs` | going back to the last window or text field: the order, and the thread that does it. The first has no Windows code |
@@ -113,6 +115,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Clicks on our own window:** the see-through parts of the overlay let the mouse through, all others take it. Every row and
   badge says what a click on it means (`pick`), and `Session::pick` does it. A line of help needs two spaces between a key
   and what it does, or `keys_in` doesn't find the key.
+- **Where a click was:** `event_place` in `overlay.rs`, never `desktop::mouse()`: the mouse can already be somewhere else.
 - **Resting mouse:** hints let the mouse through until the user moves it (`leaves_mouse`), or a menu that needs the mouse on
   its button would close. Before we click or scroll while something is showing, `step_aside`, or it reaches our own window.
 - **Hook:** keep the callback tiny, it delays every keystroke on the system. It must also stay
@@ -220,6 +223,11 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Key of a new command:** the user may have that key in use. `make_room` then moves the new command, never theirs.
 - **Google a chosen text:** the drag may select nothing and leave an older selection, which can be private.
   `search_dragged` sends only what is surely the dragged text.
+- **Dragging over text** (`drag_now`): Grammarly and others put a window over a text field for some milliseconds when the mouse
+  gets there, and it takes the button. So we wait until the place is quiet, and press again if it was taken. Only for text:
+  a second press can open an item.
+- **Looking under the hints** (`peeking`): the hook tells us when `'` goes up (`MSG_PEEKED`). Every other key shows the hints again.
+- **Most used commands** change only the order of the list, never a key.
 - **Google in tests:** never let `e2e.ps1` select real text for it, that would be sent.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding
   another.

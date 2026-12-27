@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::letters::Letters;
 use crate::scenes::Scenes;
 use crate::training::Progress;
+use crate::usage::Usage;
 use std::io;
 use std::path::{Path, PathBuf};
 use windows::core::{w, Result, HSTRING, PCWSTR};
@@ -64,6 +65,20 @@ pub fn load_scenes(config: &Path) -> Scenes {
 
 pub fn save_scenes(config: &Path, all: &Scenes) -> io::Result<()> {
     write(&scenes(config), &all.to_string())
+}
+
+/// How often commands were used, also next to the settings.
+fn usage(config: &Path) -> PathBuf {
+    config.with_extension("usage")
+}
+
+pub fn load_usage(config: &Path) -> Usage {
+    Usage::parse(&std::fs::read_to_string(usage(config)).unwrap_or_default())
+}
+
+pub fn save_usage(config: &Path, all: &mut Usage) -> io::Result<()> {
+    all.changed = false;
+    write(&usage(config), &all.to_string())
 }
 
 /// What was learned in the tutor, also next to the settings.

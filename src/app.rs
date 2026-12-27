@@ -24,6 +24,7 @@ use crate::session::{Effect, Mode, Session, Slot};
 use crate::switcher::{self, Switcher, Wanted};
 use crate::virtual_desktop::{self, Desktops};
 use crate::tabs::{Tabs, MSG_TABS};
+use crate::usage::Usage;
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
 use crate::{action, adjust, alt_tab, arrange, desktop, files, google, grid, help, hints, layer_hook, menus, mouse, scroll, settings, tutor};
@@ -179,6 +180,8 @@ struct App {
     playing: Option<Playing>,
     /// Which hint letters items had before.
     hint_letters: Letters,
+    /// How often commands were used.
+    usage: Usage,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
     /// The active app is one where wJump is off, so our hotkeys are off too.
@@ -244,6 +247,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     let mut app = App {
         hint_letters: files::load_letters(&config_path),
         scenes: files::load_scenes(&config_path),
+        usage: files::load_usage(&config_path),
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -340,6 +344,11 @@ impl App {
                 }
             }
             keyboard::MSG_CANCEL => self.end(),
+            keyboard::MSG_PEEKED => {
+                if let Some(effect) = self.running.as_mut().and_then(|r| r.session.stop_peeking()) {
+                    self.apply(effect);
+                }
+            }
             // Alt+Tab goes to the chosen window once Alt is up. Something else may be showing by then.
             keyboard::MSG_ALT_UP => {
                 if let Some(effect) = self.running.as_mut().and_then(|r| r.session.switch_now()) {
@@ -570,10 +579,14 @@ impl App {
     }
 
     fn start_leader(&mut self) {
-        if self.begin(|window, config| {
+        let usage = std::mem::take(&mut self.usage);
+        let began = self.begin(|window, config| {
             let own = config.sequences.iter().map(|s| s.key).collect();
-            Session::leader(window, config.keys.clone(), own)
-        }) {
+            let first = usage.top(config.leader_first as usize);
+            Session::leader(window, config.keys.clone().starting_with(first), own)
+        });
+        self.usage = usage;
+        if began {
             self.note_field();
             self.redraw();
         }
@@ -868,6 +881,9 @@ impl App {
         if let Some(done) = self.running.as_mut().and_then(|r| r.session.done.take()) {
             self.last = Some((target.0 as isize, done));
         }
+        if let Some(command) = self.running.as_mut().and_then(|r| r.session.used.take()) {
+            self.usage.add(command);
+        }
         // Never log an item's name: it can be private.
         match effect {
             Effect::PlaceHints => self.place_hints(),
@@ -1121,7 +1137,7 @@ impl App {
                 self.end();
                 action::select(from, to, move || {
                     if purpose == Purpose::Copy {
-                        let _ = action::copy_selection();
+                        let _ = action::copy_selection_surely();
                     }
                 });
                 self.log("select");
@@ -1271,6 +1287,11 @@ impl App {
     fn save_letters(&mut self) {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), SAVE_TIMER) };
         // While hints show, wait for `end`.
+        if self.running.is_none() && self.usage.changed {
+            if let Err(e) = files::save_usage(&self.config_path, &mut self.usage) {
+                self.log(&format!("usage: {e}"));
+            }
+        }
         if self.running.is_none() && self.hint_letters.changed {
             if let Err(e) = files::save_letters(&self.config_path, &mut self.hint_letters) {
                 self.log(&format!("letters: {e}"));
@@ -1315,6 +1336,15 @@ impl App {
     fn clicked(&mut self) {
         let click = self.overlay.take_click();
         let Some(r) = &mut self.running else { return self.hide_message() };
+        let step = self.config.scroll_step;
+        if let (Some(Under::Hint(from)), Some((over, at))) = (click.pick, click.dropped) {
+            let effect = r.session.drop_hint(from, over, at);
+            self.log("a hint was dragged");
+            if let Some(effect) = effect {
+                self.apply(effect);
+            }
+            return;
+        }
         let mut mods = keyboard::mods();
         let pick = match (click.pick, &r.session.mode) {
             // As any key does.
@@ -1335,7 +1365,6 @@ impl App {
             let result = action::move_to(self.left_at);
             self.report("mouse", result);
         }
-        let step = self.config.scroll_step;
         self.log("clicked with the mouse");
         if let Some(effect) = self.running.as_mut().and_then(|r| r.session.pick(pick, mods, step)) {
             self.apply(effect);
@@ -1558,6 +1587,9 @@ impl App {
             self.left_at = desktop::mouse();
         }
         self.leaves_mouse = leaves;
+        if self.running.as_ref().is_some_and(|r| r.session.peeking) {
+            return self.overlay.hide();
+        }
         self.draw_mode();
         if self.running.is_some() {
             self.watch_mouse();
@@ -1689,7 +1721,10 @@ impl App {
                     text: info.label.to_string(),
                     ..Default::default()
                 };
-                let mut rows: Vec<_> = c.keys.group(*group).map(row).collect();
+                let mut rows: Vec<_> = s.keys.group(*group).map(row).collect();
+                if let Some(last) = s.keys.first(*group).checked_sub(1) {
+                    rows[last].line = true;
+                }
                 if *group == Group::Main {
                     let own = |s: &Sequence| Row { key: s.key.into(), text: s.name.clone(), ..Default::default() };
                     rows.extend(c.sequences.iter().map(own));
@@ -1757,7 +1792,7 @@ impl App {
                     Slot::Scene => s.scenes.iter().map(|&l| (l, self.scenes.describe(l))).collect(),
                 };
                 let free = ('A'..='Z').find(|l| set && known.iter().all(|k| k.0 != *l));
-                rows.extend(known.into_iter().map(|(letter, text)| Row {
+                rows.extend(known.into_iter().map(|(letter, text)| Row { line: false,
                     key: letter.to_string(),
                     pick: Some(Under::Key(Key::Letter(letter), false)),
                     text: text.chars().take(60).collect(),
@@ -1778,7 +1813,7 @@ impl App {
                 let first = switcher.selected.saturating_sub(SHOWN - 1);
                 let windows = switcher.windows.iter().enumerate().skip(first).take(SHOWN);
                 let help = Row { text: switcher.help(), dim: true, ..Default::default() };
-                let rows = windows.map(|(i, w)| Row {
+                let rows = windows.map(|(i, w)| Row { line: false,
                     key: w.letter.unwrap_or('-').to_string(),
                     pick: Some(Under::Window(i)),
                     text: w.name.clone(),
@@ -1920,7 +1955,7 @@ impl App {
         }
         self.overlay.hide();
         self.keyboard.release();
-        if self.hint_letters.changed {
+        if self.hint_letters.changed || self.usage.changed {
             unsafe { SetTimer(Some(self.overlay.hwnd), SAVE_TIMER, SAVE_MS, None) };
         }
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), WATCH_TIMER) };

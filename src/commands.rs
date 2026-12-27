@@ -173,23 +173,40 @@ pub const COMMANDS: &[Info] = &[
     info(Command::Mute, Group::Sound, "key_mute", 'm', "Sound off or on"),
 ];
 
-/// The keys in use, in the order of `COMMANDS`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Keys(Vec<char>);
+pub struct Keys {
+    /// The keys in use, in the order of `COMMANDS`.
+    keys: Vec<char>,
+    /// Listed before all others.
+    first: Vec<Command>,
+}
 
 impl Default for Keys {
     fn default() -> Self {
-        Self(COMMANDS.iter().map(|i| i.key).collect())
+        Self { keys: COMMANDS.iter().map(|i| i.key).collect(), first: vec![] }
     }
 }
 
 impl Keys {
     pub fn iter(&self) -> impl Iterator<Item = (&'static Info, char)> + '_ {
-        COMMANDS.iter().zip(self.0.iter().copied())
+        COMMANDS.iter().zip(self.keys.iter().copied())
     }
 
+    /// One list, as it is shown.
     pub fn group(&self, group: Group) -> impl Iterator<Item = (&'static Info, char)> + '_ {
-        self.iter().filter(move |(i, _)| i.group == group)
+        let part = move |first: bool| self.iter().filter(move |(i, _)| i.group == group && self.first.contains(&i.command) == first);
+        part(true).chain(part(false))
+    }
+
+    /// Has these listed before all others.
+    pub fn starting_with(mut self, first: Vec<Command>) -> Self {
+        self.first = first;
+        self
+    }
+
+    /// How many of a list are there because of that.
+    pub fn first(&self, group: Group) -> usize {
+        self.iter().filter(|(i, _)| i.group == group && self.first.contains(&i.command)).count()
     }
 
     pub fn find(&self, group: Group, key: char) -> Option<Command> {
@@ -202,7 +219,7 @@ impl Keys {
         let mut chars = text.chars();
         Some(match (chars.next(), chars.next()) {
             (Some(c), None) if c.is_ascii_alphabetic() || matches!(c, '\'' | '/' | '.') => {
-                self.0[at] = c;
+                self.keys[at] = c;
                 Ok(())
             }
             _ => Err(format!("\"{text}\" should be one letter, ' / or a period. A capital means with Shift")),
@@ -215,14 +232,14 @@ impl Keys {
     pub fn make_room(&mut self, chosen: &[&str], taken: &[char]) -> Vec<(&'static Info, char, char)> {
         let mut moved = vec![];
         for (at, info) in COMMANDS.iter().enumerate().filter(|(_, i)| !chosen.contains(&i.setting)) {
-            let old = self.0[at];
+            let old = self.keys[at];
             let own = |k: char| info.group == Group::Main && taken.contains(&k);
             if !own(old) && !self.group(info.group).any(|(i, k)| k == old && chosen.contains(&i.setting)) {
                 continue;
             }
             let free = |k: &char| !own(*k) && self.find(info.group, *k).is_none();
             if let Some(new) = ('a'..='z').chain('A'..='Z').find(free) {
-                self.0[at] = new;
+                self.keys[at] = new;
                 moved.push((info, old, new));
             }
         }
@@ -254,6 +271,16 @@ mod tests {
         assert_eq!(keys.find(Group::Windows, 'h'), Some(Command::FocusLeft));
         assert_eq!(keys.find(Group::Windows, 'H'), Some(Command::SnapLeft));
         assert_eq!(keys.find(Group::Main, 'X'), None);
+    }
+
+    #[test]
+    fn some_can_be_listed_first() {
+        let usual = Keys::default();
+        let keys = usual.clone().starting_with(vec![Command::Grid, Command::Scroll]);
+        let list = |k: &Keys| k.group(Group::Main).map(|(i, _)| i.command).collect::<Vec<_>>();
+        assert_eq!(list(&keys)[..3], [Command::Scroll, Command::Grid, list(&usual)[0]]);
+        assert_eq!((list(&keys).len(), keys.first(Group::Main), keys.first(Group::Windows)), (list(&usual).len(), 2, 0));
+        assert!(keys.iter().map(|(i, k)| (i.setting, k)).eq(usual.iter().map(|(i, k)| (i.setting, k))), "the file keeps its order");
     }
 
     #[test]

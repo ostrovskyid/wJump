@@ -126,6 +126,7 @@ const HINTS: Fixed = &[
     ("tab", "Change to double-click, right-click or drag", "tab"),
     ("search", "Search by name", "/"),
     ("read", "Read the text on the screen", "space"),
+    ("peek", "Hide the hints for a moment (hold it)", "'"),
     ("help", "Show all keys", "shift+/"),
 ];
 /// The same where typing searches at once.
@@ -137,6 +138,7 @@ const HINTS_BY_NAME: Fixed = &[
     ("n_best_double", "Double-click the best match", "ctrl+enter"),
     ("tab", "Change to double-click, right-click or drag", "tab"),
     ("read", "Read the text on the screen", "space"),
+    ("peek", "Hide the hints for a moment (hold it)", "'"),
     ("help", "Show all keys", "shift+/"),
 ];
 /// The first window of the list has the first of the letters here.

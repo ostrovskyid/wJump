@@ -4,15 +4,15 @@ use crate::commands::Command;
 use crate::config::Hotkey;
 use crate::desktop;
 use crate::model::Action;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{Error, Result};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND, POINT};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, SetCursorPos, SM_SWAPBUTTON, WHEEL_DELTA,
+    GetCursorPos, GetSystemMetrics, SetCursorPos, WindowFromPoint, SM_SWAPBUTTON, WHEEL_DELTA,
 };
 
 type Point = (i32, i32);
@@ -64,7 +64,7 @@ pub fn hold(on: bool) -> Result<()> {
 
 /// Drags on its own thread: apps only notice a drag that takes some time.
 pub fn drag(from: Point, to: Point) {
-    std::thread::spawn(move || drag_now(from, to));
+    std::thread::spawn(move || drag_now(from, to, false));
 }
 
 /// Selects text by dragging over it, then does something with it.
@@ -78,7 +78,7 @@ pub fn select(from: Point, to: Point, then: impl FnOnce() + Send + 'static) {
 
 /// Not for the UI thread, it takes a moment.
 pub fn select_now(from: Point, to: Point) -> Result<()> {
-    drag_now(from, to)?;
+    drag_now(from, to, true)?;
     std::thread::sleep(Duration::from_millis(60));
     Ok(())
 }
@@ -86,6 +86,24 @@ pub fn select_now(from: Point, to: Point) -> Result<()> {
 pub fn copy_selection() -> Result<()> {
     // Not Ctrl+C: if nothing is selected in a terminal, that would stop the running program.
     combination(Hotkey { ctrl: true, alt: false, shift: false, win: false, vk: VK_INSERT.0 })
+}
+
+/// The same, until something is on the clipboard. An app can't copy while another program has the clipboard open,
+/// and doesn't say so. Not for the UI thread.
+pub fn copy_selection_surely() -> Result<()> {
+    const TRIES: u32 = 3;
+    let number = || unsafe { GetClipboardSequenceNumber() };
+    let before = number();
+    for _ in 0..TRIES {
+        copy_selection()?;
+        for _ in 0..15 {
+            std::thread::sleep(Duration::from_millis(20));
+            if number() != before {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Types text whatever the keyboard layout is.
@@ -149,21 +167,59 @@ pub fn toggle_capslock() -> Result<()> {
     send(&[key(VK_CAPITAL, false), key(VK_CAPITAL, true)])
 }
 
-fn drag_now(from: Point, to: Point) -> Result<()> {
+/// Waits until the same window has been at this place for a moment. Some programs, such as Grammarly, put one of
+/// theirs over a text field for some milliseconds when the mouse gets there, and it would take the button.
+fn wait_for_window(at: Point) {
+    const SHORTEST: Duration = Duration::from_millis(70);
+    const STILL: Duration = Duration::from_millis(40);
+    const LONGEST: Duration = Duration::from_millis(400);
+    let window = || window_at(at);
+    let start = Instant::now();
+    let (mut there, mut since) = (window(), start);
+    while start.elapsed() < SHORTEST || (since.elapsed() < STILL && start.elapsed() < LONGEST) {
+        std::thread::sleep(Duration::from_millis(5));
+        let now = window();
+        if now != there {
+            (there, since) = (now, Instant::now());
+        }
+    }
+}
+
+fn window_at((x, y): Point) -> HWND {
+    unsafe { WindowFromPoint(POINT { x, y }) }
+}
+
+/// Over text the button is pressed again if such a window came just then. An item could be opened by that.
+fn drag_now(from: Point, to: Point, text: bool) -> Result<()> {
+    const PRESSES: u32 = 4;
     const STEPS: i32 = 12;
     {
         let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
         let (down, up) = button(true);
-        unsafe { SetCursorPos(from.0, from.1)? };
-        let mut press = release_modifiers();
-        press.push(mouse(down, 0));
-        send(&press)?;
-        pause(60);
+        move_to(from)?;
+        wait_for_window(from);
+        let there = window_at(from);
+        for n in 1..=PRESSES {
+            let mut press = release_modifiers();
+            press.push(mouse(down, 0));
+            send(&press)?;
+            let mut taken = false;
+            for _ in 0..12 {
+                pause(5);
+                taken |= window_at(from) != there;
+            }
+            if !text || !taken || n == PRESSES {
+                break;
+            }
+            send(&[mouse(up, 0)])?;
+            // A second press before that would be a double-click, if the first one got there after all.
+            pause(unsafe { GetDoubleClickTime() } as u64);
+            wait_for_window(from);
+        }
         for i in 1..=STEPS {
             let at = |a: i32, b: i32| a + (b - a) * i / STEPS;
             // Never return early here, or the button would stay pressed.
-            let _ = unsafe { SetCursorPos(at(from.0, to.0), at(from.1, to.1)) };
-            let _ = send(&[mouse(MOUSEEVENTF_MOVE, 0)]);
+            let _ = move_to((at(from.0, to.0), at(from.1, to.1)));
             pause(12);
         }
         pause(60);

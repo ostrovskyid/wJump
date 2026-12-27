@@ -23,6 +23,8 @@ pub struct Config {
     pub hotkey: Hotkey,
     pub scroll_hotkey: Option<Hotkey>,
     pub leader: Option<Hotkey>,
+    /// So many of the most used commands come first in its list.
+    pub leader_first: i32,
     pub switch_hotkey: Option<Hotkey>,
     /// Alt+Tab opens our list of windows instead of Windows' own.
     pub alt_tab: bool,
@@ -93,7 +95,7 @@ pub struct AppRules {
 
 /// These work outside of any app.
 const NOT_PER_APP: &[&str] = &[
-    "hotkey", "scroll_hotkey", "leader", "switch_hotkey", "alt_tab", "start_with_windows", "off_in", "layer", "layer_keys",
+    "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "alt_tab", "start_with_windows", "off_in", "layer", "layer_keys",
 ];
 
 /// "Chrome.exe" -> "chrome"
@@ -118,6 +120,7 @@ impl Default for Config {
             hotkey: key(false),
             scroll_hotkey: Some(key(true)),
             leader: Some(Hotkey { vk: VK_SPACE, ..key(false) }),
+            leader_first: 5,
             switch_hotkey: Some(Hotkey { vk: VK_QUOTE, ..key(false) }),
             alt_tab: false,
             keys: Keys::default(),
@@ -453,6 +456,7 @@ impl Config {
             "scroll_hotkey" => self.scroll_hotkey = Some(Hotkey::parse(v)?),
             "leader" if v.is_empty() || v == "none" => self.leader = None,
             "leader" => self.leader = Some(Hotkey::parse(v)?),
+            "leader_first" => self.leader_first = parse_number(v, 0, 10)?,
             "switch_hotkey" if v.is_empty() || v == "none" => self.switch_hotkey = None,
             "switch_hotkey" => self.switch_hotkey = Some(Hotkey::parse(v)?),
             "sequence" => {
@@ -524,7 +528,7 @@ impl std::fmt::Display for Config {
         let scroll = self.scroll_hotkey.map_or("none".into(), |k| k.to_string());
         writeln!(f, "# wJump settings\n")?;
         let leader = self.leader.map_or("none".into(), |k| k.to_string());
-        writeln!(f, "hotkey = {}\nscroll_hotkey = {scroll}\nleader = {leader}", self.hotkey)?;
+        writeln!(f, "hotkey = {}\nscroll_hotkey = {scroll}\nleader = {leader}\nleader_first = {}", self.hotkey, self.leader_first)?;
         let switch = self.switch_hotkey.map_or("none".into(), |k| k.to_string());
         writeln!(f, "switch_hotkey = {switch}\nalt_tab = {}\n", self.alt_tab)?;
         for (info, key) in self.keys.iter() {
