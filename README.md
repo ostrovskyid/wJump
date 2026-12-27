@@ -98,6 +98,12 @@ settings under *Shortcuts*. Hold `Alt` and type a letter, or go on with `Tab` an
 on, wJump sees every key you press, which it otherwise does only while hints are showing.
 In windows of apps that run as administrator you still get the one of Windows.
 
+### With the mouse
+
+Everything wJump shows can be clicked as well: hints, the rows of every list, the parts of the grid, and the keys in a line of
+help, such as `Esc`. On a hint the right button right-clicks, and `Shift` and `Ctrl` mean the same as with a letter. In the window
+list `Shift` and a click close a window. The wheel goes through a list, and a click next to it closes it.
+
 ### Searching
 
 Every search is fuzzy: type parts of words in any order (`as sav` finds "Save as") or leave letters out
@@ -269,7 +275,7 @@ git push origin v0.1.0
 ```
 
 Tests: `cargo test`, `node tests/settings.mjs`, `node tests/tutor.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
-mouse for about three minutes).
+mouse for about five minutes).
 
 Apps running as administrator can only be clicked if wJump runs as administrator too. The window list marks
 them with "Admin".

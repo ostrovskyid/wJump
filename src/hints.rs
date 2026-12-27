@@ -112,7 +112,8 @@ impl HintMode {
         }
     }
 
-    fn pick(&mut self, index: usize, p: Press) -> Outcome {
+    /// The item with this number was chosen, by its letters or with the mouse.
+    pub fn pick(&mut self, index: usize, p: Press) -> Outcome {
         if !self.action.takes_two() {
             return Outcome::Run { index, action: self.action.with(p.mods) };
         }

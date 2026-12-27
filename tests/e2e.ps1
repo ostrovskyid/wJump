@@ -18,11 +18,13 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern long GetStyle(System.IntPtr h, int what);
 [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(System.IntPtr h, int what, out int value, int size);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, int data, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
 [void][W.U]::SetProcessDPIAware() # or places would be in other units than those of wJump
+$dpi = [W.U]::GetDpiForSystem()
 $dir = Join-Path ([IO.Path]::GetTempPath()) "wjump-e2e-$PID"
 [void](New-Item -ItemType Directory $dir)
 $events = "$dir\events.txt"; $log = "$dir\wjump.log"; $config = "$dir\config.ini"
@@ -197,6 +199,57 @@ try {
     Leader '.'
     Check 'leader, . repeats a menu command' (WaitFor { (Count 'command:4242') -eq 2 } 2000)
 
+    #region mouse
+    # Everything of wJump with the mouse. Without shadows its window ends where the list does.
+    $plain = "taskbar = false`nother_windows = false`nocr_when_empty = false`nbar_shadow = false`nhint_shadow = false"
+    function MouseTo($x, $y) { foreach ($off in 9, 5, 0) { [void][W.U]::SetCursorPos($x - $off, $y); [W.U]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
+    function ClickAt($x, $y) { MouseTo $x $y; Start-Sleep -Milliseconds 40; [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 20; [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+    function Box($h) { $r = [int[]]::new(4); [void][W.U]::GetWindowRect($h, $r); , $r }
+    function OurBox { Box ([W.U]::FindWindow('wJumpOverlay', [NullString]::Value)) }
+    function Closed { WaitFor { -not (OverlayVisible) } 1000 }
+    Reload $plain
+    $t = Box $hwnd; $l = LabelOf 'FileMenu'; $n = ShownCount; MouseTo ($t[0] + 200) ($t[3] - 60); Hints; TypeLabel $l; WaitShown ($n + 1)
+    $menus = Count 'menu:OpenItem'; $b = OurBox; ClickAt (($b[0] + $b[2]) / 2) (($b[1] + $b[3]) / 2)
+    Check 'a hint can be clicked with the mouse, and the menu below stays open for it' (WaitFor { (Count 'menu:OpenItem') -eq $menus + 1 } 1500)
+    Leader 'm'; [void](WaitFor { OverlayVisible } 1500); Start-Sleep -Milliseconds 100; $b = OurBox
+    $edge = 4 * $dpi / 96; $row = $b[3] - $b[1] - 2 * $edge # one line of help
+    ClickAt ($b[2] - 30 * $dpi / 96) ($b[1] + $edge + $row / 2)
+    Check 'a click on "Esc" in the help ends it' (Closed)
+    $n = ShownCount; Leader 's'; WaitShown $n; Start-Sleep -Milliseconds 100; $b = OurBox # with the outline of the list
+    $y = if ($b[1] -lt $t[1] + 100 * $dpi / 96) { $b[1] + $edge + $row / 2 } else { $b[3] - $edge - $row / 2 }
+    MouseTo (($b[0] + $b[2]) / 2) $y; $n = @((Lines $events) -like 'wheel:-1').Count
+    [W.U]::mouse_event(0x800, 0, 0, -120, [UIntPtr]::Zero)
+    Check 'the wheel over the help scrolls the list' (WaitFor { @((Lines $events) -like 'wheel:-1').Count -gt $n } 1500)
+    # The place of "G  top", from how wide the text before it is.
+    $font = [Drawing.Font]::new('Segoe UI', 40); $wide = { param($s) [Windows.Forms.TextRenderer]::MeasureText($s, $font).Width }
+    $help = 'Scroll:  J K  lines    D U  pages    G  top    Shift+G  end    Esc'; $part = (& $wide 'Scroll:  J K  lines    D U  pages    G  t') / (& $wide $help)
+    $n = @((Lines $events) -like 'wheel:1').Count; $x = $b[0] + (12 + ($b[2] - $b[0]) * 96 / $dpi * $part - 32 * $part) * $dpi / 96
+    ClickAt $x $y; $up = WaitFor { @((Lines $events) -like 'wheel:1').Count -gt $n } 1500; $now = [Drawing.Point]::Empty
+    # Sending that many turns takes a while.
+    $back = WaitFor { [void][W.U]::GetCursorPos([ref]$now); [Math]::Abs($now.X - $x) -lt 3 } 5000
+    Check 'a click on "G  top" goes to the top, and the mouse comes back' ($up -and $back)
+    Tap $ESC; [void](Closed)
+    $n = ShownCount; Leader ''; Start-Sleep -Milliseconds 100; $b = OurBox; ClickAt ($b[0] + 60) ($b[1] + $edge + $row / 2)
+    Check 'a row after the leader key can be clicked' (WaitFor { (ShownCount) -gt $n } 2000)
+    Tap $ESC; [void](Closed)
+    Leader ''; Start-Sleep -Milliseconds 100; $b = OurBox; ClickAt ($b[2] - 60) ($b[3] - $edge - $row / 2); # 32 rows, so the columns are equally long
+    Start-Sleep -Milliseconds 250
+    $sheet = (OurBox)[2] - (OurBox)[0] -gt $b[2] - $b[0]; $b = OurBox; ClickAt (($b[0] + $b[2]) / 2) (($b[1] + $b[3]) / 2); Start-Sleep -Milliseconds 150; $back = OverlayVisible; Tap $ESC
+    Check 'the last row opens the help, and a click closes that' ($sheet -and $back -and (Closed))
+    Leader 'w'; Start-Sleep -Milliseconds 100; ClickAt ($t[2] - 30) ($t[3] - 30)
+    Check 'a click next to a list closes it' (Closed)
+    Hints; Tap $SLASH; TypeText 'alph'; Start-Sleep -Milliseconds 150; $n = Count 'click:Alpha'; $b = OurBox
+    ClickAt (($t[0] + $t[2]) / 2) ($b[3] - $edge - 1.5 * $row) # what is typed is below it
+    Check 'a match of a search can be clicked' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+    Leader 'g'; Start-Sleep -Milliseconds 100; $w = $t[2] - $t[0]; $h = $t[3] - $t[1]; ClickAt ($t[0] + $w / 6) ($t[1] + $h / 6); Start-Sleep -Milliseconds 100
+    $n = Count 'click:Alpha'; $zoomed = (OurBox)[2] - (OurBox)[0]; Tap $ESC
+    Check 'a part of the grid can be clicked' ((Closed) -and @(Lines $log)[-1] -eq 'clicked with the mouse')
+    # Hints must not take the mouse from the app as long as it rests: what is there only under the mouse would go.
+    $l = LabelOf 'Alpha'; $a = [int[]](($t[0] + 80 * $dpi / 96), ($t[1] + 125 * $dpi / 96)); MouseTo $a[0] $a[1]; Start-Sleep -Milliseconds 100; $n = Count 'hover:Alpha'
+    Hints; Start-Sleep -Milliseconds 300; Tap $ESC; Start-Sleep -Milliseconds 200
+    Check 'hints leave the resting mouse to the app' ((Count 'hover:Alpha') -eq $n)
+    Check 'and the window kept the focus all the time' ((Active) -eq $hwnd)
+    #endregion
     Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ntype_names = true"
     $l = LabelOf 'Alpha'; $n = Count 'click:Alpha'; Hints; TypeText 'alph'; Tap $ENTER
     Check 'a name can be typed right away' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
@@ -331,7 +384,8 @@ try {
         Check 'leader, t fixes text typed in the wrong layout' (WaitFor { (LastText) -eq 'text:привіт' } 2500)
         Start-Sleep -Milliseconds 400
         # Every press goes on to the next layout, and in the end back to the first one.
-        foreach ($i in 1..4) { if ((LastText) -ne 'text:ghbdsn') { Leader 't'; Start-Sleep -Milliseconds 700 } }
+        function Settled { do { $now = LastText; Start-Sleep -Milliseconds 400 } while ((LastText) -ne $now) }
+        foreach ($i in 1..4) { if ((LastText) -ne 'text:ghbdsn') { $was = LastText; Leader 't'; [void](WaitFor { (LastText) -ne $was } 1500); Settled } }
         Check 'and pressed again, tries the others and goes back' ((LastText) -eq 'text:ghbdsn')
         Check 'the clipboard is as before' ((Get-Clipboard -Raw) -eq 'before')
         $languages = [Windows.Forms.InputLanguage]::InstalledInputLanguages

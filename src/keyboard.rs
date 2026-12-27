@@ -204,6 +204,14 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, shift: bool, was_down: bool, ti
     true
 }
 
+/// Shift and Ctrl as they count for a click of the mouse.
+pub fn mods() -> Mods {
+    Mods {
+        ctrl: CTRL_ARMED.load(Relaxed) && is_down(VK_CONTROL),
+        shift: SHIFT.iter().any(|s| s.load(Relaxed)),
+    }
+}
+
 /// Turns a posted key into what the modes work with. `target` decides the keyboard layout.
 pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
     let vk = VIRTUAL_KEY(wparam.0 as u16);

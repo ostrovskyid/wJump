@@ -352,22 +352,47 @@ fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
 }
 
 /// Tells `window` with `WM_INPUT` what the mouse does, also outside of it. Only used while hints show.
-pub fn watch_wheel(window: HWND, on: bool) -> Result<()> {
+pub fn watch_mouse(window: HWND, on: bool) -> Result<()> {
     let (flags, window) = if on { (RIDEV_INPUTSINK, window) } else { (RIDEV_REMOVE, HWND::default()) };
     let mouse = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: flags, hwndTarget: window };
     unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) }
 }
 
-/// True if this `WM_INPUT` message is about the wheel.
-pub fn is_wheel(input: LPARAM) -> bool {
+/// What the user did with the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseInput {
+    Moved,
+    Wheel,
+    Pressed,
+}
+
+/// Reads a `WM_INPUT` message.
+pub fn mouse_input(input: LPARAM) -> Option<MouseInput> {
     let mut raw = RAWINPUT::default();
     let mut size = size_of::<RAWINPUT>() as u32;
     let header = size_of::<RAWINPUTHEADER>() as u32;
     let read = unsafe {
         GetRawInputData(HRAWINPUT(input.0 as _), RID_INPUT, Some((&raw mut raw).cast()), &mut size, header)
     };
-    let turned = |flags: u16| flags & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL) as u16 != 0;
-    read != u32::MAX && raw.header.dwType == RIM_TYPEMOUSE.0 && turned(unsafe { raw.data.mouse.Anonymous.Anonymous.usButtonFlags })
+    if read == u32::MAX || raw.header.dwType != RIM_TYPEMOUSE.0 {
+        return None;
+    }
+    let flags = unsafe { raw.data.mouse.Anonymous.Anonymous.usButtonFlags } as u32;
+    let has = |any: u32| flags & any != 0;
+    Some(if has(RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL) {
+        MouseInput::Wheel
+    } else if has(RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN) {
+        MouseInput::Pressed
+    } else {
+        MouseInput::Moved
+    })
+}
+
+/// Where the mouse is.
+pub fn mouse() -> (i32, i32) {
+    let mut at = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut at) };
+    (at.x, at.y)
 }
 
 /// All screens together.

@@ -335,6 +335,26 @@ pub fn scroll(notches: i32, horizontal: bool) -> Result<()> {
     if inputs.is_empty() { Ok(()) } else { send(&inputs) }
 }
 
+/// The same at another place. The mouse comes back once the window there had time to notice.
+pub fn scroll_at(notches: i32, horizontal: bool, there: Point) -> Result<()> {
+    const TIME: Duration = Duration::from_millis(60);
+    let back = desktop::mouse();
+    move_to(there)?;
+    let one = WHEEL_DELTA as i32 * notches.signum();
+    let turn = if horizontal { mouse(MOUSEEVENTF_HWHEEL, one) } else { mouse(MOUSEEVENTF_WHEEL, -one) };
+    let mut inputs = release_modifiers();
+    inputs.extend(std::iter::repeat_n(turn, notches.unsigned_abs() as usize));
+    std::thread::spawn(move || {
+        let _ = send(&inputs);
+        std::thread::sleep(TIME);
+        // Unless the user has moved it meanwhile.
+        if desktop::mouse() == there {
+            let _ = move_to(back);
+        }
+    });
+    Ok(())
+}
+
 pub fn is_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
 }

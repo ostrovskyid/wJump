@@ -57,7 +57,10 @@ impl Switcher {
             (_, Some(desktop)) => format!("A letter sends its window to desktop {}    Esc", desktop + 1),
             (Wanted::Beside, _) => "Which one goes to the right half?    Esc".into(),
             (Wanted::Drop(_), _) => "Which one is it for?    Esc".into(),
-            _ if self.desktops.0 > 1 => "Shift + letter closes a window.  A number, then a letter sends it to that desktop".into(),
+            _ if self.desktops.0 > 1 => {
+                let others = (0..self.desktops.0.min(9)).filter(|&d| d != self.desktops.1).map(|d| (d + 1).to_string());
+                format!("With Shift, a letter closes its window    Send one to desktop:  {}", others.collect::<Vec<_>>().join(" "))
+            }
             _ => "With Shift, a letter closes its window".into(),
         }
     }
@@ -209,6 +212,7 @@ mod tests {
         assert_eq!(s.key(press(Key::Digit(4))), Outcome::Ignore, "there is no such desktop");
         assert_eq!(s.key(press(Key::Digit(2))), Outcome::Redraw);
         assert!(s.help().contains("desktop 2"));
+        assert!(switcher().help().ends_with("desktop:  2 3"), "not the one it is on");
         assert_eq!(s.key(press(Key::Letter('T'))), Outcome::Send(2, 1));
         assert_eq!(s.key(press(Key::Letter('T'))), Outcome::Go(2), "only the next one");
         s.key(press(Key::Digit(3)));

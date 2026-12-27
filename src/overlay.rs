@@ -1,4 +1,5 @@
-//! Click-through, never-focused window that draws badges, outlines and panels.
+//! Never-focused window that draws badges, outlines and panels, and tells what the mouse clicked on them.
+//! Its see-through parts let the mouse through to what is behind.
 //! Created once and reused.
 
 use crate::canvas::{shadow_reach, Canvas};
@@ -6,25 +7,34 @@ use crate::config::Config;
 use crate::hints::{place_badges, Sizes, Spot};
 use crate::model::{BarPlace, Place, Rect};
 use crate::picture::Picture;
+use crate::pointer::{self, Under};
 use crate::desktop;
 use crate::scanner::window_rect;
 use crate::tray;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASS: PCWSTR = w!("wJumpOverlay");
+/// Something of ours was clicked, see `take_click`.
+pub const MSG_CLICKED: u32 = WM_APP + 60;
+/// The wheel was turned over something of ours. wparam = 1 if down.
+pub const MSG_TURNED: u32 = WM_APP + 61;
 /// How soft shadows are.
 const HINT_BLUR: i32 = 4;
 const BAR_BLUR: i32 = 15;
 
 /// Something to draw, in screen coordinates. Colours are 0xRRGGBB.
 pub enum Item {
-    Badge { spot: Spot, text: String, typed: usize, fill: u32 },
+    /// `pick` is what a click on it means.
+    Badge { spot: Spot, text: String, typed: usize, fill: u32, pick: Under },
     Outline { rect: Rect, color: u32, thick: bool },
     /// `keys` is the width of the column for keys.
     Panel { rect: Rect, rows: Vec<Row>, keys: i32 },
@@ -37,6 +47,27 @@ pub struct Row {
     pub text: String,
     pub selected: bool,
     pub dim: bool,
+    /// What a click on it means. Without this, and without a key, it is help that can name keys.
+    pub pick: Option<Under>,
+}
+
+/// A click on something of ours.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Click {
+    pub pick: Option<Under>,
+    /// False if it was only on a shadow or a line.
+    pub inside: bool,
+    /// With the other button.
+    pub other: bool,
+}
+
+/// What is at a place.
+#[derive(Clone, Copy, Default)]
+struct Hit {
+    pick: Option<Under>,
+    inside: bool,
+    /// What to highlight.
+    rect: Option<Rect>,
 }
 
 #[derive(Default)]
@@ -50,12 +81,19 @@ struct Scene {
     /// The scaling the fonts were made for. 0 = none yet.
     dpi: i32,
     look: Config,
+    size: (i32, i32),
+    /// The row or key under the mouse, once the mouse has moved.
+    hover: Option<Rect>,
+    /// What the mouse button went down on.
+    pressed: Option<Under>,
+    click: Click,
 }
 
 thread_local!(static SCENE: RefCell<Scene> = RefCell::default());
 
 pub struct Overlay {
     pub hwnd: HWND,
+    takes_mouse: Cell<bool>,
 }
 
 fn color(rgb: u32) -> COLORREF {
@@ -110,8 +148,34 @@ impl Overlay {
                 Some(instance),
                 None,
             )?;
-            Ok(Self { hwnd })
+            Ok(Self { hwnd, takes_mouse: Cell::new(false) })
         }
+    }
+
+    /// Whether the mouse can click what is showing, or goes through to what is behind.
+    pub fn take_mouse(&self, takes: bool) {
+        if self.takes_mouse.replace(takes) == takes {
+            return;
+        }
+        unsafe {
+            let through = WS_EX_TRANSPARENT.0 as isize;
+            let style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if takes { style & !through } else { style | through });
+        }
+    }
+
+    pub fn is_shown(&self) -> bool {
+        unsafe { IsWindowVisible(self.hwnd).as_bool() }
+    }
+
+    /// True if a click at this place would be on something of ours.
+    pub fn is_at(&self, (x, y): (i32, i32)) -> bool {
+        self.takes_mouse.get() && unsafe { WindowFromPoint(POINT { x, y }) } == self.hwnd
+    }
+
+    /// The last click, after `MSG_CLICKED`.
+    pub fn take_click(&self) -> Click {
+        SCENE.with_borrow_mut(|s| std::mem::take(&mut s.click))
     }
 
     /// Uses the fonts, colours and sizes of these settings from now on.
@@ -189,52 +253,19 @@ impl Overlay {
             let area = Rect::new(area.left - around, area.top - around, area.right + around, area.bottom + around);
             s.origin = (area.left, area.top);
             s.items = items;
-            self.show(s, area.width(), area.height())
+            s.size = (area.width(), area.height());
+            // The list may have changed under the mouse.
+            if s.hover.is_some() {
+                s.hover = hit(s, desktop::mouse()).rect;
+            }
+            show(self.hwnd, s)
         })
-    }
-
-    /// Draws the scene in memory and hands it to Windows, which mixes it with what is below.
-    unsafe fn show(&self, s: &Scene, width: i32, height: i32) -> Result<()> {
-        let mut bits = std::ptr::null_mut();
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height, // the first row is the top one
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        // Windows fills it with zeros, which is see-through.
-        let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
-        let dc = CreateCompatibleDC(None);
-        let old = SelectObject(dc, bitmap.into());
-        paint(dc, bits.cast(), (width, height), s);
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-            ..Default::default()
-        };
-        let (at, size) = (POINT { x: s.origin.0, y: s.origin.1 }, SIZE { cx: width, cy: height });
-        let from = POINT::default();
-        let result = UpdateLayeredWindow(
-            self.hwnd, None, Some(&at), Some(&size), Some(dc), Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA,
-        );
-        SelectObject(dc, old);
-        let _ = DeleteDC(dc);
-        let _ = DeleteObject(bitmap.into());
-        result?;
-        let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE;
-        SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)
     }
 
     /// The search bar: one line per row.
     pub fn bar(&self, target: HWND, rows: Vec<Row>) -> Result<Item> {
         let width = SCENE.with_borrow(|s| s.look.bar_width);
-        self.panel(target, rows, scale(target, width), 0)
+        self.panel(target, rows, scale(target, width), 0, false)
     }
 
     /// One line of text, as wide as it needs.
@@ -244,6 +275,8 @@ impl Overlay {
 
     /// Lines of text, as wide as they need.
     pub fn list(&self, target: HWND, rows: Vec<Row>) -> Result<Item> {
+        // A line of help must be there to its end, where it says how to leave.
+        let whole = rows.len() == 1;
         prepare_fonts(target);
         let (width, keys) = SCENE.with_borrow(|s| unsafe {
             let dc = GetDC(None);
@@ -259,7 +292,25 @@ impl Overlay {
             ReleaseDC(None, dc);
             (width, keys)
         });
-        self.panel(target, rows, width + scale(target, 2 * (EDGE + INDENT) + 8), keys)
+        self.panel(target, rows, width + scale(target, 2 * (EDGE + INDENT) + 8), keys, whole)
+    }
+
+    /// Lines of text, in several columns if they don't fit on the screen below each other.
+    pub fn columns(&self, target: HWND, mut rows: Vec<Row>) -> Result<Vec<Item>> {
+        let row = SCENE.with_borrow(|s| row_height(&s.look));
+        let room = desktop::screen_of(target)?.height() - scale(target, 2 * EDGE);
+        let most = (room / scale(target, row).max(1)).max(1) as usize;
+        if rows.len() <= most {
+            return Ok(vec![self.list(target, rows)?]);
+        }
+        let each = rows.len().div_ceil(rows.len().div_ceil(most));
+        let mut columns = vec![];
+        while rows.len() > each {
+            let rest = rows.split_off(each);
+            columns.push(std::mem::replace(&mut rows, rest));
+        }
+        columns.push(rows);
+        self.sheet(target, columns)
     }
 
     /// Lists side by side in the middle of the screen, all of the same height.
@@ -282,12 +333,13 @@ impl Overlay {
         Ok(items)
     }
 
-    fn panel(&self, target: HWND, rows: Vec<Row>, width: i32, keys: i32) -> Result<Item> {
+    fn panel(&self, target: HWND, rows: Vec<Row>, width: i32, keys: i32, whole: bool) -> Result<Item> {
         let window = window_rect(target)?;
         let (place, row) = SCENE.with_borrow(|s| (s.look.bar_place, row_height(&s.look)));
         // In a small window the panel may stick out, but it always stays on the screen.
         let screen = desktop::screen_of(target)?;
-        let w = width.min(window.width().max(scale(target, 560))).min(screen.width());
+        let most = if whole { screen.width() } else { window.width().max(scale(target, 560)) };
+        let w = width.min(most).min(screen.width());
         let h = scale(target, row) * rows.len() as i32 + scale(target, 2 * EDGE);
         let left = (window.center().0 - w / 2).min(screen.right - w).max(screen.left);
         let gap = scale(target, 40);
@@ -308,6 +360,7 @@ impl Overlay {
     }
 
     pub fn hide(&self) {
+        SCENE.with_borrow_mut(|s| (s.hover, s.pressed) = (None, None));
         let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
     }
 }
@@ -359,8 +412,158 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             PostQuitMessage(0);
             LRESULT(0)
         }
+        // The app keeps the focus, or its menus would close.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR => {
+            let on_something = SCENE.with(|s| s.try_borrow().is_ok_and(|s| hit(&s, desktop::mouse()).pick.is_some()));
+            if let Ok(cursor) = LoadCursorW(None, if on_something { IDC_HAND } else { IDC_ARROW }) {
+                SetCursor(Some(cursor));
+            }
+            LRESULT(1)
+        }
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut track);
+            hover(hwnd, true);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            hover(hwnd, false);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            SetCapture(hwnd);
+            SCENE.with_borrow_mut(|s| s.pressed = hit(s, desktop::mouse()).pick);
+            LRESULT(0)
+        }
+        // Only now: the click that follows from this one must not come while the button is still down.
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let _ = ReleaseCapture();
+            let is_click = SCENE.with_borrow_mut(|s| {
+                let hit = hit(s, desktop::mouse());
+                s.click = Click { pick: hit.pick, inside: hit.inside, other: msg == WM_RBUTTONUP };
+                s.pressed.take() == hit.pick
+            });
+            if is_click {
+                let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_CLICKED, WPARAM(0), LPARAM(0));
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let down = (w.0 >> 16) as i16 <= 0;
+            let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_TURNED, WPARAM(down as usize), LPARAM(0));
+            LRESULT(0)
+        }
         _ if tray::forward(hwnd, msg, l) => LRESULT(0),
         _ => DefWindowProcW(hwnd, msg, w, l),
+    }
+}
+
+/// Draws the scene in memory and hands it to Windows, which mixes it with what is below.
+unsafe fn show(hwnd: HWND, s: &Scene) -> Result<()> {
+    let (width, height) = s.size;
+    let mut bits = std::ptr::null_mut();
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height, // the first row is the top one
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // Windows fills it with zeros, which is see-through.
+    let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+    let dc = CreateCompatibleDC(None);
+    let old = SelectObject(dc, bitmap.into());
+    paint(dc, bits.cast(), (width, height), s);
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+        ..Default::default()
+    };
+    let (at, size) = (POINT { x: s.origin.0, y: s.origin.1 }, SIZE { cx: width, cy: height });
+    let from = POINT::default();
+    let result = UpdateLayeredWindow(
+        hwnd, None, Some(&at), Some(&size), Some(dc), Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA,
+    );
+    SelectObject(dc, old);
+    let _ = DeleteDC(dc);
+    let _ = DeleteObject(bitmap.into());
+    result?;
+    let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE;
+    SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)
+}
+
+/// Highlights what is under the mouse.
+unsafe fn hover(hwnd: HWND, over: bool) {
+    SCENE.with(|s| {
+        let Ok(mut s) = s.try_borrow_mut() else { return };
+        let now = if over { hit(&s, desktop::mouse()).rect } else { None };
+        if s.hover != now && IsWindowVisible(hwnd).as_bool() {
+            s.hover = now;
+            let _ = show(hwnd, &s);
+        }
+    });
+}
+
+fn has(r: &Rect, (x, y): (i32, i32)) -> bool {
+    (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)
+}
+
+/// What is at this place of the screen.
+fn hit(s: &Scene, at: (i32, i32)) -> Hit {
+    let px = |v: i32| v * s.dpi.max(96) / 96;
+    for item in s.items.iter().rev() {
+        match item {
+            Item::Badge { spot, pick, .. } if has(&spot.rect, at) => {
+                return Hit { pick: Some(*pick), inside: true, rect: None };
+            }
+            Item::Panel { rect, rows, .. } if has(rect, at) => {
+                let row = (at.1 - rect.top - px(EDGE)).div_euclid(px(row_height(&s.look)).max(1));
+                let row = usize::try_from(row).ok().and_then(|i| rows.get(i).map(|r| (r, row_rect(rect, i, s))));
+                let (pick, area) = match row {
+                    Some((Row { pick: Some(pick), .. }, line)) => (Some(*pick), Some(line)),
+                    Some((row, line)) if row.key.is_empty() => key_at(s, &row.text, &line, at.0).unzip(),
+                    _ => (None, None),
+                };
+                return Hit { pick, inside: true, rect: area };
+            }
+            _ => {}
+        }
+    }
+    Hit::default()
+}
+
+fn row_rect(panel: &Rect, index: usize, s: &Scene) -> Rect {
+    let px = |v: i32| v * s.dpi.max(96) / 96;
+    let height = px(row_height(&s.look));
+    let top = panel.top + px(EDGE) + height * index as i32;
+    Rect::new(panel.left + px(EDGE), top, panel.right - px(EDGE), top + height)
+}
+
+/// The key that a line of help names at this place, and where it is.
+fn key_at(s: &Scene, text: &str, line: &Rect, x: i32) -> Option<(Under, Rect)> {
+    let keys = pointer::keys_in(text);
+    if keys.is_empty() {
+        return None;
+    }
+    let px = |v: i32| v * s.dpi.max(96) / 96;
+    unsafe {
+        let dc = GetDC(None);
+        let old = SelectObject(dc, s.panel_font.into());
+        let width = |count: usize| text_size(dc, &wide(&text.chars().take(count).collect::<String>())).cx;
+        let found = keys.into_iter().find_map(|(place, key, shift)| {
+            let left = line.left + px(INDENT);
+            let (from, to) = (left + width(place.start) - px(3), left + width(place.end) + px(3));
+            (from..to).contains(&x).then(|| (Under::Key(key, shift), Rect::new(from.max(line.left), line.top, to.min(line.right), line.bottom)))
+        });
+        SelectObject(dc, old);
+        ReleaseDC(None, dc);
+        found
     }
 }
 
@@ -416,7 +619,7 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
     }
     for item in &s.items {
         match item {
-            Item::Badge { spot, text, typed, fill: back } => {
+            Item::Badge { spot, text, typed, fill: back, .. } => {
                 let (r, text, corners) = (local(&spot.rect), shown(text, look), badge_corners(spot));
                 canvas().card(&r, corners, *back, look.border_color, line_px(look.hint_border));
                 let before = canvas().copy(&r);
@@ -443,10 +646,7 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                 let height = px(row_height(look));
                 SelectObject(dc, s.panel_font.into());
                 // The boxes first, then all text.
-                let lines: Vec<_> = (0..rows.len() as i32)
-                    .map(|i| r.top + px(EDGE) + height * i)
-                    .map(|top| Rect::new(r.left + px(EDGE), top, r.right - px(EDGE), top + height))
-                    .collect();
+                let lines: Vec<_> = (0..rows.len()).map(|i| row_rect(&r, i, s)).collect();
                 let caps: Vec<_> = rows.iter().zip(&lines).map(|(row, line)| {
                     let has_cap = look.bar_key_caps && !row.key.is_empty();
                     has_cap.then(|| {
@@ -456,6 +656,9 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                         Rect::new(left, top, left + (size.cx + 2 * px(CAP)).max(tall), top + tall)
                     })
                 }).collect();
+                if let Some(under) = s.hover.filter(|h| rect.intersect(h) == Some(*h)) {
+                    canvas().fill(&local(&under), px((look.bar_corners - EDGE).max(0)), hint_of(look.bar_text_color, look.bar_color));
+                }
                 for ((row, line), cap) in rows.iter().zip(&lines).zip(&caps) {
                     if row.selected {
                         canvas().fill(line, px((look.bar_corners - EDGE).max(0)), look.bar_selected_color);

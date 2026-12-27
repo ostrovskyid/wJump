@@ -11,6 +11,7 @@ use crate::input::{Key, Mods, Press};
 use crate::layouts::Layout;
 use crate::model::{Action, Element, Find, Found, MenuItem, Rect, Run, LINK};
 use crate::mouse;
+use crate::pointer::Under;
 use crate::repeat::Done;
 use crate::search::{self, Search};
 use crate::scroll;
@@ -640,13 +641,105 @@ impl Session {
 
     fn start_scroll(&mut self, area: usize) -> Effect {
         self.mode = Mode::Scroll(area);
-        let areas: Vec<_> = self.elements.iter().map(|e| e.rect).collect();
-        Effect::PutMouse(if areas.is_empty() { self.window.center() } else { scroll::aim(&areas, area) })
+        self.scroll_point().map_or(Effect::Redraw, Effect::PutMouse)
     }
 
     /// The area being scrolled.
     pub fn scroll_area(&self, index: usize) -> Rect {
         self.elements.get(index).map_or(self.window, |e| e.rect)
+    }
+
+    /// Something of ours was clicked. `mods` are the keys held meanwhile.
+    pub fn pick(&mut self, pick: Under, mods: Mods, step: i32) -> Option<Effect> {
+        let press = |key, shift| Press { key, text: None, mods: Mods { shift: mods.shift || shift, ..mods }, repeat: false };
+        let enter = press(Key::Enter, false);
+        match (pick, &mut self.mode) {
+            (Under::Key(key, shift), _) => self.key(press(key, shift), step),
+            (Under::Hint(index), Mode::Hints { mode, purpose, .. }) if index < mode.labels().len() => {
+                let areas = *purpose == Find::ScrollAreas;
+                match mode.pick(index, enter) {
+                    hints::Outcome::Run { index, .. } if areas => Some(self.start_scroll(index)),
+                    outcome => self.hinted(outcome, enter),
+                }
+            }
+            (Under::Hint(index), Mode::Select(select)) => {
+                let outcome = select.pick_hint(index, mods.shift);
+                self.selected(outcome)
+            }
+            (Under::Match(index), Mode::Search(search) | Mode::Hints { names: Some(search), .. }) => {
+                search.select(index).then(|| self.key(enter, step)).flatten()
+            }
+            (Under::Window(index), Mode::Switch(switcher)) if index < switcher.windows.len() => {
+                switcher.selected = index;
+                self.key(enter, step)
+            }
+            (Under::Row(row), Mode::Leader(_) | Mode::Letter { .. }) => self.run_row(row, enter),
+            _ => None,
+        }
+    }
+
+    /// True if a click next to what is showing closes it. In the other modes there are clicks to be expected.
+    pub fn closes_on_click(&self) -> bool {
+        !matches!(self.mode, Mode::Scanning(_) | Mode::Scroll(_) | Mode::Mouse | Mode::Adjust { .. })
+    }
+
+    /// True if something in the window can depend on the mouse staying where it is, such as a menu that is only
+    /// there while the mouse is on its button. Then we must not be under the mouse unless the user moves it.
+    pub fn leaves_mouse(&self) -> bool {
+        matches!(self.mode, Mode::Hints { .. } | Mode::Select(_) | Mode::GiveKey(_) | Mode::Scroll(_) | Mode::Mouse)
+    }
+
+    /// Where the mouse has to be to scroll.
+    pub fn scroll_point(&self) -> Option<(i32, i32)> {
+        let Mode::Scroll(area) = self.mode else { return None };
+        let areas: Vec<_> = self.elements.iter().map(|e| e.rect).collect();
+        Some(if areas.is_empty() { self.window.center() } else { scroll::aim(&areas, area) })
+    }
+
+    /// What follows from a key over hints, or from a click on one.
+    fn hinted(&mut self, outcome: hints::Outcome, press: Press) -> Option<Effect> {
+        match outcome {
+            hints::Outcome::Ignore => None,
+            hints::Outcome::Redraw => Some(Effect::Redraw),
+            hints::Outcome::Cancel => Some(Effect::End),
+            hints::Outcome::Run { index, action } => self.choose_item(index, action, press),
+            hints::Outcome::Drag { from, to } => {
+                let at = |i: usize| self.elements[i].rect.center();
+                Some(Effect::Drag(at(from), at(to)))
+            }
+            hints::Outcome::Search | hints::Outcome::ReadText => {
+                let Mode::Hints { mode, .. } = &self.mode else { return None };
+                let action = mode.action();
+                if outcome == hints::Outcome::ReadText {
+                    self.action = action;
+                    return Some(Effect::ReadText);
+                }
+                Some(self.start_search(if action == Action::Drag { Action::Click } else { action }))
+            }
+        }
+    }
+
+    /// The same for text.
+    fn selected(&self, outcome: select::Outcome) -> Option<Effect> {
+        match outcome {
+            select::Outcome::Ignore => None,
+            select::Outcome::NewHints => Some(Effect::PlaceHints),
+            select::Outcome::Redraw => Some(Effect::Redraw),
+            select::Outcome::Cancel => Some(Effect::End),
+            select::Outcome::Done(from, to) => {
+                let (a, b) = (self.elements[from].rect, self.elements[to].rect);
+                let (start, end) = ((a.left, a.center().1), (b.right, b.center().1));
+                Some(if self.purpose == Purpose::Google {
+                    Effect::GoogleText(start, end, [from, to].map(|w| self.elements[w].name.clone()))
+                } else {
+                    Effect::SelectText(start, end, self.purpose)
+                })
+            }
+            select::Outcome::Cursor { word, behind } => {
+                let r = self.elements[word].rect;
+                Some(Effect::Click(Action::Click, (if behind { r.right } else { r.left }, r.center().1)))
+            }
+        }
     }
 
     /// None if the key means nothing here.
@@ -687,52 +780,20 @@ impl Session {
                 },
                 _ => None, // choosing an area is all there is to do
             },
-            Mode::Hints { mode, .. } => match mode.key(press) {
-                hints::Outcome::Ignore => None,
-                hints::Outcome::Redraw => Some(Effect::Redraw),
-                hints::Outcome::Cancel => Some(Effect::End),
-                hints::Outcome::Run { index, action } => self.choose_item(index, action, press),
-                hints::Outcome::Drag { from, to } => {
-                    let at = |i: usize| self.elements[i].rect.center();
-                    Some(Effect::Drag(at(from), at(to)))
-                }
-                hints::Outcome::Search => {
-                    let action = match mode.action() {
-                        Action::Drag => Action::Click,
-                        a => a,
-                    };
-                    Some(self.start_search(action))
-                }
-                hints::Outcome::ReadText => {
-                    self.action = mode.action();
-                    Some(Effect::ReadText)
-                }
-            },
+            Mode::Hints { mode, .. } => {
+                let outcome = mode.key(press);
+                self.hinted(outcome, press)
+            }
             Mode::Search(search) => match search.key(press) {
                 search::Outcome::Ignore => None,
                 search::Outcome::Redraw => Some(Effect::Redraw),
                 search::Outcome::Cancel => Some(Effect::End),
                 search::Outcome::Run { index, action } => self.choose_item(index, action, press),
             },
-            Mode::Select(select) => match select.key(press) {
-                select::Outcome::Ignore => None,
-                select::Outcome::NewHints => Some(Effect::PlaceHints),
-                select::Outcome::Redraw => Some(Effect::Redraw),
-                select::Outcome::Cancel => Some(Effect::End),
-                select::Outcome::Done(from, to) => {
-                    let (a, b) = (self.elements[from].rect, self.elements[to].rect);
-                    let (start, end) = ((a.left, a.center().1), (b.right, b.center().1));
-                    Some(if self.purpose == Purpose::Google {
-                        Effect::GoogleText(start, end, [from, to].map(|w| self.elements[w].name.clone()))
-                    } else {
-                        Effect::SelectText(start, end, self.purpose)
-                    })
-                }
-                select::Outcome::Cursor { word, behind } => {
-                    let r = self.elements[word].rect;
-                    Some(Effect::Click(Action::Click, (if behind { r.right } else { r.left }, r.center().1)))
-                }
-            },
+            Mode::Select(select) => {
+                let outcome = select.key(press);
+                self.selected(outcome)
+            }
             &mut Mode::Scroll(area) => match scroll::key(press, step) {
                 scroll::Outcome::Ignore => None,
                 scroll::Outcome::Cancel => Some(Effect::End),
@@ -955,6 +1016,51 @@ mod tests {
 
     fn keys(s: &mut Session, text: &str) -> Vec<Effect> {
         text.chars().filter_map(|c| s.key(press(c), STEP)).collect()
+    }
+
+    #[test]
+    fn the_mouse_does_what_the_keys_do() {
+        let (none, shift) = (Mods::default(), Mods { shift: true, ctrl: false });
+        let (mut s, _) = showing(Find::Clickable, found(&["Open", "Save"], &[]));
+        assert_eq!(s.pick(Under::Hint(1), none, STEP), Some(Click(Action::Click, (110, 10))));
+        assert_eq!(s.pick(Under::Hint(1), shift, STEP), Some(OpenMenu(Action::RightClick, (110, 10))));
+        assert_eq!(s.pick(Under::Hint(2), none, STEP), None);
+        assert_eq!(s.pick(Under::Row(0), none, STEP), None, "of a list that has gone");
+        // A search shows its matches, the best one first.
+        keys(&mut s, "/s");
+        assert_eq!(s.pick(Under::Match(0), none, STEP), Some(Click(Action::Click, (110, 10))));
+        assert_eq!(s.pick(Under::Match(5), none, STEP), None);
+        // The rows after the leader key, the last one of which is help.
+        let (mut s, _) = after_leader("");
+        let first = s.keys.group(Group::Main).next().unwrap().0.command;
+        let expected = after_leader("").0.command(first);
+        assert_eq!(s.pick(Under::Row(0), none, STEP), Some(expected));
+        let (mut s, _) = after_leader("");
+        let last = s.rows() - 1;
+        s.pick(Under::Row(last), none, STEP);
+        assert!(matches!(s.mode, Mode::Help(_)));
+        assert_eq!(s.pick(Under::Key(Key::Escape, false), none, STEP), Some(Redraw));
+        assert!(matches!(s.mode, Mode::Leader(_)));
+        assert_eq!(s.pick(Under::Key(Key::Escape, false), none, STEP), Some(End));
+    }
+
+    #[test]
+    fn both_ends_of_a_drag_can_be_clicked() {
+        let (mut s, _) = showing(Find::Clickable, found(&["Open", "Save"], &[]));
+        keys(&mut s, "\t\t\t");
+        assert_eq!(s.pick(Under::Hint(0), Mods::default(), STEP), Some(Redraw));
+        assert_eq!(s.pick(Under::Hint(1), Mods::default(), STEP), Some(Drag((10, 10), (110, 10))));
+    }
+
+    #[test]
+    fn a_window_in_the_list_can_be_clicked() {
+        let window = |id| switcher::Window { id, letter: None, name: String::new(), closing: false };
+        let mut s = Session::new(Rect::new(0, 0, 100, 100));
+        s.list_windows(Switcher::new(vec![window(7), window(8)], Wanted::Go, (3, 0)), STEP);
+        assert_eq!(s.pick(Under::Window(1), Mods::default(), STEP), Some(FocusWindow(8)));
+        assert_eq!(s.pick(Under::Window(2), Mods::default(), STEP), None);
+        s.pick(Under::Key(Key::Digit(2), false), Mods::default(), STEP);
+        assert_eq!(s.pick(Under::Window(0), Mods::default(), STEP), Some(SendWindow(7, 1)));
     }
 
     #[test]

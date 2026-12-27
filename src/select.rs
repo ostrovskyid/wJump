@@ -293,6 +293,12 @@ impl Select {
         others.iter().map(|(text, _)| find(text)).find(|f| !f.is_empty()).unwrap_or_default()
     }
 
+    /// The hint with this number was clicked.
+    pub fn pick_hint(&mut self, index: usize, shift: bool) -> Outcome {
+        let target = self.hints.get(index).map(|h| h.target);
+        target.map_or(Outcome::Ignore, |t| self.pick(t, shift))
+    }
+
     fn pick(&mut self, target: Target, shift: bool) -> Outcome {
         match (target, self.from) {
             (Target::Word(word), _) if self.purpose == Purpose::Cursor => return Outcome::Cursor { word, behind: shift },

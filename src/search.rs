@@ -157,6 +157,15 @@ impl Search {
         self.matches.extend(ranked.into_iter().map(|r| r.4).filter(|&i| seen.insert(i)));
     }
 
+    /// Goes to one of the matches. False if there is none.
+    pub fn select(&mut self, index: usize) -> bool {
+        let there = index < self.matches.len();
+        if there {
+            self.selected = index;
+        }
+        there
+    }
+
     pub fn key(&mut self, p: Press) -> Outcome {
         match p.key {
             Key::Escape => Outcome::Cancel,

@@ -31,7 +31,8 @@ target\release\wjump.exe --quit
 - If `cargo` is not found, the shell predates the install: add `%USERPROFILE%\.cargo\bin` to PATH.
 - Run `--quit` before a release build and before the e2e test: a running exe is locked, and
   only one instance is allowed.
-- The e2e test takes over keyboard and mouse for about three minutes. Tell the user before running
+- The e2e test takes over keyboard and mouse for about five minutes. Don't run all of it for every change, only the
+  part that covers what changed (its `#region`s, with the setup above and the `finally` below). Tell the user before running
   it. It can't run while the screen is locked (there is no foreground window then).
 - Tests must pass `--config`, so they never touch the user's settings or the autostart entry.
 - The release exe is a windowed program. PowerShell only waits for it and captures its output
@@ -71,7 +72,8 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/layer.rs` | the CapsLock layer: what keys do while it is held. No Windows code |
 | `src/layer_hook.rs` | its keyboard hook, on its own thread, only while the layer is on |
 | `src/google.rs` | looks up the selected text |
-| `src/overlay.rs` | the window that draws the badges |
+| `src/overlay.rs` | the window that draws the badges, and what of it was clicked |
+| `src/pointer.rs` | what a click of the mouse on something of ours means, and the keys that a line of help names. No Windows code |
 | `src/canvas.rs` | smooth corners, borders and shadows, in pixels. No Windows code |
 | `src/input.rs` | what a key press is. No Windows code |
 | `src/search.rs`, `src/scroll.rs` | the search and scroll modes. No Windows code |
@@ -108,6 +110,11 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   or items with the same name change their letters.
 - **Focus:** the overlay must never take focus, or open menus close. That is why keys come from
   a hook instead of a focused window.
+- **Clicks on our own window:** the see-through parts of the overlay let the mouse through, all others take it. Every row and
+  badge says what a click on it means (`pick`), and `Session::pick` does it. A line of help needs two spaces between a key
+  and what it does, or `keys_in` doesn't find the key.
+- **Resting mouse:** hints let the mouse through until the user moves it (`leaves_mouse`), or a menu that needs the mouse on
+  its button would close. Before we click or scroll while something is showing, `step_aside`, or it reaches our own window.
 - **Hook:** keep the callback tiny, it delays every keystroke on the system. It must also stay
   installed until swallowed keys are released, otherwise they leak into the app.
 - **Message boxes** run on a thread of their own (`alert`). A box or menu on the UI thread loses the messages
@@ -205,7 +212,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   pixels: use `layout` only right after a scan, and `place` while something is showing.
 - **Hint placement:** badges are placed for all hints of a step, then filtered by what is typed, so they stay put.
 - **Selecting text:** words keep their letters when the hints of the lines come back for the last word.
-- **Wheel:** Windows reports the mouse to us (`watch_wheel`) only while hints show. Every mouse move wakes wJump then.
+- **Mouse:** Windows reports the mouse to us (`watch_mouse`) only while something is showing. Every mouse move wakes wJump then.
   A new mode that shows places on the screen belongs into `sticks_to_places` in `session.rs`.
 - **Waiting before OCR** (`Picture::without_hints`) is also needed when no hints were showing: a message can have been.
 - **Held Shift:** ask `SHIFT` in `keyboard.rs`, not Windows. It forgets Shift once we sent it up for a click or the wheel.

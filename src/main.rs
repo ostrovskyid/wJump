@@ -31,6 +31,7 @@ mod opened;
 mod overlay;
 mod picture;
 mod places;
+mod pointer;
 mod repeat;
 mod retype;
 mod scanner;

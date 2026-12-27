@@ -244,6 +244,15 @@ Decided 2026-12-27.
 - [x] Keep a window on top: leader, `w`, `t`
 - [x] Lessons and training for all of it
 
+## Stage 21: everything with the mouse too
+
+Decided 2026-12-27.
+
+- [x] Hints, rows, matches, windows, parts of the grid and the keys in a line of help can be clicked
+- [x] The wheel goes through lists, a click next to a list closes it
+- [x] Hints don't take a resting mouse from the app
+- [x] The list after the leader key gets columns where it does not fit on the screen
+
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 

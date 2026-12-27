@@ -8,7 +8,10 @@ use crate::keyboard::{self, Keyboard};
 use crate::letters::Letters;
 use crate::model::{Action, BarPlace, Element, Find, Found, Place, Rect, Run, BUTTON};
 use crate::picture::Picture;
-use crate::overlay::{scale, Item, Overlay, Row};
+use crate::overlay::{scale, Item, Overlay, Row, MSG_CLICKED, MSG_TURNED};
+use crate::pointer::{self, Under};
+use crate::desktop::MouseInput;
+use crate::input::{Key, Mods, Press};
 use crate::scanner::{is_browser, window_rect};
 use crate::places::Places;
 use crate::repeat::Done;
@@ -65,6 +68,8 @@ const WATCH_TIMER: usize = 1;
 const WATCH_MS: u32 = 100;
 const MESSAGE_TIMER: usize = 2;
 const MESSAGE_MS: u32 = 1500;
+/// How long clicks and the wheel that we send may take to get to the window behind us.
+const ASIDE: Duration = Duration::from_millis(80);
 const PAUSE_TIMER: usize = 3;
 const PAUSE_CHECK_MS: u32 = 500;
 const AGAIN_TIMER: usize = 4;
@@ -198,7 +203,13 @@ struct App {
     /// What the keys type in each keyboard layout.
     layouts: retype::Installed,
     /// Windows tells us when the wheel is turned.
-    watching_wheel: bool,
+    watching_mouse: bool,
+    /// Where the mouse was when the hints came, or where our keys put it.
+    left_at: (i32, i32),
+    /// `Session::leaves_mouse` of what was drawn last.
+    leaves_mouse: bool,
+    /// Since when the mouse goes through what is showing, for a click of ours.
+    aside: Option<Instant>,
     next_scan: u32,
     log: Option<File>,
 }
@@ -257,7 +268,10 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         last: None,
         leaving: None,
         layouts: retype::Installed::default(),
-        watching_wheel: false,
+        watching_mouse: false,
+        left_at: (0, 0),
+        leaves_mouse: false,
+        aside: None,
         next_scan: 0,
         log,
     };
@@ -343,7 +357,16 @@ impl App {
             keyboard::MSG_UNHOOK => self.keyboard.unhook_if_idle(),
             WM_TIMER if msg.wParam.0 == MESSAGE_TIMER => self.hide_message(),
             WM_TIMER if msg.wParam.0 == WATCH_TIMER => self.watch(),
-            WM_INPUT if desktop::is_wheel(msg.lParam) => self.scrolled(),
+            WM_INPUT => match desktop::mouse_input(msg.lParam) {
+                Some(MouseInput::Moved) => self.mouse_moved(),
+                // On our own lists it means something else.
+                _ if self.overlay.is_at(desktop::mouse()) => {}
+                Some(MouseInput::Wheel) => self.scrolled(),
+                Some(MouseInput::Pressed) => self.clicked_elsewhere(),
+                None => {}
+            },
+            MSG_CLICKED => self.clicked(),
+            MSG_TURNED => self.turned(msg.wParam.0 == 1),
             tray::MSG_TRAY => self.tray_event(msg.lParam.0 as u32),
             tray::MSG_TRAY_LOST => self.tray.add(),
             MSG_FORGET => {
@@ -698,6 +721,8 @@ impl App {
     /// Asks the worker for targets; the session waits meanwhile. `hidden` means something of ours was
     /// showing until just now.
     fn request(&mut self, find: Find, hidden: bool) {
+        // While it looks what is on top, nothing of ours counts.
+        self.overlay.take_mouse(false);
         let Some(r) = &mut self.running else { return };
         // That list of Windows is above ours, and hints on it would not be seen.
         let on_history = matches!(find, Find::Clickable | Find::Notifications) && desktop::history() == Some(r.target);
@@ -835,10 +860,6 @@ impl App {
                     ));
                 }
             }
-            // A search can start without hints.
-            if self.running.as_ref().is_some_and(|r| r.session.sticks_to_places()) {
-                self.watch_wheel();
-            }
         }
     }
 
@@ -911,10 +932,11 @@ impl App {
             }
             Effect::PutMouse(at) => {
                 self.report("cursor", action::move_to(at));
+                self.left_at = desktop::mouse();
                 self.redraw();
             }
-            Effect::ScrollVertical(n) => self.report("scroll", action::scroll(n, false)),
-            Effect::ScrollHorizontal(n) => self.report("scroll", action::scroll(n, true)),
+            Effect::ScrollVertical(n) => self.scroll(n, false),
+            Effect::ScrollHorizontal(n) => self.scroll(n, true),
             Effect::ReadText => self.apply(Effect::Scan(Find::Text)),
             Effect::Scan(find) => {
                 self.overlay.hide(); // or our own hints would be read
@@ -1126,10 +1148,13 @@ impl App {
             Effect::MoveMouse(x, y) => {
                 let (x, y) = (scale(target, x), scale(target, y));
                 self.report("mouse", action::move_by(x, y));
+                self.left_at = desktop::mouse();
+                self.mouse_moved();
             }
             Effect::ClickHere(action) => {
                 self.let_go();
                 self.redraw();
+                self.step_aside();
                 self.report("mouse click", action::click_here(action));
             }
             Effect::ClickHereAndEnd => {
@@ -1138,6 +1163,7 @@ impl App {
             }
             Effect::ToggleHold => {
                 self.holding = !self.holding;
+                self.step_aside();
                 self.report("mouse hold", action::hold(self.holding));
                 self.redraw();
             }
@@ -1285,6 +1311,106 @@ impl App {
         }
     }
 
+    /// Something of ours was clicked.
+    fn clicked(&mut self) {
+        let click = self.overlay.take_click();
+        let Some(r) = &mut self.running else { return self.hide_message() };
+        let mut mods = keyboard::mods();
+        let pick = match (click.pick, &r.session.mode) {
+            // As any key does.
+            (_, Mode::Help(_)) => Under::Key(Key::Escape, false),
+            (Some(pick), _) => pick,
+            (None, _) if click.inside => return,
+            (None, _) => return self.clicked_elsewhere(),
+        };
+        if click.other {
+            // Of an item. In other lists Shift can mean to close a window.
+            if !matches!(pick, Under::Hint(_) | Under::Match(_)) {
+                return;
+            }
+            mods.shift = true;
+        }
+        // The keys of mouse mode are about the place where the mouse was before it came here.
+        if matches!(r.session.mode, Mode::Mouse) {
+            let result = action::move_to(self.left_at);
+            self.report("mouse", result);
+        }
+        let step = self.config.scroll_step;
+        self.log("clicked with the mouse");
+        if let Some(effect) = self.running.as_mut().and_then(|r| r.session.pick(pick, mods, step)) {
+            self.apply(effect);
+        }
+    }
+
+    /// The user goes on in the window without us.
+    fn clicked_elsewhere(&mut self) {
+        let Some(r) = &self.running else { return };
+        if !r.session.closes_on_click() {
+            return;
+        }
+        if r.session.sticks_to_places() && r.session.several {
+            return self.scrolled(); // new hints for what the click leads to
+        }
+        self.log("clicked elsewhere");
+        self.end();
+    }
+
+    /// The wheel was turned over something of ours.
+    fn turned(&mut self, down: bool) {
+        let step = self.config.scroll_step;
+        let Some(r) = &mut self.running else { return };
+        let effect = match r.session.mode {
+            // The mouse goes there, so the next turns reach the window without us.
+            Mode::Scroll(_) => {
+                if let Some(there) = r.session.scroll_point() {
+                    self.apply(Effect::PutMouse(there));
+                }
+                Some(Effect::ScrollVertical(if down { step } else { -step }))
+            }
+            Mode::Search(_) | Mode::Switch(_) | Mode::Leader(_) | Mode::Letter { .. } => {
+                let key = if down { Key::Down } else { Key::Up };
+                r.session.key(Press { key, text: None, mods: Mods::default(), repeat: false }, step)
+            }
+            _ => None,
+        };
+        if let Some(effect) = effect {
+            self.apply(effect);
+        }
+    }
+
+    /// Decides whether the mouse can click what is showing. Under a mouse that is not moved we would take
+    /// it from the app, and a menu that is there only while the mouse is on its button would close.
+    fn mouse_moved(&self) {
+        let takes = match &self.running {
+            None => true,
+            Some(_) if self.holding || self.aside.is_some_and(|since| since.elapsed() < ASIDE) => false,
+            Some(r) => !r.session.leaves_mouse() || pointer::has_moved(self.left_at, desktop::mouse()),
+        };
+        self.overlay.take_mouse(takes);
+    }
+
+    /// Lets clicks and the wheel through that we are about to send. `watch` ends it.
+    fn step_aside(&mut self) {
+        self.aside = Some(Instant::now());
+        self.overlay.take_mouse(false);
+    }
+
+    fn scroll(&mut self, notches: i32, horizontal: bool) {
+        let there = self.running.as_ref().and_then(|r| r.session.scroll_point());
+        let result = match there.filter(|_| self.overlay.is_at(desktop::mouse())) {
+            // The mouse is on our help, and the wheel goes to what is under it.
+            Some(there) => {
+                // Only if it has to be: the next turn of the wheel comes soon, and is for us again.
+                if self.overlay.is_at(there) {
+                    self.step_aside();
+                }
+                action::scroll_at(notches, horizontal, there)
+            }
+            None => action::scroll(notches, horizontal),
+        };
+        self.report("scroll", result);
+    }
+
     /// The wheel was turned, so the hints are no longer where their items are.
     fn scrolled(&mut self) {
         let Some(r) = self.running.as_mut().filter(|r| r.session.sticks_to_places()) else { return };
@@ -1336,12 +1462,11 @@ impl App {
         if let Mode::Select(select) = &r.session.mode {
             r.badges = place_words(&self.overlay, r.target, select, self.config.hint_place);
         }
-        self.watch_wheel();
         self.redraw();
     }
 
-    fn watch_wheel(&mut self) {
-        self.watching_wheel = self.watching_wheel || desktop::watch_wheel(self.overlay.hwnd, true).is_ok();
+    fn watch_mouse(&mut self) {
+        self.watching_mouse = self.watching_mouse || desktop::watch_mouse(self.overlay.hwnd, true).is_ok();
     }
 
     /// The matches of a search: outlines on the screen, and the list with what is typed.
@@ -1364,6 +1489,7 @@ impl App {
             .take(shown)
             .map(|(i, &m)| Row {
                 text: s.item_name(m).to_string(),
+                pick: Some(Under::Match(i)),
                 selected: i == selected,
                 ..Default::default()
             })
@@ -1394,10 +1520,11 @@ impl App {
                     Action::RightClick => "Right-click",
                     _ => "Drag from one to another",
                 };
-                let open = mode.labels().iter().zip(&s.elements).filter(|(l, _)| l.starts_with(mode.typed()));
+                let open = mode.labels().iter().zip(&s.elements).enumerate().filter(|(_, (l, _))| l.starts_with(mode.typed()));
                 let mut rows = vec![Row { text: title.into(), dim: true, ..Default::default() }];
-                rows.extend(open.map(|(label, e)| Row {
+                rows.extend(open.map(|(i, (label, e))| Row {
                     key: label.clone(),
+                    pick: Some(Under::Hint(i)),
                     // Its buttons are below each notification.
                     text: if s.find() == Find::History && e.kind == BUTTON { "      " } else { "" }.chars().chain(e.name.chars().take(60)).collect(),
                     ..Default::default()
@@ -1426,6 +1553,19 @@ impl App {
     }
 
     fn redraw(&mut self) {
+        let Some(leaves) = self.running.as_ref().map(|r| r.session.leaves_mouse()) else { return };
+        if !self.overlay.is_shown() || leaves && !self.leaves_mouse {
+            self.left_at = desktop::mouse();
+        }
+        self.leaves_mouse = leaves;
+        self.draw_mode();
+        if self.running.is_some() {
+            self.watch_mouse();
+            self.mouse_moved();
+        }
+    }
+
+    fn draw_mode(&mut self) {
         let Some(r) = &self.running else { return };
         let (s, target) = (&r.session, r.target);
         let c = &self.config;
@@ -1453,9 +1593,10 @@ impl App {
                         *shown = true;
                     }
                 }
-                let open = mode.labels().iter().zip(&r.badges).zip(shown);
-                let open = open.filter(|((l, _), shown)| *shown && l.starts_with(mode.typed()));
-                items.extend(open.map(|((label, &spot), _)| Item::Badge {
+                let open = mode.labels().iter().zip(&r.badges).zip(shown).enumerate();
+                let open = open.filter(|(_, ((l, _), shown))| *shown && l.starts_with(mode.typed()));
+                items.extend(open.map(|(i, ((label, &spot), _))| Item::Badge {
+                    pick: Under::Hint(i),
                     spot,
                     text: label.clone(),
                     typed: mode.typed().len(),
@@ -1482,8 +1623,8 @@ impl App {
                     items.push(help);
                 }
                 let typed = select.typed();
-                let open = select.hints().iter().zip(&r.badges).filter(|(h, _)| h.label.starts_with(typed));
-                items.extend(open.map(|(h, &spot)| Item::Badge { spot, text: h.label.clone(), typed: typed.len(), fill: c.click_color }));
+                let open = select.hints().iter().zip(&r.badges).enumerate().filter(|(_, (h, _))| h.label.starts_with(typed));
+                items.extend(open.map(|(i, (h, &spot))| Item::Badge { spot, text: h.label.clone(), typed: typed.len(), fill: c.click_color, pick: Under::Hint(i) }));
                 items
             }
             Mode::Grid(_) | Mode::Area(_) | Mode::Drop { .. } => {
@@ -1503,11 +1644,18 @@ impl App {
                 items.push(Item::Outline { rect: grid.area(), color: c.outline_color, thick: true });
                 let labels = grid::KEYS.map(String::from);
                 let badges = self.overlay.centered(target, &cells, &labels).unwrap_or_default();
-                let badge = |(spot, text)| Item::Badge { spot, text, typed: 0, fill: c.click_color };
-                items.extend(badges.into_iter().zip(labels).map(badge));
-                // It could cover the place that is looked for.
-                if grid.is_whole() {
-                    items.extend(self.overlay.line(target, help));
+                let badge = |(spot, key): (hints::Spot, char)| {
+                    Item::Badge { spot, text: key.into(), typed: 0, fill: c.click_color, pick: Under::Key(Key::Letter(key), false) }
+                };
+                items.extend(badges.into_iter().zip(grid::KEYS).map(badge));
+                if let Ok(mut help) = self.overlay.line(target, help) {
+                    // It could cover the place that is looked for.
+                    if !grid.is_whole() {
+                        if let Ok(screen) = desktop::screen_of(target) {
+                            put_beside(std::slice::from_mut(&mut help), grid.area(), screen, scale(target, 8));
+                        }
+                    }
+                    items.push(help);
                 }
                 if let Mode::Area(area) = &s.mode {
                     if area.start.is_some() {
@@ -1526,8 +1674,10 @@ impl App {
                     items.extend(rects.iter().map(|&rect| outline(rect, false)));
                     let numbers: Vec<_> = (1..=rects.len()).map(|n| n.to_string()).collect();
                     let badges = self.overlay.place(target, &rects, &numbers, c.hint_place.inside(), &|_| true);
-                    let badges = badges.into_iter().zip(numbers);
-                    items.extend(badges.map(|(spot, text)| Item::Badge { spot, text, typed: 0, fill: c.click_color }));
+                    let badges = badges.into_iter().zip(numbers).zip(1..);
+                    items.extend(badges.map(|((spot, text), n)| {
+                        Item::Badge { spot, text, typed: 0, fill: c.click_color, pick: Under::Key(Key::Digit(n), false) }
+                    }));
                 }
                 items.push(outline(s.scroll_area(*area), true));
                 items.extend(self.overlay.line(target, if many { scroll::HELP_MANY } else { scroll::HELP }));
@@ -1550,10 +1700,11 @@ impl App {
                         key: (i + 1).to_string(),
                         text: all.name(i),
                         selected: i == all.current && s.row.is_none(),
-                        dim: false,
+                        ..Default::default()
                     }));
                 }
                 rows.push(Row { key: "?".into(), text: "All keys".into(), ..Default::default() });
+                rows.iter_mut().enumerate().for_each(|(i, row)| row.pick = Some(Under::Row(i)));
                 if let Some(row) = s.row.and_then(|r| rows.get_mut(r)) {
                     row.selected = true;
                 }
@@ -1561,7 +1712,7 @@ impl App {
                     let text = "With Shift, a number takes this window along".into();
                     rows.push(Row { text, dim: true, ..Default::default() });
                 }
-                self.overlay.list(target, rows).into_iter().collect()
+                self.overlay.columns(target, rows).unwrap_or_default()
             }
             Mode::Help(_) => {
                 // Large letters would not fit on the screen.
@@ -1605,11 +1756,20 @@ impl App {
                     Slot::Mark => self.existing_marks().into_iter().map(|(l, w)| (l, desktop::title(w))).collect(),
                     Slot::Scene => s.scenes.iter().map(|&l| (l, self.scenes.describe(l))).collect(),
                 };
+                let free = ('A'..='Z').find(|l| set && known.iter().all(|k| k.0 != *l));
                 rows.extend(known.into_iter().map(|(letter, text)| Row {
                     key: letter.to_string(),
+                    pick: Some(Under::Key(Key::Letter(letter), false)),
                     text: text.chars().take(60).collect(),
                     selected: s.row.is_some_and(|r| s.saved(of).get(r) == Some(&letter)),
                     dim: false,
+                }));
+                // For the mouse, as any letter can be typed.
+                rows.extend(free.map(|letter| Row {
+                    key: letter.to_string(),
+                    text: "is free".into(),
+                    pick: Some(Under::Key(Key::Letter(letter), false)),
+                    ..Default::default()
                 }));
                 self.overlay.list(target, rows).into_iter().collect()
             }
@@ -1620,6 +1780,7 @@ impl App {
                 let help = Row { text: switcher.help(), dim: true, ..Default::default() };
                 let rows = windows.map(|(i, w)| Row {
                     key: w.letter.unwrap_or('-').to_string(),
+                    pick: Some(Under::Window(i)),
                     text: w.name.clone(),
                     selected: i == switcher.selected,
                     dim: w.closing,
@@ -1670,6 +1831,10 @@ impl App {
 
     /// Drops the hints when the user switches windows or a scan hangs.
     fn watch(&mut self) {
+        if self.aside.is_some_and(|since| since.elapsed() >= ASIDE) {
+            self.aside = None;
+            self.mouse_moved();
+        }
         if self.drop_closed() {
             return;
         }
@@ -1750,8 +1915,8 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;
         self.opening = None;
-        if std::mem::take(&mut self.watching_wheel) {
-            self.report("wheel", desktop::watch_wheel(self.overlay.hwnd, false));
+        if std::mem::take(&mut self.watching_mouse) {
+            self.report("mouse", desktop::watch_mouse(self.overlay.hwnd, false));
         }
         self.overlay.hide();
         self.keyboard.release();
@@ -1766,6 +1931,7 @@ impl App {
         if let Err(e) = self.overlay.message(target, text) {
             return self.log(&format!("message failed: {e}"));
         }
+        self.overlay.take_mouse(true); // a click takes it away
         unsafe { SetTimer(Some(self.overlay.hwnd), MESSAGE_TIMER, MESSAGE_MS, None) };
     }
 
