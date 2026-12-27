@@ -65,7 +65,7 @@ impl Grid {
         };
         match key {
             Key::Escape => Outcome::Cancel,
-            Key::Space | Key::Enter => Outcome::Click(Action::Click.with(p.mods), self.area().center()),
+            key if clicks(key) => Outcome::Click(Action::Click.with(p.mods), self.area().center()),
             Key::Letter('M') => Outcome::Mouse(self.area().center()),
             Key::Backspace if !self.is_whole() => {
                 self.areas.pop();
@@ -84,6 +84,11 @@ impl Grid {
             _ => Outcome::Ignore,
         }
     }
+}
+
+/// These keys click, also with Ctrl or Shift. In the grid they come before a hotkey on the same keys.
+pub fn clicks(key: Key) -> bool {
+    matches!(key, Key::Space | Key::Enter)
 }
 
 #[cfg(test)]
@@ -105,6 +110,8 @@ mod tests {
         assert_eq!(g.key(press(Key::Space)), Outcome::Click(Action::Click, (750, 250)));
         let right = Press { mods: Mods { shift: true, ctrl: false }, ..press(Key::Space) };
         assert_eq!(g.key(right), Outcome::Click(Action::RightClick, (750, 250)));
+        let double = Press { mods: Mods { shift: false, ctrl: true }, ..press(Key::Space) };
+        assert_eq!(g.key(double), Outcome::Click(Action::DoubleClick, (750, 250)));
         assert_eq!(g.key(press(Key::Letter('M'))), Outcome::Mouse((750, 250)));
         g.key(press(Key::Backspace));
         g.key(press(Key::Backspace));

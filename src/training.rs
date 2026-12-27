@@ -155,7 +155,7 @@ const SCROLL: Fixed = &[
     ("next", "Go on in the next area", "tab"),
     ("second", "Go on in area 2", "2"),
 ];
-/// The parts are where the keys are on the keyboard. The leader key is often Ctrl+Space, so Enter is shown.
+/// The parts are where the keys are on the keyboard.
 const GRID: Fixed = &[
     ("q", "Zoom into the top left", "q"),
     ("w", "Zoom into the top", "w up"),
@@ -168,7 +168,7 @@ const GRID: Fixed = &[
     ("c", "Zoom into the bottom right", "c"),
     ("click", "Click there", "space enter"),
     ("right_click", "Right-click there", "shift+space shift+enter"),
-    ("double", "Double-click there", "ctrl+enter"),
+    ("double", "Double-click there", "ctrl+space ctrl+enter"),
     ("back", "Zoom out", "backspace"),
     ("mouse", "Go on in mouse mode", "m"),
 ];

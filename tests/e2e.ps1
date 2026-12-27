@@ -288,18 +288,27 @@ try {
     $saved = Get-Content -Raw "$dir\config.letters"
     Check 'the letters of items are kept, but not their names' ($saved -match '(?m)^\[pwsh Clickable\]' -and $saved -notmatch 'Alpha')
 
-    # Finds Alpha with the grid: the cell its middle is in, a few times.
-    $row = @(& $Exe --config $config --dump $hwnd | ForEach-Object { $_ }) -match "`tAlpha`t"
-    $a = [int[]]([regex]::Matches("$row".Split("`t")[3], '-?\d+').Value); $at = (($a[0] + $a[2]) / 2), (($a[1] + $a[3]) / 2)
-    $r = [int[]]::new(4); [void][W.U]::GetWindowRect($hwnd, $r); $area = [double[]]$r; $path = ''
-    foreach ($i in 1..3) {
-        $w = ($area[2] - $area[0]) / 3; $h = ($area[3] - $area[1]) / 3
-        $x = [Math]::Floor(($at[0] - $area[0]) / $w); $y = [Math]::Floor(($at[1] - $area[1]) / $h)
-        $path += 'qweasdzxc'[$y * 3 + $x]
-        $area = ($area[0] + $x * $w), ($area[1] + $y * $h), ($area[0] + ($x + 1) * $w), ($area[1] + ($y + 1) * $h)
+    # The keys that lead to an item in the grid: the cell its middle is in, a few times.
+    function GridPath($name) {
+        $row = @(& $Exe --config $config --dump $hwnd | ForEach-Object { $_ }) -match "`t$name`t"
+        $a = [int[]]([regex]::Matches("$row".Split("`t")[3], '-?\d+').Value); $at = (($a[0] + $a[2]) / 2), (($a[1] + $a[3]) / 2)
+        $r = [int[]]::new(4); [void][W.U]::GetWindowRect($hwnd, $r); $area = [double[]]$r; $path = ''
+        foreach ($i in 1..3) {
+            $w = ($area[2] - $area[0]) / 3; $h = ($area[3] - $area[1]) / 3
+            $x = [Math]::Floor(($at[0] - $area[0]) / $w); $y = [Math]::Floor(($at[1] - $area[1]) / $h)
+            $path += 'qweasdzxc'[$y * 3 + $x]
+            $area = ($area[0] + $x * $w), ($area[1] + $y * $h), ($area[0] + ($x + 1) * $w), ($area[1] + ($y + 1) * $h)
+        }
+        $path
     }
-    $n = Count 'click:Alpha'; Leader "g$path"; Start-Sleep -Milliseconds 60; Tap $SPACE
+    $path = GridPath 'Alpha'; $n = Count 'click:Alpha'; Leader "g$path"; Start-Sleep -Milliseconds 60; Tap $SPACE
     Check 'leader, g clicks a place through the grid' (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500)
+    $path = GridPath 'One'; $n = Count 'double:One'; Leader "g$path"; Start-Sleep -Milliseconds 60; Down $CTRL; Tap $SPACE; Up $CTRL
+    Check 'Ctrl+Space double-clicks in the grid, although it is the leader key' (WaitFor { (Count 'double:One') -eq $n + 1 } 1500)
+    Start-Sleep -Milliseconds 200
+    Check 'and does not open the leader panel' (-not (OverlayVisible))
+    Leader ''; $open = OverlayVisible; Down $CTRL; Tap $SPACE; Up $CTRL
+    Check 'the leader key still closes its own panel' ($open -and (WaitFor { -not (OverlayVisible) } 1000))
 
     Reload "taskbar = false`nocr_when_empty = false`nsequence = N | Test | click `"Alpha`" click `"Editor`" ctrl+a type `"Ґanok 1`" wait 50 shift+home`nsequence = z | Nothing | click `"Nowhere`" type `"never`""
     $n = Count 'click:Alpha'; Leader 'N'
@@ -587,13 +596,11 @@ try {
     Check 'the tutor closes' (WaitFor { -not [W.U]::IsWindow($tutor) })
     # The second entry of the menu of the tray icon, as if that was right-clicked.
     [void][W.U]::PostMessage([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), 0x8014, 0, 0x205)
-    # The keys are sent to the menu itself: without a real click it may not have the focus.
     function OpenMenu { # other programs keep hidden ones
         for ($m = [IntPtr]::Zero; ($m = [W.U]::FindWindowEx(0, $m, '#32768', [NullString]::Value)) -ne 0;) { if ([W.U]::IsWindowVisible($m)) { return $m } }
     }
-    if (WaitFor { $script:menu = OpenMenu; $menu }) {
-        foreach ($vk in $DOWN, $DOWN, $ENTER) { Start-Sleep -Milliseconds 100; [void][W.U]::PostMessage($menu, 0x100, $vk, 0) }
-    }
+    # "p" for "Practise", sent to the menu itself. Arrows would start at the entry under the mouse, and could reach "Quit".
+    if (WaitFor { $script:menu = OpenMenu; $menu }) { Start-Sleep -Milliseconds 150; [void][W.U]::PostMessage($menu, 0x102, 0x70, 0) }
     Check 'the tray icon opens it too' (WaitFor { $script:tutor = [W.U]::FindWindow('wJumpTutor', [NullString]::Value); $tutor -ne 0 } 8000)
 }
 finally {

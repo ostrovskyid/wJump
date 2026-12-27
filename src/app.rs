@@ -280,7 +280,7 @@ impl App {
             MSG_TABS => self.tabs_found(),
             // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
             keyboard::MSG_KEY if self.switch_again(msg) => {}
-            keyboard::MSG_KEY if self.is_hotkey(msg) => self.end(),
+            keyboard::MSG_KEY if self.is_hotkey(msg) && !self.is_grid_click(msg) => self.end(),
             keyboard::MSG_KEY => {
                 if let Some(r) = &mut self.running {
                     let press = keyboard::decode(msg.wParam, msg.lParam, r.target);
@@ -367,6 +367,14 @@ impl App {
                 Err(e) => self.log(&format!("CapsLock layer: {e}")),
             }
         }
+    }
+
+    /// Ctrl+Space double-clicks in the grid, but it is also the usual leader key.
+    fn is_grid_click(&self, msg: &MSG) -> bool {
+        self.running.as_ref().is_some_and(|r| {
+            let press = keyboard::decode(msg.wParam, msg.lParam, r.target);
+            matches!(r.session.mode, Mode::Grid(_)) && grid::clicks(press.key)
+        })
     }
 
     fn is_hotkey(&self, msg: &MSG) -> bool {
