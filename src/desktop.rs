@@ -325,7 +325,7 @@ pub fn screen_of(hwnd: HWND) -> Result<Rect> {
     work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
 }
 
-fn work_area(screen: HMONITOR) -> Result<Rect> {
+pub fn work_area(screen: HMONITOR) -> Result<Rect> {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe { GetMonitorInfoW(screen, &mut info).ok()? };
     let r = info.rcWork;
@@ -345,7 +345,7 @@ fn screens() -> Vec<Rect> {
 }
 
 /// Without the invisible border.
-fn visible_rect(hwnd: HWND) -> Result<Rect> {
+pub fn visible_rect(hwnd: HWND) -> Result<Rect> {
     let mut frame = RECT::default();
     let out = &mut frame as *mut _ as *mut c_void;
     unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out, size_of::<RECT>() as u32)? };

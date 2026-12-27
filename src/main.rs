@@ -41,8 +41,11 @@ mod settings;
 mod strategy;
 mod switcher;
 mod tabs;
+mod training;
 mod tray;
+mod tutor;
 mod virtual_desktop;
+mod webview;
 mod worker;
 
 use std::path::PathBuf;
@@ -60,6 +63,7 @@ const USAGE: &str = "wJump - click anything with the keyboard
 
   wjump                    run in the background
   wjump --settings         open the settings window
+  wjump --tutor            learn and practise the keys
   wjump --quit             stop the running instance
 
   --config FILE            use this settings file instead of the usual one
@@ -88,6 +92,7 @@ fn main() -> Result<()> {
         [] if running.is_ok() => settings::run(config),
         [] => app::run(config, log.as_deref()),
         ["--settings"] => settings::run(config),
+        ["--tutor"] => tutor::run(config),
         ["--quit"] => match running {
             Ok(hwnd) => unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             Err(_) => Ok(()),

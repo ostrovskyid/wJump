@@ -166,6 +166,7 @@ fn palette(target: HWND, menus: bool, sequences: &[String]) -> Vec<MenuItem> {
     }));
     let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Windows | Command::Desktops));
     items.extend(useful.map(|i| MenuItem { path: i.label.into(), run: Run::Command(i.command) }));
+    items.push(MenuItem { path: "Learn and practise the keys".into(), run: Run::Command(Command::Tutor) });
     let own = sequences.iter().enumerate();
     items.extend(own.map(|(i, name)| MenuItem { path: name.clone(), run: Run::Sequence(i) }));
     if menus {

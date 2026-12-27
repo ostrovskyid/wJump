@@ -48,6 +48,10 @@ impl Scenes {
         self.0.insert(letter, windows);
     }
 
+    pub fn remove(&mut self, letter: char) {
+        self.0.remove(&letter);
+    }
+
     /// The apps in it, to recognise it by.
     pub fn describe(&self, letter: char) -> String {
         let mut apps: Vec<&str> = vec![];

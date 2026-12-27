@@ -102,6 +102,7 @@ pub enum Effect {
     GoogleText((i32, i32), (i32, i32), [String; 2]),
     /// Correct the selected text.
     FixLayout,
+    OpenTutor,
     /// One of the user's own sequences, by its number.
     Play(usize),
     MoveMouse(i32, i32),
@@ -121,7 +122,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | Play(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Play(_) | HandOver(_)
         )
     }
 }
@@ -269,6 +270,7 @@ impl Session {
             Command::Adjust => Effect::StartAdjusting,
             Command::Grid => self.show_mode(Mode::Grid(Grid::new(self.window))),
             Command::FixLayout => Effect::FixLayout,
+            Command::Tutor => Effect::OpenTutor,
             _ => Effect::Window(command),
         }
     }

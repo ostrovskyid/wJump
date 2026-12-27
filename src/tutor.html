@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>wJump: practise the keys</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f9;--card:#fff;--line:#e0e3eb;--edge:#8a92a5;--text:#1b1f2a;--dim:#5c6476;--accent:#2f5fd0;--on-accent:#fff;--soft:#e6ecfa;--field:#fff;--bad:#b3261e;--good:#1a7f4b;--on-good:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#171a21;--card:#20242e;--line:#333a48;--edge:#6f7990;--text:#eaedf5;--dim:#9aa3b8;--accent:#86a8ff;--on-accent:#101523;--soft:#2a3248;--field:#171a21;--bad:#ff9b93;--good:#7ddba4;--on-good:#101523}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;height:100vh;overflow:auto;user-select:none}
+body>section{max-width:760px;margin:0 auto;padding:24px 28px 32px}
+h1{font-size:22px;line-height:1.25;font-weight:600;margin:0}
+h2{font-size:14px;font-weight:600;margin:24px 0 8px}
+.lead{margin:4px 0 16px;color:var(--dim)}
+.note{margin:0 0 16px;padding:10px 16px;border:1px solid var(--bad);border-radius:8px;color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px}
+.row{display:flex;align-items:center;gap:12px;padding:8px 16px;min-height:50px}
+.row+.row{border-top:1px solid var(--line)}
+.row>span:first-child{flex:1;min-width:0}
+small{color:var(--dim);font-size:12.5px;font-variant-numeric:tabular-nums}
+button,input,textarea{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+button{cursor:pointer;background:var(--card);min-height:34px}
+button:hover{border-color:var(--edge)}
+input,textarea{border-color:var(--edge)}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+button.quiet{border-color:transparent;background:none;color:var(--dim)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+kbd{display:inline-block;font:600 12.5px Consolas,monospace;border:1px solid var(--edge);border-bottom-width:2px;border-radius:4px;padding:1px 6px;background:var(--bg);white-space:nowrap}
+.bar{flex:none;width:120px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--accent)}.bar i.some{opacity:.4}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:16px}.top .bar{flex:1;width:auto}
+#ask{text-align:center;padding:48px 24px;min-height:300px;display:grid;align-content:center;gap:12px}
+#ask h1{font-size:28px}
+#ask p{margin:0;color:var(--dim)}
+#steps{display:flex;gap:10px;justify-content:center;min-height:52px;align-items:center}
+#steps kbd{font-size:20px;padding:6px 14px}
+#steps kbd.ok{background:var(--good);border-color:var(--good);color:var(--on-good)}
+#said{min-height:22px}#said.bad{color:var(--bad)}#said.good{color:var(--good)}
+table{width:100%;border-collapse:collapse}td{padding:8px 16px;border-top:1px solid var(--line)}tr:first-child td{border:0}
+#task{padding:16px;margin-bottom:16px;border-left:4px solid var(--accent)}
+#task p{margin:0;font-size:16px;line-height:1.7}#task p+p{font-size:14px;color:var(--dim)}
+#task.done{border-left-color:var(--good)}
+#scene{padding:20px;min-height:260px;position:relative}
+.many{display:flex;flex-wrap:wrap;gap:12px}
+.go{background:var(--good)!important;color:var(--on-good);border-color:var(--good);font-weight:600}
+[aria-pressed=true]{background:var(--soft);border-color:var(--accent)}
+.two{display:flex;justify-content:space-between;align-items:center;height:200px}.two button{width:120px;height:80px}
+.text{user-select:text;font-size:17px;line-height:2}.text p{margin:0}
+#scene textarea{width:100%;height:110px;font-size:17px;line-height:1.8;resize:none}
+#scene label{display:grid;gap:4px;margin-bottom:12px;max-width:320px}
+.list{height:260px;overflow:auto;border:1px solid var(--edge);border-radius:6px}.list p{margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
+.sky{height:300px;margin:-20px;border-radius:8px;background:#16203c;position:relative;overflow:hidden}
+.sky i{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;background:#ffdd57}
+.sky canvas{display:block;margin:0 auto}a{color:var(--accent)}
+.big{font-size:20px;text-align:center;padding:60px 0;color:var(--dim)}
+</style>
+</head>
+<body>
+<section id="home">
+  <h1>Practise the keys</h1>
+  <p class="lead">With the keys as you have set them.</p>
+  <p class="note" id="problem" hidden></p>
+  <div class="card row"><span><b>Training</b><br><small id="due"></small></span><button class="main" id="all">Start training</button></div>
+  <h2>Lessons</h2><div class="card" id="lessons"></div>
+  <h2>Train one topic</h2><div class="card" id="topics"></div>
+</section>
+<section id="training" hidden>
+  <div class="top"><div class="bar"><i id="far"></i></div><small>Esc stops</small></div>
+  <div class="card" id="ask"><p id="topic"></p><h1 id="what"></h1><div id="steps"></div><p id="said" role="status"></p></div>
+</section>
+<section id="end" hidden>
+  <h1 id="result"></h1><p class="lead" id="advice"></p>
+  <div class="card"><table id="table"></table></div>
+  <p><button class="main" id="more">Another round</button> <button class="home">Back to the list</button></p>
+</section>
+<section id="lesson" hidden>
+  <div class="top"><b id="title"></b><div class="bar"><i id="step"></i></div><button class="quiet" id="skip">Skip this step</button><button class="quiet home">Leave</button></div>
+  <div class="card" id="task" role="status"></div>
+  <div class="card" id="scene"></div>
+</section>
+<script>
+const $ = id => document.getElementById(id), post = (kind, body = '') => chrome.webview.postMessage(kind + '\n' + body);
+const esc = t => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const keys = text => text.split(' ').map(k => `<kbd>${esc(k)}</kbd>`).join(' ');
+let has = {}, done = [], topic = '', view = 'home';
+function show(name) {
+  view = name;
+  for (const s of document.querySelectorAll('body>section')) s.hidden = s.id !== name;
+  document.body.scrollTop = 0;
+}
+function home() { leave(); show('home'); post('home'); }
+for (const b of document.querySelectorAll('.home')) b.onclick = home;
+
+// --- training: the app decides, this only shows it and sends the keys ---------------------------
+
+let since = 0, step = 0, caps = false, capsOn = null, mine = false, wrong = false;
+function train(which) { topic = which; capsOn = null; caps = false; wrong = false; $('said').textContent = ''; post('train', which); }
+$('all').onclick = () => train('');
+$('more').onclick = () => train(topic);
+const names = {Semicolon:';',Equal:'=',Comma:',',Minus:'-',Period:'.',Slash:'/',Backquote:'`',BracketLeft:'[',Backslash:'\\',BracketRight:']',Quote:"'",Space:'space',Tab:'tab',Enter:'enter',Backspace:'backspace',ShiftRight:'rshift'};
+const place = code => names[code] ?? /^(?:Key|Digit)(.)$/.exec(code)?.[1].toLowerCase() ?? '';
+addEventListener('keydown', e => {
+  if (view !== 'training') return;
+  e.preventDefault();
+  if (e.repeat) return;
+  // Programs can send keys without a place on the keyboard, so e.code can be empty.
+  if (e.keyCode === 20) { caps = true; capsOn ??= !e.getModifierState('CapsLock'); return; }
+  // Right Shift is a key of the CapsLock layer.
+  if ([16, 17, 18, 91, 92].includes(e.keyCode) && !(caps && e.code === 'ShiftRight')) return;
+  if (e.keyCode === 27) { post('stop'); return home(); }
+  const held = (e.ctrlKey ? 'c' : '') + (e.altKey ? 'a' : '') + (e.shiftKey ? 's' : '') + (e.metaKey ? 'w' : '') + (caps ? 'l' : '');
+  post('key', [e.keyCode, held, place(e.code), Math.round(performance.now() - since)].join('\t'));
+}, true);
+addEventListener('keyup', e => {
+  if (view !== 'training' || e.keyCode !== 20) return;
+  caps = false;
+  // The key turned CapsLock on or off. Turning it back comes here again, once.
+  if (mine) mine = false;
+  else if (e.getModifierState('CapsLock') !== capsOn) { mine = true; post('caps'); }
+}, true);
+addEventListener('blur', () => { if (view === 'training') { caps = mine = false; post('away'); } });
+addEventListener('focus', () => { if (view === 'training') post('back'); });
+
+function ask([turns, left, shown, about, what, ...steps]) {
+  show('training');
+  step = 0; since = performance.now();
+  $('far').style.width = 100 * turns / (+turns + +left) + '%';
+  $('topic').textContent = about; $('what').textContent = what;
+  $('steps').innerHTML = steps.map(s => shown === '1' ? keys(s) : '<kbd data-key="' + esc(s) + '">?</kbd>').join('');
+  if (shown === '1' && !wrong) say('New. Press these keys', '');
+  wrong = false;
+}
+function say(text, kind) { $('said').textContent = text; $('said').className = kind; }
+function end(rows) {
+  if (!rows.length) return home();
+  const missed = rows.filter(r => +r[2]).length;
+  $('result').textContent = missed ? `${rows.length - missed} of ${rows.length} without a mistake` : 'No mistakes';
+  $('advice').textContent = 'The hardest first. What was wrong or slow comes up again sooner.';
+  $('table').innerHTML = rows.map(([what, answer, wrong, ms]) =>
+    `<tr><td>${esc(what)}<td>${keys(answer)}<td><small>${+wrong ? wrong + (wrong === '1' ? ' mistake' : ' mistakes') : ''}</small><td><small>${ms ? (ms / 1000).toFixed(1) + ' s' : ''}</small>`).join('');
+  show('end'); $('more').focus();
+}
+
+// --- lessons: wJump runs as usual, and the page watches what it does -----------------------------
+
+const key = name => keys(has[name] ?? '?');
+const byName = () => has.names === '1';
+const hint = what => byName() ? `type the letters on ${what} while holding <kbd>Shift</kbd>` : `type the letters on ${what}`;
+const buttons = list => `<div class="many">${list.map(n => `<button>${n}</button>`).join('')}</div>`;
+const chosen = {
+  line: 'Type the letters beside the line, then those of the first word and of the last.',
+  letters: 'Type the first two letters of the first word, then of the last. If words get hints, type those.',
+  word: 'Type the letters on the first word, then those on the last.',
+};
+const word = { line: 'Type the letters beside the line, then those on the word.', letters: 'Type the first two letters of the word.', word: 'Type the letters on the word.' };
+const files = ['Open', 'Close', 'Print', 'Export', 'Import', 'Save draft', 'Undo', 'Redo', 'Copy', 'Paste', 'Find', 'Replace', 'Share', 'Rename', 'Move', 'Delete', 'History', 'Details'];
+const plain = t => t.toLowerCase().replace(/\s+/g, ' ').trim();
+const near = (a, b) => Math.abs(a - b) <= 25;
+// Whether something at a place of the page was clicked.
+const hits = (e, el) => { const r = el.getBoundingClientRect(); return Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) <= r.width / 2; };
+const clicked = name => (on, ok, note) => on('click', e => {
+  const b = e.target.closest('#scene button'); if (!b) return;
+  b.textContent === name ? ok() : note(`That was "${esc(b.textContent)}". Try again.`);
+});
+const placed = (x, w, h = 1000) => (on, ok) => on('placed', e => { if (near(e.detail[0], x) && near(e.detail[1], 0) && near(e.detail[2], w) && near(e.detail[3], h)) ok(); });
+const watchWindow = '<p class="big">Watch the window</p>';
+// Goes to another window and back again.
+const andBack = (on, ok) => { let away = false; on('blur', () => { away = true; $('gone').textContent = 'Now come back'; }); on('focus', () => away && ok()); };
+const paste = text => (on, ok, note) => on('input', e => plain(e.target.value) === text ? ok() : note(`That is "${esc(e.target.value)}". Empty the field and try again.`));
+const link = 'https://example.com/wjump';
+const star = (on, ok, note) => on('click', e => { if (!e.target.closest('.sky')) return; hits(e, document.querySelector('.sky i')) ? ok() : note('Not quite on it. Try again.'); });
+const caretMoves = check => (on, ok) => { const t = document.querySelector('#scene textarea'); t.focus(); t.setSelectionRange(0, 0); on('selectionchange', () => check(t) && ok()); on('input', () => check(t) && ok()); };
+
+// need: keys that must be set. say: the task. more: a tip. scene: what is there. watch: calls ok() once it is done.
+// The task never has the words to choose from the scene: it would get hints for them, too.
+const LESSONS = [
+  { id: 'hints', title: 'Click with hints', about: 'Click, right-click, double-click, drag', steps: [
+    { need: ['hotkey'], say: () => `Press ${key('hotkey')}, then ${hint('the green button')}.`, more: 'Esc closes the hints without a click.',
+      scene: '<div class="many"><button>Not this</button><button>Nor this</button><button class="go">Click me</button><button>Wrong one</button></div>', watch: clicked('Click me') },
+    { need: ['hotkey'], say: () => byName() ? `Right-click "Report": press ${key('hotkey')}, type <kbd>report</kbd>, then <kbd>Shift+Enter</kbd>.` : `Right-click "Report": press ${key('hotkey')}, type its letters and hold <kbd>Shift</kbd> for the last one.`,
+      scene: buttons(['Photo', 'Report', 'Music', 'Video']), watch: (on, ok, note) => { on('contextmenu', e => e.target.textContent === 'Report' && ok()); on('click', () => note('That was a normal click. Shift makes it a right-click.')); } },
+    { need: ['hotkey'], say: () => `Double-click "Music": press ${key('hotkey')}, type its letters and hold <kbd>Ctrl</kbd> for the last one.`,
+      scene: buttons(['Photo', 'Report', 'Music', 'Video']), watch: (on, ok) => on('dblclick', e => e.target.textContent === 'Music' && ok()) },
+    { need: ['hotkey'], say: () => `Drag the box to the basket: press ${key('hotkey')}, press <kbd>Tab</kbd> until it says drag, then type the letters of the box and those of the basket.`,
+      scene: '<div class="two"><button id="box" class="go">Box</button><button id="basket">Basket</button></div>',
+      watch: (on, ok) => { let from = false; on('mousedown', e => from = e.target.id === 'box'); on('mouseup', e => { if (from && e.target.id === 'basket') ok(); from = false; }); } },
+  ] },
+  { id: 'names', title: 'Click by name', about: 'Search, repeat, click several', steps: [
+    { need: ['hotkey'], say: () => `Click "Save draft" by its name: press ${key('hotkey')}, ${byName() ? '' : 'then <kbd>/</kbd>, '}type <kbd>save</kbd> and press <kbd>Enter</kbd>.`, scene: buttons(files), watch: clicked('Save draft') },
+    { need: ['hotkey'], say: () => `Letters can be left out. Click "Replace" by typing only <kbd>rplc</kbd>.`, more: 'The same way as before. The wrong keyboard layout works too.', scene: buttons(files), watch: clicked('Replace') },
+    { need: ['hotkey', 'key_repeat'], say: () => `Click "+ 1" once with a hint. Then press ${key('key_repeat')} until it says 4.`, scene: '<div class="many"><button id="plus">+ 1</button><button>Other</button></div><p class="big" id="count">0</p>',
+      watch: (on, ok) => { let n = 0; on('click', e => { if (e.target.id !== 'plus') return; $('count').textContent = ++n; if (n === 4) ok(); }); } },
+    { need: ['key_several'], say: () => `Turn on all four: press ${key('key_several')}, type the letters of one after another, then <kbd>Esc</kbd>.`, scene: '<div class="many">' + ['Bread', 'Milk', 'Apples', 'Tea'].map(n => `<button aria-pressed="false">${n}</button>`).join('') + '</div>',
+      watch: (on, ok) => on('click', e => { const b = e.target.closest('[aria-pressed]'); if (!b) return; b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'false'); if (!document.querySelector('#scene [aria-pressed=false]')) ok(); }) },
+  ] },
+  { id: 'text', title: 'Work with text', about: 'Fields, copying, the cursor', steps: [
+    { need: ['key_input'], say: () => `Go to the field "City": press ${key('key_input')}, then its letters. Type something there.`, scene: '<label>Name<input></label><label>City<input id="city"></label><label>Street<input></label>', watch: (on, ok) => on('input', e => e.target.id === 'city' && ok()) },
+    { need: ['key_select'], say: () => `Copy the whole line about fruit: press ${key('key_select')}. ${chosen[has.select]}`, more: 'This puts it on your clipboard.', scene: '<div class="text"><p>Today we need some fresh bread</p><p>green apples and pears</p><p>with a bottle of cold milk</p></div>',
+      watch: (on, ok, note) => on('copy', () => { const got = plain(String(getSelection())); got === 'green apples and pears' ? ok() : note(`You copied "${esc(got)}". Try again.`); }) },
+    { need: ['key_cursor'], say: () => `Put the cursor before the last word: press ${key('key_cursor')}. ${word[has.select]}`, scene: '<textarea spellcheck="false">The quick brown fox jumps over the lazy dog</textarea>',
+      watch: (on, ok) => on('selectionchange', () => { const t = document.querySelector('#scene textarea'), at = t.value.indexOf('dog'); if (document.activeElement === t && t.selectionStart === t.selectionEnd && Math.abs(t.selectionStart - at) <= 1) ok(); }) },
+    { need: ['key_replace'], say: () => `Change the day to Monday: press ${key('key_replace')}. ${chosen[has.select]} Here one word is both. Then type <kbd>Monday</kbd>.`, scene: '<textarea spellcheck="false">Our meeting is on Friday at noon</textarea>',
+      watch: (on, ok) => on('input', e => plain(e.target.value) === 'our meeting is on monday at noon' && ok()) },
+  ] },
+  { id: 'scroll', title: 'Scroll, grid and mouse', about: 'For everything without a hint', steps: [
+    { need: ['key_scroll'], say: () => `Scroll the list to its end: press ${has.scroll ? key('scroll') : key('key_scroll')}, then <kbd>J</kbd> or <kbd>D</kbd> to go down, or <kbd>Shift+G</kbd> for the end.`, more: 'If areas are numbered, press the number of the list first.', scene: '<div class="list" tabindex="0">' + Array.from({ length: 60 }, (_, i) => `<p>Line ${i + 1}</p>`).join('') + '</div>',
+      watch: (on, ok) => on('scroll', e => { const l = e.target; if (l.classList?.contains('list') && l.scrollTop + l.clientHeight >= l.scrollHeight - 4) ok(); }) },
+    { need: ['key_grid'], say: () => `Click the moon with the grid: press ${key('key_grid')}, zoom in with <kbd>Q W E</kbd> <kbd>A S D</kbd> <kbd>Z X C</kbd>, then <kbd>Space</kbd>.`, more: 'The keys lie like the nine parts. Backspace zooms out.', scene: '<div class="sky"><i style="left:78%;top:35%"></i></div>', watch: star },
+    { need: ['key_mouse'], say: () => `Now in mouse mode: press ${key('key_mouse')}, move with <kbd>H J K L</kbd> and click with <kbd>Space</kbd>. <kbd>Esc</kbd> ends it.`, more: 'Shift moves far, Ctrl moves a little.', scene: '<div class="sky"><i style="left:30%;top:60%"></i></div>', watch: star },
+  ] },
+  { id: 'windows', title: 'Move and switch windows', about: 'This window will move', steps: [
+    { need: ['key_snap_left'], say: () => `Put this window on the left half: ${key('key_snap_left')}.`, scene: watchWindow, watch: placed(0, 500) },
+    { need: ['key_palette'], say: () => `Every command can be found by name. Press ${key('key_palette')}, type <kbd>right half</kbd> and press <kbd>Enter</kbd>.`, scene: watchWindow, watch: placed(500, 500) },
+    { need: ['key_maximize'], say: () => `Make it as large as the screen: ${key('key_maximize')}.`, more: 'The same keys put it back.', scene: watchWindow, watch: (on, ok) => on('placed', e => e.detail[4] && ok()) },
+    { need: ['key_switch', 'key_back'], say: () => `Go to another window: ${has.switch ? key('switch') : key('key_switch')} and its letter. Then come back here with ${key('key_back')}.`, more: 'Remember the second one: this text may be covered. If no other window is open, skip this step.', scene: '<p class="big" id="gone">Go to another window</p>', watch: andBack },
+  ] },
+  { id: 'items', title: 'More with items', about: 'A key of its own, copying, middle-click, reading the screen', steps: [
+    { need: ['key_give', 'hotkey'], say: () => `Give "Daily report" the key 7: press ${key('key_give')}, ${hint('it')}, then press <kbd>7</kbd>. After that, click it with ${key('hotkey')} <kbd>7</kbd>.`, more: 'It keeps that key. To take it away, press Backspace instead of 7.',
+      scene: buttons(['Weekly plan', 'Daily report', 'Archive']), watch: clicked('Daily report') },
+    { need: ['key_copy', 'key_input'], say: () => `Copy the number of the order: press ${key('key_copy')}, then ${hint('it')}. Go to the field with ${key('key_input')} and press <kbd>Ctrl+V</kbd>.`, more: 'This puts it on your clipboard.',
+      scene: '<div class="many"><button>Order 4711</button><button>Cancel</button></div><br><label>Paste it here<input></label>', watch: paste('order 4711') },
+    { need: ['key_link', 'key_input'], say: () => `Copy the address of the link: press ${key('key_link')}, then ${hint('it')}. Go to the field with ${key('key_input')} and press <kbd>Ctrl+V</kbd>.`,
+      scene: `<p><a href="${link}">Our web page</a></p><label>Paste it here<input></label>`, watch: paste(link) },
+    { need: ['key_middle'], say: () => `Middle-click "News", which opens links in a new tab: press ${key('key_middle')}, then ${hint('it')}.`, more: 'Nothing opens here.',
+      scene: buttons(['Home', 'News', 'About']), watch: (on, ok, note) => { on('auxclick', e => e.button === 1 && e.target.textContent === 'News' && ok()); on('click', () => note('That was a normal click. Try again.')); } },
+    { need: ['key_hover'], say: () => `Move the mouse to "Details" without a click, which shows tips and some menus: press ${key('key_hover')}, then ${hint('it')}.`,
+      scene: buttons(['Home', 'Details', 'About']), watch: (on, ok) => on('mousemove', e => e.target.textContent === 'Details' && ok()) },
+    { need: ['hotkey'], say: () => `Click the word in the picture. It has no hint, so press ${key('hotkey')}, then <kbd>Space</kbd> to read the screen, and ${hint('the word')}.`,
+      scene: '<div class="sky"><canvas width="600" height="300"></canvas></div>', watch: (on, ok, note) => {
+        const c = document.querySelector('#scene canvas').getContext('2d'); c.font = '48px Segoe UI'; c.fillStyle = '#fff'; c.fillText('Treasure', 200, 170);
+        on('click', e => { if (e.target.tagName !== 'CANVAS') return; e.offsetX > 180 && e.offsetX < 430 && e.offsetY > 110 && e.offsetY < 200 ? ok() : note('Not quite on it. Try again.'); }); } },
+  ] },
+  { id: 'arrange', title: 'More with windows', about: 'Quarters, steps, marks, layouts', steps: [
+    { need: ['key_top_left'], say: () => `Put this window into the top left quarter: ${key('key_top_left')}.`, scene: watchWindow, watch: placed(0, 500, 500) },
+    { need: ['key_adjust'], say: () => `Move it a little to the right and make it wider: press ${key('key_adjust')}, then <kbd>L</kbd> and <kbd>Shift+L</kbd>. <kbd>Esc</kbd> ends it.`, more: 'H J K L move the window, with Shift they change its size.', scene: watchWindow,
+      watch: (on, ok) => { const [x, , w] = where; on('placed', e => e.detail[0] > x + 5 && e.detail[2] > w + 5 && ok()); } },
+    { need: ['key_mark', 'key_jump'], say: () => `Mark this window: ${key('key_mark')} <kbd>Z</kbd>. Go to another window, then come back with ${key('key_jump')} <kbd>Z</kbd>.`, more: 'Remember the second one: this text may be covered. If you use Z for a window already, take another letter. If no other window is open, skip this step.',
+      scene: '<p class="big" id="gone">Mark it, then go to another window</p>', watch: andBack },
+    { need: ['key_save_windows', 'key_put_windows', 'key_snap_left', 'key_snap_right', 'free'], say: () => `Save where all windows are: ${key('key_save_windows')} <kbd>${has.free}</kbd>. Move this one away: ${key(where[0] > 250 ? 'key_snap_left' : 'key_snap_right')}. Then put all back: ${key('key_put_windows')} <kbd>${has.free}</kbd>.`, more: 'This layout is removed again after the lesson.', scene: watchWindow,
+      watch: (on, ok) => {
+        const [x, y, w, h] = where, back = d => [x, y, w, h].every((n, i) => Math.abs(n - d[i]) <= 3); let away = false;
+        post('layout', '1');
+        on('placed', e => { if (!back(e.detail)) away = true; else if (away) ok(); });
+      }, after: () => post('layout', '0') },
+  ] },
+  { id: 'layer', title: 'CapsLock layer', about: 'Arrows without leaving the letters', need: 'layer:left', steps: [
+    { need: ['layer:right'], say: () => `Move the cursor behind "one": hold <kbd>CapsLock</kbd> and press ${keys(has['layer:right'].slice(9))} three times.`, scene: '<textarea spellcheck="false">one two three four</textarea>', watch: caretMoves(t => t.selectionStart === 3 && t.selectionEnd === 3) },
+    { need: ['layer:right'], say: () => `Hold <kbd>Shift</kbd> as well to select. Select "one".`, scene: '<textarea spellcheck="false">one two three four</textarea>', watch: caretMoves(t => t.selectionStart === 0 && t.selectionEnd === 3) },
+    { need: ['layer:down', 'layer:right'], say: () => `Hold <kbd>Ctrl</kbd> as well to go by words. Go to "four".`, scene: '<textarea spellcheck="false">one two three four</textarea>', watch: caretMoves(t => t.selectionStart === 14 && t.selectionEnd === 14) },
+  ] },
+];
+let lesson = null, at = 0, watching = null, where = [0, 0, 0, 0, 0];
+const open_ = l => (!l.need || has[l.need]) && l.steps.some(usable);
+const usable = s => s.need.every(n => has[n]);
+function leave() { watching?.abort(); watching = null; lesson = null; }
+function start(l) { lesson = l; at = 0; show('lesson'); go(); }
+function go() {
+  watching?.abort();
+  while (at < lesson.steps.length && !usable(lesson.steps[at])) at++;
+  if (at >= lesson.steps.length) { post('lesson', lesson.id); return home(); }
+  const s = lesson.steps[at], control = watching = new AbortController();
+  $('title').textContent = lesson.title;
+  $('step').style.width = 100 * at / lesson.steps.length + '%';
+  $('task').className = 'card';
+  const tell = more => $('task').innerHTML = `<p>${s.say()}</p>` + (more ? `<p>${more}</p>` : '');
+  tell(s.more); $('scene').innerHTML = s.scene;
+  if (s.after) control.signal.addEventListener('abort', s.after);
+  // On the window, so that nothing in the scene looks clickable that isn't.
+  const on = (type, run) => addEventListener(type, run, { capture: true, signal: control.signal });
+  s.watch(on, () => {
+    if (control.signal.aborted) return;
+    control.abort();
+    $('task').className = 'card done'; $('task').innerHTML = '<p>Done.</p>';
+    const next = watching = new AbortController();
+    setTimeout(() => { if (!next.signal.aborted) { at++; go(); } }, 900);
+  }, tell);
+}
+// A link in a lesson leads nowhere.
+for (const type of ['click', 'auxclick']) addEventListener(type, e => { if (e.target.closest?.('a')) e.preventDefault(); }, true);
+$('skip').onclick = () => { if (lesson) { at++; go(); } };
+
+// --- from the app -------------------------------------------------------------------------------
+
+const table = body => body ? body.split('\n').map(l => l.split('\t')) : [];
+function list() {
+  $('lessons').innerHTML = LESSONS.filter(open_).map(l => `<div class="row"><span><b>${l.title}</b><br><small>${l.about}</small></span>${done.includes(l.id) ? '<small>Done</small>' : ''}<button data-lesson="${l.id}" aria-label="${done.includes(l.id) ? 'Again' : 'Start'}: ${l.title}">${done.includes(l.id) ? 'Again' : 'Start'}</button></div>`).join('');
+  for (const b of document.querySelectorAll('[data-lesson]')) b.onclick = () => start(LESSONS.find(l => l.id === b.dataset.lesson));
+}
+chrome.webview.addEventListener('message', ({ data }) => {
+  const cut = data.indexOf('\n'), kind = data.slice(0, cut), body = data.slice(cut + 1);
+  if (kind === 'setup') {
+    has = Object.fromEntries(table(body));
+    $('problem').hidden = has.running === '1';
+    $('problem').textContent = "wJump isn't running. Training works, but start wJump for the lessons.";
+  }
+  if (kind === 'lessons') { done = body.split(' '); list(); }
+  if (kind === 'topics') {
+    const rows = table(body), due = rows.reduce((n, r) => n + +r[4], 0), learned = rows.reduce((n, r) => n + +r[2], 0), all = rows.reduce((n, r) => n + +r[1], 0);
+    $('due').textContent = `${learned} of ${all} keys learned` + (due ? `, ${due} to repeat today` : '');
+    $('topics').innerHTML = rows.map(([name, all, learned, known]) => `<div class="row"><span>${esc(name)}</span><small>${learned} of ${all}</small><div class="bar" title="${known} known well"><i class="some" style="width:${100 * learned / all}%"></i><i style="width:${100 * known / all}%"></i></div><button data-topic="${esc(name)}" aria-label="Train ${esc(name)}">Train</button></div>`).join('');
+    for (const b of document.querySelectorAll('[data-topic]')) b.onclick = () => train(b.dataset.topic);
+  }
+  if (kind === 'ask') ask(body.split('\t'));
+  if (kind === 'step') { const k = $('steps').children[step++]; k.className = 'ok'; if (k.dataset.key) k.textContent = k.dataset.key; }
+  if (kind === 'right') { const [ms, fast] = body.split('\t'); say(`Right, ${(ms / 1000).toFixed(1)} s` + (fast === '1' ? '' : '. It comes up again until it is faster'), 'good'); }
+  if (kind === 'wrong') { wrong = true; say(`Not ${body}. Press the keys that are shown`, 'bad'); }
+  if (kind === 'end') end(table(body));
+  if (kind === 'placed') { const detail = body.split('\t').map(Number); dispatchEvent(new CustomEvent('placed', { detail })); where = detail; }
+  if (kind === 'bad') { $('problem').hidden = false; $('problem').textContent = body; if (view === 'training') say(body, 'bad'); }
+});
+post('home');
+</script>
+</body>
+</html>

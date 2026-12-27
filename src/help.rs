@@ -135,7 +135,7 @@ fn layer(map: &Map) -> Section {
 }
 
 /// "ctrl+space" -> "Ctrl+Space"
-fn shown(key: Hotkey) -> String {
+pub fn shown(key: Hotkey) -> String {
     let upper = |part: &str| {
         let mut c = part.chars();
         c.next().map_or(String::new(), |first| first.to_uppercase().chain(c).collect())

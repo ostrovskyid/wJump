@@ -50,6 +50,9 @@ jobs:
           path: target/release
       - name: Settings window
         run: node tests/settings.mjs
+      - name: Tutor window
+        if: ${{ !cancelled() }}
+        run: node tests/tutor.mjs
       - name: Hints, keys and clicks
         if: ${{ !cancelled() }}
         shell: pwsh

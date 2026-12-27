@@ -23,7 +23,7 @@ use crate::virtual_desktop::{self, Desktops};
 use crate::tabs::{Tabs, MSG_TABS};
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
-use crate::{action, adjust, arrange, desktop, files, google, grid, help, hints, layer_hook, menus, mouse, scroll, settings};
+use crate::{action, adjust, arrange, desktop, files, google, grid, help, hints, layer_hook, menus, mouse, scroll, settings, tutor};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
@@ -43,6 +43,8 @@ pub const MSG_RELOAD: u32 = WM_APP + 30;
 /// Sent by the settings window while it records a hotkey: wparam 1 = let go of ours, 0 = take back.
 pub const MSG_PAUSE: u32 = WM_APP + 31;
 /// A window layout was put back: how many windows were missing, of how many.
+/// From the tutor: the window layout of this letter was only for practice.
+pub const MSG_FORGET: u32 = WM_APP + 35;
 const MSG_PUT_BACK: u32 = WM_APP + 34;
 /// Another window became active.
 const MSG_ACTIVE: u32 = WM_APP + 32;
@@ -294,10 +296,17 @@ impl App {
             WM_INPUT if desktop::is_wheel(msg.lParam) => self.scrolled(),
             tray::MSG_TRAY => self.tray_event(msg.lParam.0 as u32),
             tray::MSG_TRAY_LOST => self.tray.add(),
+            MSG_FORGET => {
+                if let Some(letter) = char::from_u32(msg.wParam.0 as u32) {
+                    self.scenes.remove(letter);
+                    let saved = files::save_scenes(&self.config_path, &self.scenes);
+                    self.log(&format!("practice layout removed {saved:?}"));
+                }
+            }
             MSG_RELOAD => self.reload(),
             MSG_PAUSE if msg.wParam.0 == 1 => self.pause(),
             MSG_PAUSE => self.resume(),
-            WM_TIMER if msg.wParam.0 == PAUSE_TIMER && !settings::is_open() => self.resume(),
+            WM_TIMER if msg.wParam.0 == PAUSE_TIMER && !settings::is_open() && !tutor::is_open() => self.resume(),
             _ => {}
         }
     }
@@ -446,18 +455,20 @@ impl App {
             _ => None,
         };
         match choice {
-            Some(Choice::Settings) => self.open_settings(),
+            Some(Choice::Settings) => self.open("--settings"),
+            Some(Choice::Tutor) => self.open("--tutor"),
             Some(Choice::Quit) => unsafe { PostQuitMessage(0) },
             None => {}
         }
     }
 
-    fn open_settings(&mut self) {
+    /// Opens a window of ours, which is a process of its own.
+    fn open(&mut self, window: &str) {
         let Ok(exe) = std::env::current_exe() else { return };
         let started =
-            std::process::Command::new(exe).arg("--settings").arg("--config").arg(&self.config_path).spawn();
+            std::process::Command::new(exe).arg(window).arg("--config").arg(&self.config_path).spawn();
         if let Err(e) = started {
-            self.log(&format!("settings window: {e}"));
+            self.log(&format!("{window}: {e}"));
         }
     }
 
@@ -776,6 +787,10 @@ impl App {
                 self.request(find, true);
             }
             Effect::ListWindows => self.list_windows(),
+            Effect::OpenTutor => {
+                self.end();
+                self.open("--tutor");
+            }
             Effect::Window(command) => {
                 self.end();
                 let result = desktop::command(target, command);

@@ -3,6 +3,7 @@
 use crate::config::Config;
 use crate::letters::Letters;
 use crate::scenes::Scenes;
+use crate::training::Progress;
 use std::io;
 use std::path::{Path, PathBuf};
 use windows::core::{w, Result, HSTRING, PCWSTR};
@@ -63,6 +64,19 @@ pub fn load_scenes(config: &Path) -> Scenes {
 
 pub fn save_scenes(config: &Path, all: &Scenes) -> io::Result<()> {
     write(&scenes(config), &all.to_string())
+}
+
+/// What was learned in the tutor, also next to the settings.
+fn progress(config: &Path) -> PathBuf {
+    config.with_extension("training")
+}
+
+pub fn load_progress(config: &Path) -> Progress {
+    Progress::parse(&std::fs::read_to_string(progress(config)).unwrap_or_default())
+}
+
+pub fn save_progress(config: &Path, all: &Progress) -> io::Result<()> {
+    write(&progress(config), &all.to_string())
 }
 
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {

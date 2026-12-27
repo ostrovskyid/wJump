@@ -56,6 +56,8 @@ pub enum Command {
     TakeRight,
     AddDesktop,
     CloseDesktop,
+    /// Only in the palette, without a key.
+    Tutor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

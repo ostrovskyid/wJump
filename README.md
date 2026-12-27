@@ -50,6 +50,16 @@ In wJump's own lists the arrows choose and `Enter` runs. `Right` and `Left` go i
 Press `?` while hints or any panel are showing, or `Ctrl+Space` and then `?`: every key on one screen,
 as you have set them. Any key goes back to what you were doing.
 
+### Practising
+
+Right-click the icon next to the clock and choose *Practise the keys*, or press `Ctrl+Space`, `p` and type `practise`.
+
+- **Training** asks for an action and you press its keys, as you have set them. wJump is paused meanwhile, so nothing
+  happens. New keys are shown first. What was wrong or slow comes up more often, the rest after 1, 2, 4, 8 and 16 days.
+- **Lessons** let you use wJump on a page made for it: hints, names, text, scrolling, items, windows and the CapsLock layer.
+
+What you have learned is kept in `config.training`, next to the settings.
+
 ### CapsLock layer
 
 Off until you turn it on in the settings. Hold CapsLock and press:
@@ -215,6 +225,7 @@ Windows 11.
 cargo build --release
 target\release\wjump.exe            run in the background
 target\release\wjump.exe --settings open the settings
+target\release\wjump.exe --tutor    practise the keys
 target\release\wjump.exe --quit     stop it
 target\release\wjump.exe --help     all options
 ```
@@ -227,7 +238,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Tests: `cargo test`, `node tests/settings.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
+Tests: `cargo test`, `node tests/settings.mjs`, `node tests/tutor.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
 mouse for about a minute).
 
 Apps running as administrator can only be clicked if wJump runs as administrator too. The window list marks

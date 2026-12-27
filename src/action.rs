@@ -241,12 +241,22 @@ pub fn copy(owner: HWND, text: &str) -> Result<()> {
 
 /// Scrolls whatever is under the cursor. Positive is down / right.
 pub fn scroll(notches: i32, horizontal: bool) -> Result<()> {
-    let one = WHEEL_DELTA as i32 * notches.signum();
-    let event = if horizontal { mouse(MOUSEEVENTF_HWHEEL, one) } else { mouse(MOUSEEVENTF_WHEEL, -one) };
+    /// More than this takes a while. The keyboard hook runs on the calling thread, so keys would be lost.
+    const MANY: usize = 20;
+    let turn = move |count| {
+        let one = WHEEL_DELTA as i32 * notches.signum();
+        let event = if horizontal { mouse(MOUSEEVENTF_HWHEEL, one) } else { mouse(MOUSEEVENTF_WHEEL, -one) };
+        std::iter::repeat_n(event, count)
+    };
+    let count = notches.unsigned_abs() as usize;
     // Shift held for "G" would turn this into sideways scrolling.
     let mut inputs = release_modifiers();
-    inputs.extend(std::iter::repeat_n(event, notches.unsigned_abs() as usize));
-    send(&inputs)
+    if count <= MANY {
+        inputs.extend(turn(count));
+    } else {
+        std::thread::spawn(move || send(&turn(count).collect::<Vec<_>>()));
+    }
+    if inputs.is_empty() { Ok(()) } else { send(&inputs) }
 }
 
 pub fn is_down(vk: VIRTUAL_KEY) -> bool {

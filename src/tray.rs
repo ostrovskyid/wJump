@@ -16,6 +16,7 @@ pub const MSG_TRAY_LOST: u32 = WM_APP + 22;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     Settings,
+    Tutor,
     Quit,
 }
 
@@ -69,6 +70,7 @@ impl Tray {
             let menu = CreatePopupMenu().ok()?;
             let add = |id: usize, text: PCWSTR| AppendMenuW(menu, MF_STRING, id, text);
             let _ = add(1, w!("Settings"));
+            let _ = add(3, w!("Practise the keys"));
             let _ = add(2, w!("Quit wJump"));
             let mut at = POINT::default();
             let _ = GetCursorPos(&mut at);
@@ -80,6 +82,7 @@ impl Tray {
             match picked.0 {
                 1 => Some(Choice::Settings),
                 2 => Some(Choice::Quit),
+                3 => Some(Choice::Tutor),
                 _ => None,
             }
         }

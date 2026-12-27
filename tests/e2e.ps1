@@ -129,7 +129,7 @@ $clipboard = foreach ($try in 1..20) { try { [Windows.Forms.Clipboard]::GetDataO
 # Only text can be put back reliably; with anything else on it the copy checks are left out.
 $canCopy = -not $clipboard -or -not $clipboard.GetFormats() -or [Windows.Forms.Clipboard]::ContainsText()
 $clipText = if ($canCopy) { Get-Clipboard -Raw }
-$second = $null; $capsLock = [Console]::CapsLock
+$second = $null; $tutor = [IntPtr]::Zero; $capsLock = [Console]::CapsLock
 $old = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$old)
 $target = $app = $null
 try {
@@ -520,8 +520,84 @@ try {
         LeaderHints 'v'; TypeText 'A'; Start-Sleep -Milliseconds 60; TypeText 'F'
         Check 'and with a hint for every word' (Copied 'brown clock delta')
     }
+
+    # The tutor: training with the real keys while wJump is paused, and lessons with wJump at work.
+    $learned = "$dir\config.training"
+    Reload "taskbar = false`nocr_when_empty = false`nselect_by = letters"
+    LeaderPalette 'practise'
+    Check 'the palette opens the tutor' (WaitFor { $script:tutor = [W.U]::FindWindow('wJumpTutor', [NullString]::Value); $tutor -ne 0 -and (Active) -eq $tutor } 15000)
+    $hwnd = $tutor
+    $target.Kill() # it stays on top, and would get the clicks
+    function ClickIn($name) { $l = LabelOf $name; Hints; TypeLabel $l; Start-Sleep -Milliseconds 300 }
+    ClickIn 'Train Hotkeys'
+    $n = ShownCount
+    foreach ($vk in $SEMI, $SPACE, 0xDE, $SEMI) { Guard; Down $CTRL; Tap $vk; Up $CTRL; Start-Sleep -Milliseconds 250 }
+    Check 'training takes the keys, and wJump does not act on them' ((WaitFor { (Lines $learned) -like 'card hotkey 1 *' }) -and (ShownCount) -eq $n)
+    Tap $ESC; Start-Sleep -Milliseconds 400
+    ClickIn 'Start: Click with hints'; ClickIn 'Click me'
+    Check 'afterwards wJump works again, and a lesson goes on' ([bool](LabelOf 'Report'))
+    ClickIn 'Leave'
+    function StepDone { Start-Sleep -Milliseconds 1300 }
+    & {
+        ClickIn 'Start: Work with text'
+        LeaderHints 'i'; TypeText 'A'; Start-Sleep -Milliseconds 150; TypeText 'x'; StepDone
+        if ($canCopy) { LeaderHints 'v'; TypeText 'gr'; Start-Sleep -Milliseconds 60; TypeText 'pe'; Start-Sleep -Milliseconds 600; StepDone } else { ClickIn 'Skip this step' }
+        LeaderHints 'a'; TypeText 'do'; StepDone
+        LeaderHints 'e'; TypeText 'fr'; Start-Sleep -Milliseconds 60; TypeText 'fr'; Start-Sleep -Milliseconds 600; Guard; TypeText 'monday'
+        Check "the text lesson sees fields, the cursor and replacing$(if ($canCopy) { ', and copying' })" (WaitFor { (Lines $learned) -contains 'lesson text' })
+        StepDone
+    }
+    ClickIn 'Start: Scroll, grid and mouse'
+    Leader 's'; Start-Sleep -Milliseconds 400; Down $SHIFT; Tap ([byte][char]'G'); Start-Sleep -Milliseconds 40; Up $SHIFT; Start-Sleep -Milliseconds 100; Tap $ESC
+    Check 'Esc works right after Shift+G' (WaitFor { -not (OverlayVisible) } 1000)
+    StepDone
+    ClickIn 'Skip this step'; ClickIn 'Skip this step'
+    Check 'the scroll lesson sees scrolling' (WaitFor { (Lines $learned) -contains 'lesson scroll' })
+    Start-Sleep -Milliseconds 300
+    ClickIn 'Start: Move and switch windows'
+    Leader 'wH'; StepDone; LeaderPalette 'right half'; StepDone; Leader 'wK'; StepDone
+    ClickIn 'Skip this step'
+    Check 'the window lesson sees where the window goes' (WaitFor { (Lines $learned) -contains 'lesson windows' })
+    Start-Sleep -Milliseconds 300
+    & {
+        ClickIn 'Start: More with items'
+        function Paste { Leader 'i'; Start-Sleep -Milliseconds 500; Guard; Down $CTRL; Tap ([byte][char]'V'); Up $CTRL; StepDone }
+        function On($keys, $name) { $l = LabelOf $name; LeaderHints $keys; TypeLabel $l; Start-Sleep -Milliseconds 300 }
+        On 'k' 'Daily report'; Tap ([byte][char]'7'); Start-Sleep -Milliseconds 400
+        Check 'an item of the lesson gets a key of its own' ((LabelOf 'Daily report') -eq '7')
+        Hints; TypeLabel '7'; StepDone
+        if ($canCopy) {
+            On 'y' 'Order 4711'; Paste
+            LeaderHints 'l'; TypeText 'S'; Start-Sleep -Milliseconds 300; Paste
+        } else { ClickIn 'Skip this step'; ClickIn 'Skip this step' }
+        On 'c' 'News'; StepDone
+        On 'h' 'Details'; StepDone
+        ClickIn 'Skip this step' # reading the screen: its letters are not known here
+        Check "the item lesson sees keys, middle-clicks and the mouse$(if ($canCopy) { ', and copying' })" (WaitFor { (Lines $learned) -contains 'lesson items' })
+        Start-Sleep -Milliseconds 300
+    }
+    ClickIn 'Start: More with windows'
+    Leader 'wy'; StepDone
+    Leader 'wr'; Start-Sleep -Milliseconds 100; Tap ([byte][char]'L'); Start-Sleep -Milliseconds 100; Down $SHIFT; Tap ([byte][char]'L'); Start-Sleep -Milliseconds 40; Up $SHIFT; Start-Sleep -Milliseconds 100; Tap $ESC; StepDone
+    ClickIn 'Skip this step' # needs another window
+    Leader 'wST'; Start-Sleep -Milliseconds 400; Leader 'wL'; Start-Sleep -Milliseconds 400; Leader 'ww'; TypeText 'T'
+    Check 'the other window lesson sees quarters, steps and layouts' (WaitFor { (Lines $learned) -contains 'lesson arrange' } 5000)
+    Check 'and its layout is removed again' (WaitFor { (Test-Path "$dir\config.windows") -and -not ((Lines "$dir\config.windows") -contains '[T]') })
+    [void][W.U]::PostMessage($tutor, 0x10, 0, 0)
+    Check 'the tutor closes' (WaitFor { -not [W.U]::IsWindow($tutor) })
+    # The second entry of the menu of the tray icon, as if that was right-clicked.
+    [void][W.U]::PostMessage([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), 0x8014, 0, 0x205)
+    # The keys are sent to the menu itself: without a real click it may not have the focus.
+    function OpenMenu { # other programs keep hidden ones
+        for ($m = [IntPtr]::Zero; ($m = [W.U]::FindWindowEx(0, $m, '#32768', [NullString]::Value)) -ne 0;) { if ([W.U]::IsWindowVisible($m)) { return $m } }
+    }
+    if (WaitFor { $script:menu = OpenMenu; $menu }) {
+        foreach ($vk in $DOWN, $DOWN, $ENTER) { Start-Sleep -Milliseconds 100; [void][W.U]::PostMessage($menu, 0x100, $vk, 0) }
+    }
+    Check 'the tray icon opens it too' (WaitFor { $script:tutor = [W.U]::FindWindow('wJumpTutor', [NullString]::Value); $tutor -ne 0 } 8000)
 }
 finally {
+    if ($tutor -ne 0) { [void][W.U]::PostMessage($tutor, 0x10, 0, 0) }
     if ($second -and -not $second.HasExited) { $second.Kill() }
     if ($clipText) { Set-Clipboard $clipText } elseif ($canCopy) { [Windows.Forms.Clipboard]::Clear() }
     if ($app) { & $Exe --quit | Out-Null; Check '--quit stops the app' ($app.WaitForExit(2000)); if (-not $app.HasExited) { $app.Kill() } }

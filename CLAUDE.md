@@ -13,8 +13,10 @@ cargo test -- --ignored           # moves a window of its own between two real v
 cargo clippy --all-targets        # keep it free of warnings
 cargo build --release             # target\release\wjump.exe
 node tests/settings.mjs           # real settings window, own config; no keyboard or mouse needed
+node tests/tutor.mjs              # real tutor window, the same way
 pwsh tests/e2e.ps1                # real hotkey, keys and clicks in a test window
 target\release\wjump.exe --settings       # settings window (--config FILE for another file)
+target\release\wjump.exe --tutor         # lessons and training
 target\release\wjump.exe --log FILE       # run with a log (timings, actions)
 target\release\wjump.exe --scan HWND 5    # time 5 scans of a window
 target\release\wjump.exe --dump HWND      # list hint, name, type, position
@@ -29,7 +31,7 @@ target\release\wjump.exe --quit
 - If `cargo` is not found, the shell predates the install: add `%USERPROFILE%\.cargo\bin` to PATH.
 - Run `--quit` before a release build and before the e2e test: a running exe is locked, and
   only one instance is allowed.
-- The e2e test takes over keyboard and mouse for about a minute. Tell the user before running
+- The e2e test takes over keyboard and mouse for about three minutes. Tell the user before running
   it. It can't run while the screen is locked (there is no foreground window then).
 - Tests must pass `--config`, so they never touch the user's settings or the autostart entry.
 - The release exe is a windowed program. PowerShell only waits for it and captures its output
@@ -73,6 +75,9 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/config.rs` | settings: parsing, checking, writing. No Windows code |
 | `src/files.rs` | where settings are stored, start with Windows |
 | `src/settings.rs`, `src/settings.html` | settings window (WebView2) |
+| `src/webview.rs` | the window with a local page that settings and tutor share |
+| `src/training.rs` | what training asks and when, judging the keys, progress. No Windows code |
+| `src/tutor.rs`, `src/tutor.html` | tutor window; the page has the lessons and watches what wJump does in it |
 | `src/worker.rs` | background threads; merges the active window, taskbar and other windows |
 | `src/desktop.rs` | which windows exist, what covers what, focus and snap, elevated apps |
 | `src/virtual_desktop.rs` | Windows' virtual desktops: list, go, move a window |
@@ -127,6 +132,9 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   recorded. Error texts start with the setting's name (`letters: …`); the page uses it to jump there.
 - **Leader commands:** a new one goes into `COMMANDS` in `commands.rs` and the list in `settings.html`
   (a test compares them).
+- **Tutor:** training pauses wJump (`MSG_PAUSE`) only while its window has the focus. A key added to `scroll.rs` or
+  `mouse.rs`, `grid.rs`, `adjust.rs` or `hints.rs` belongs into the lists in `training.rs`. Its file never has names the user gave (sequences).
+- **Lessons:** listeners go on the window, or the scene gets hints. A task never names the words to choose in the scene.
 - **Per-app rules:** `App.base` is the file, `App.config` is what applies in the current app. Hotkeys
   come from `base`.
 - **Window switcher:** the list is built on the UI thread, so it may only use calls that never wait
@@ -139,6 +147,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.
   Always ask for them by their exact id, so an unknown Windows version fails cleanly. Never guess ids.
 - **Mouse button:** everything that ends mouse mode goes through `end`, so the button is never left down.
+- **Many wheel turns** (`G`) are sent from a thread of their own. `SendInput` blocks for that long, and keys would get
+  past the hook.
 - **Scrolling:** the wheel goes to whatever is under the mouse, so `scroll::aim` keeps off areas inside the
   chosen one.
 - **Letters:** a label must stay valid in `leaves(size)`, so the size changes in large steps and only when it

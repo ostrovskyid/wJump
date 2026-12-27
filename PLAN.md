@@ -208,6 +208,15 @@ Replaces Fluent Search. Raycast stays for apps, files and the clipboard.
 
 **Done when** the letters of the buttons used every day are known by heart.
 
+## 18. Tutor
+
+A practice window, like vimtutor. Decided 2026-12-27.
+
+- [x] Training: it asks for an action, you press its keys. New ones are shown first; what is wrong or slow comes up more often
+- [x] Lessons where wJump is used on harmless things: hints, names, text, scrolling, items, windows, layouts, CapsLock layer
+- [x] With the keys as they are set. Progress is in `config.training`
+- [x] Opened from the tray icon, the palette, or with `--tutor`; a process of its own, so wJump stays small
+
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 
