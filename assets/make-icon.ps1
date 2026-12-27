@@ -1,19 +1,23 @@
-# Draws assets/wjump.ico: a yellow hint badge with a "w". Only needed after changing the design.
+# Draws assets/wjump.ico: a dark hint badge with a light "w". Only needed after changing the design.
 Add-Type -AssemblyName System.Drawing
 $images = foreach ($size in 16, 20, 24, 32, 48, 256) {
     $bitmap = [Drawing.Bitmap]::new($size, $size)
     $g = [Drawing.Graphics]::FromImage($bitmap)
-    $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'
-    $r = [single]($size * 0.36); $w = $size - 1; $top = [single]($size * 0.06); $h = $w - 2 * $top
+    $g.SmoothingMode = 'AntiAlias'; $g.PixelOffsetMode = 'HighQuality'
+    $line = [single][Math]::Max(1, [Math]::Round($size / 20)) # the border keeps it visible on a dark taskbar
+    $r = [single]($size * 0.42); $near = $line / 2; $far = $size - $near - $r
     $shape = [Drawing.Drawing2D.GraphicsPath]::new()
-    $shape.AddArc(0, $top, $r, $r, 180, 90); $shape.AddArc($w - $r, $top, $r, $r, 270, 90)
-    $shape.AddArc($w - $r, $top + $h - $r, $r, $r, 0, 90); $shape.AddArc(0, $top + $h - $r, $r, $r, 90, 90)
+    $shape.AddArc($near, $near, $r, $r, 180, 90); $shape.AddArc($far, $near, $r, $r, 270, 90)
+    $shape.AddArc($far, $far, $r, $r, 0, 90); $shape.AddArc($near, $far, $r, $r, 90, 90)
     $shape.CloseFigure()
-    $g.FillPath([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(0xFF, 0xDD, 0x57)), $shape)
-    $font = [Drawing.Font]::new('Segoe UI', [single]($size * 0.82), [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Pixel)
-    $format = [Drawing.StringFormat]@{ Alignment = 'Center'; LineAlignment = 'Center'; FormatFlags = 'NoWrap, NoClip' }
-    $area = [Drawing.RectangleF]::new(-$size, -$size * 0.09, 3 * $size, $size)
-    $g.DrawString('w', $font, [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(0x14, 0x14, 0x14)), $area, $format)
+    $g.FillPath([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(0x2B, 0x30, 0x3B)), $shape)
+    $g.DrawPath([Drawing.Pen]::new([Drawing.Color]::FromArgb(0x59, 0x62, 0x73), $line), $shape)
+    $pen = [Drawing.Pen]::new([Drawing.Color]::FromArgb(0xD5, 0xDA, 0xE3), [single]($size * 0.11))
+    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
+    $points = foreach ($p in (0.2, 0.31), (0.35, 0.7), (0.5, 0.38), (0.65, 0.7), (0.8, 0.31)) {
+        [Drawing.PointF]::new($p[0] * $size, $p[1] * $size)
+    }
+    $g.DrawLines($pen, [Drawing.PointF[]]$points)
     $png = [IO.MemoryStream]::new(); $bitmap.Save($png, [Drawing.Imaging.ImageFormat]::Png)
     @{ Size = $size; Data = $png.ToArray() }
 }
