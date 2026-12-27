@@ -4,7 +4,7 @@
 use crate::adjust;
 use crate::arrange::Change;
 use crate::commands::{Command, Group, Keys};
-use crate::grid::{self, Grid};
+use crate::grid::{self, Area, Grid};
 use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Mods, Press};
@@ -15,7 +15,7 @@ use crate::repeat::Done;
 use crate::search::{self, Search};
 use crate::scroll;
 use crate::select::{self, By, Purpose, Select};
-use crate::switcher::{self, Switcher};
+use crate::switcher::{self, Switcher, Wanted};
 use crate::virtual_desktop::To;
 use std::rc::Rc;
 
@@ -39,6 +39,10 @@ pub enum Mode {
     /// Moving the window and changing its size, if it can be changed.
     Adjust { resizable: bool },
     Grid(Grid),
+    /// Choosing a part of the screen, whose text is copied.
+    Area(Area),
+    /// Choosing where to drop what was at the place in the other window.
+    Drop { grid: Grid, from: (i32, i32) },
     Switch(Switcher),
     /// The cheat sheet, and what was showing before.
     Help(Box<Mode>),
@@ -75,14 +79,26 @@ pub enum Effect {
     ScrollHorizontal(i32),
     /// Look for things on the screen.
     Scan(Find),
-    /// Show the open windows.
-    ListWindows,
+    /// Show the open windows, to choose one for this.
+    ListWindows(Wanted),
     /// A command about windows.
     Window(Command),
     /// Go on with keys that move the window.
     StartAdjusting,
     Adjust(Change),
     FocusWindow(isize),
+    /// Ask a window of the switcher to close. The list stays.
+    CloseWindow(isize),
+    /// Move a window of the switcher to the desktop with this number. The list stays.
+    SendWindow(isize, usize),
+    /// Put a window beside the active one.
+    Beside(isize),
+    /// Bring this window to the front, to choose where something from the active one is dropped.
+    AimAt { window: isize, from: (i32, i32) },
+    /// Drag from the window before to this place in the one that is in front now.
+    Carry { from: (i32, i32), to: (i32, i32) },
+    /// The volume or the music. Not the end if more may follow.
+    Sound { command: Command, ends: bool },
     GoToDesktop(To),
     /// Move the window there and follow it.
     TakeToDesktop(To),
@@ -121,7 +137,7 @@ impl Effect {
         use Effect::*;
         matches!(
             self,
-            End | Fail(_) | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
+            End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
                 | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Play(_) | HandOver(_)
         )
     }
@@ -146,6 +162,8 @@ pub struct Session {
     pub marks: Vec<char>,
     /// The letters of saved window layouts.
     pub scenes: Vec<char>,
+    /// The usable part of the screen the window is on.
+    pub screen: Rect,
     keys: Keys,
     /// The keys of the user's own sequences.
     sequences: Vec<char>,
@@ -189,6 +207,7 @@ impl Session {
             desktops: 0,
             marks: vec![],
             scenes: vec![],
+            screen: window,
             keys: Keys::default(),
             sequences: vec![],
             action: Action::Click,
@@ -234,6 +253,12 @@ impl Session {
             Command::Copy => scan(Action::Copy, Find::Clickable),
             Command::CopyLink => scan(Action::Copy, Find::Links),
             Command::Notifications => scan(Action::Click, Find::Notifications),
+            Command::CopyCode => scan(Action::Copy, Find::Code),
+            Command::History => scan(Action::Click, Find::History),
+            Command::DragTo => scan(Action::Carry, Find::Clickable),
+            Command::CopyArea => self.show_mode(Mode::Area(Area::new(self.screen))),
+            Command::SideBySide => Effect::ListWindows(Wanted::Beside),
+            Command::HiddenIcons => scan(Action::Click, Find::HiddenIcons),
             Command::GiveKey => scan(Action::GiveKey, Find::Clickable),
             Command::Hover => scan(Action::Hover, Find::Clickable),
             Command::MiddleClick => scan(Action::MiddleClick, Find::Clickable),
@@ -242,7 +267,7 @@ impl Session {
             Command::ReplaceText => self.choose_text(Purpose::Replace),
             Command::PutCursor => self.choose_text(Purpose::Cursor),
             Command::Scroll => Effect::Scan(Find::ScrollAreas),
-            Command::Switch => Effect::ListWindows,
+            Command::Switch => Effect::ListWindows(Wanted::Go),
             Command::Palette => Effect::Scan(Find::Palette),
             Command::Search => {
                 self.search_first = true;
@@ -254,6 +279,11 @@ impl Session {
             }
             Command::Windows => self.show_mode(Mode::Leader(Group::Windows)),
             Command::Desktops => self.show_mode(Mode::Leader(Group::Desktops)),
+            Command::Sound => self.show_mode(Mode::Leader(Group::Sound)),
+            Command::VolumeDown | Command::VolumeUp | Command::PreviousTrack | Command::NextTrack => {
+                Effect::Sound { command, ends: !matches!(self.mode, Mode::Leader(Group::Sound)) }
+            }
+            Command::PlayPause | Command::Mute => Effect::Sound { command, ends: true },
             Command::DesktopLeft => Effect::GoToDesktop(To::Left),
             Command::DesktopRight => Effect::GoToDesktop(To::Right),
             Command::TakeLeft => Effect::TakeToDesktop(To::Left),
@@ -279,6 +309,25 @@ impl Session {
         self.show_mode(Mode::Adjust { resizable })
     }
 
+    /// The window something is dragged to is in front now. Takes its place, then the keys typed meanwhile.
+    pub fn aim(&mut self, window: Rect, from: (i32, i32), step: i32) -> Vec<Effect> {
+        self.window = window;
+        self.open(Mode::Drop { grid: Grid::new(window), from }, step)
+    }
+
+    pub fn list_windows(&mut self, switcher: Switcher, step: i32) -> Vec<Effect> {
+        self.open(Mode::Switch(switcher), step)
+    }
+
+    fn open(&mut self, mode: Mode, step: i32) -> Vec<Effect> {
+        let pending = match &mut self.mode {
+            Mode::Scanning(pending) => std::mem::take(pending),
+            _ => vec![],
+        };
+        let first = self.show_mode(mode);
+        self.replay(first, pending, step)
+    }
+
     fn choose_text(&mut self, purpose: Purpose) -> Effect {
         self.purpose = purpose;
         Effect::Scan(Find::Words)
@@ -291,12 +340,23 @@ impl Session {
         self.switch(outcome)
     }
 
+    /// What a window in the list was chosen for.
+    fn chosen(&self, window: isize) -> Effect {
+        match self.mode {
+            Mode::Switch(Switcher { wanted: Wanted::Beside, .. }) => Effect::Beside(window),
+            Mode::Switch(Switcher { wanted: Wanted::Drop(from), .. }) => Effect::AimAt { window, from },
+            _ => Effect::FocusWindow(window),
+        }
+    }
+
     fn switch(&mut self, outcome: switcher::Outcome) -> Option<Effect> {
         match outcome {
             switcher::Outcome::Ignore => None,
             switcher::Outcome::Redraw => Some(Effect::Redraw),
             switcher::Outcome::Cancel => Some(Effect::End),
-            switcher::Outcome::Go(window) => Some(Effect::FocusWindow(window)),
+            switcher::Outcome::Go(window) => Some(self.chosen(window)),
+            switcher::Outcome::Send(window, desktop) => Some(Effect::SendWindow(window, desktop)),
+            switcher::Outcome::Close(window) => Some(Effect::CloseWindow(window)),
             switcher::Outcome::Search => Some(Effect::Scan(Find::Palette)),
         }
     }
@@ -307,7 +367,7 @@ impl Session {
             Mode::Leader(group) => {
                 let more = match group {
                     Group::Main => self.sequences.len(),
-                    Group::Windows => 0,
+                    Group::Windows | Group::Sound => 0,
                     Group::Desktops => self.desktops,
                 };
                 self.keys.group(group).count() + more + 1
@@ -346,7 +406,7 @@ impl Session {
             _ => return None,
         };
         let command = self.keys.group(group).nth(row).map(|(info, _)| info.command);
-        if press.key == Key::Right && !matches!(command, Some(Command::Windows | Command::Desktops | Command::Jump | Command::Scene)) {
+        if press.key == Key::Right && !matches!(command, Some(Command::Windows | Command::Desktops | Command::Sound | Command::Jump | Command::Scene)) {
             return None; // it only goes into other lists
         }
         if let Some(command) = command {
@@ -381,7 +441,7 @@ impl Session {
             Mode::Help(before) => before,
             mode => mode,
         };
-        self.find != Find::Notifications
+        !matches!(self.find, Find::Notifications | Find::History | Find::HiddenIcons)
             && match mode {
                 Mode::Hints { .. } | Mode::Select(_) | Mode::GiveKey(_) => true,
                 Mode::Search(_) => !self.elements.is_empty(),
@@ -422,13 +482,20 @@ impl Session {
         if scan != self.scan {
             return vec![];
         }
-        let mut pending = std::mem::take(pending).into_iter();
-        let mut effects = vec![self.show(find, found, labels)];
+        let pending = std::mem::take(pending);
+        let first = self.show(find, found, labels);
+        self.replay(first, pending, step)
+    }
+
+    /// Goes on with the keys that were typed too early.
+    fn replay(&mut self, first: Effect, pending: Vec<Press>, step: i32) -> Vec<Effect> {
+        let mut pending = pending.into_iter();
+        let mut effects = vec![first];
         loop {
             // After these there are new hints, and the other keys are for them.
             let goes_on = match effects.last() {
                 Some(Effect::Click(..)) => self.several,
-                Some(Effect::Scan(_) | Effect::ReadText) => true,
+                Some(Effect::Scan(_) | Effect::ReadText | Effect::ListWindows(_) | Effect::AimAt { .. }) => true,
                 _ => false,
             };
             if goes_on || effects.last().is_some_and(Effect::is_final) {
@@ -449,8 +516,8 @@ impl Session {
             (Some(f), _) => f,
             // Not knowing the scroll areas is fine, the middle of the window usually works.
             (None, Find::ScrollAreas) => Found::default(),
-            (None, Find::Text | Find::Words) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Menus | Find::Notifications) => return Effect::Fail("This window can't be read"),
+            (None, Find::Text | Find::Words | Find::Area(_)) => return Effect::Fail("Windows can't read text here"),
+            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -474,6 +541,21 @@ impl Session {
             }
             Find::Links if self.elements.is_empty() => Effect::Fail("No link here"),
             Find::Notifications if self.elements.is_empty() => Effect::Fail("No notification is showing. Win+N opens the last ones"),
+            Find::Code => match self.elements.first() {
+                Some(e) => Effect::Copy(e.name.clone()),
+                // Notifications go away after some seconds, but stay in that list.
+                None => Effect::Scan(Find::OldCode),
+            },
+            Find::OldCode => match self.elements.first() {
+                Some(e) => Effect::Copy(e.name.clone()),
+                None => Effect::Fail("There is no code in the last notifications"),
+            },
+            Find::Area(_) => match self.elements.first() {
+                Some(e) => Effect::Copy(e.name.clone()),
+                None => Effect::Fail("No text found there"),
+            },
+            Find::History if self.elements.is_empty() => Effect::Fail("There are no notifications"),
+            Find::HiddenIcons if self.elements.is_empty() => Effect::Fail("No hidden icons here"),
             Find::Text | Find::Words if self.elements.is_empty() => Effect::Fail("No text found here"),
             Find::Words => {
                 let select = Select::new(&self.elements, self.select_by, self.purpose, &self.letters, self.layouts.clone());
@@ -664,10 +746,15 @@ impl Session {
                 scroll::Outcome::Area(n) => (n < self.elements.len()).then(|| self.start_scroll(n)),
             },
             Mode::Leader(_) | Mode::Letter { .. } if matches!(press.key, Key::Up | Key::Down) => self.choose(press),
-            Mode::Leader(_) | Mode::Letter { .. } if press.repeat => None,
+            Mode::Leader(group) if press.repeat => {
+                // Only the volume goes on while its key is held.
+                let command = self.keys.find(*group, press.command_key()?);
+                command.filter(|c| matches!(c, Command::VolumeDown | Command::VolumeUp)).map(|c| self.command(c))
+            }
+            Mode::Letter { .. } if press.repeat => None,
             Mode::Leader(_) | Mode::Letter { .. } if matches!(press.key, Key::Enter | Key::Right) => self.choose(press),
             Mode::Leader(_) | Mode::Letter { .. } if press.key == Key::Escape => Some(Effect::End),
-            Mode::Leader(Group::Windows | Group::Desktops) if matches!(press.key, Key::Backspace | Key::Left) => {
+            Mode::Leader(Group::Windows | Group::Desktops | Group::Sound) if matches!(press.key, Key::Backspace | Key::Left) => {
                 Some(self.show_mode(Mode::Leader(Group::Main)))
             }
             Mode::Leader(group) => {
@@ -709,6 +796,18 @@ impl Session {
                     Some(Effect::PutMouse(at))
                 }
             },
+            Mode::Area(area) => match area.key(press) {
+                grid::Chosen::Ignore => None,
+                grid::Chosen::Redraw => Some(Effect::Redraw),
+                grid::Chosen::Cancel => Some(Effect::End),
+                grid::Chosen::Done(part) => Some(Effect::Scan(Find::Area(part))),
+            },
+            Mode::Drop { grid, from } => match grid.key(press) {
+                grid::Outcome::Redraw => Some(Effect::Redraw),
+                grid::Outcome::Cancel => Some(Effect::End),
+                grid::Outcome::Click(_, to) => Some(Effect::Carry { from: *from, to }),
+                grid::Outcome::Ignore | grid::Outcome::Mouse(_) => None,
+            },
             &mut Mode::Adjust { resizable } => match adjust::key(press) {
                 adjust::Outcome::Ignore => None,
                 adjust::Outcome::Cancel => Some(Effect::End),
@@ -749,16 +848,25 @@ impl Session {
                 Some(_) => self.show_mode(Mode::GiveKey(index)),
             });
         }
+        if action == Action::Carry {
+            return Some(match self.elements.get(index) {
+                Some(e) if !e.outside => Effect::ListWindows(Wanted::Drop(e.rect.center())),
+                _ => Effect::Fail("Only an item of the active window can be dragged to another one"),
+            });
+        }
         if let Some(e) = self.elements.get(index) {
-            self.done = Some(Done::item(e, action, self.find, self.window));
+            if !matches!(self.find, Find::HiddenIcons | Find::History) {
+                self.done = Some(Done::item(e, action, self.find, self.window));
+            }
             if action == Action::Copy {
                 let empty = e.name.trim().is_empty();
                 let nothing = Effect::Fail("This item has no text. Press Space to read the screen");
                 return Some(if empty { nothing } else { Effect::Copy(e.name.clone()) });
             }
             // With several clicks the whole window gets hints again anyway.
-            let opens = action == Action::RightClick || (action == Action::Click && e.opens_menu);
-            let menu = opens && !self.several && self.find != Find::Notifications;
+            // Some things only show up while the mouse is on an item.
+            let opens = matches!(action, Action::RightClick | Action::Hover) || (action == Action::Click && e.opens_menu);
+            let menu = opens && !self.several && !matches!(self.find, Find::Notifications | Find::History | Find::HiddenIcons);
             let effect = if menu { Effect::OpenMenu } else { Effect::Click };
             return Some(effect(action, e.rect.center()));
         }
@@ -886,6 +994,36 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_goes_on_until_esc() {
+        let sound = |command, ends| Sound { command, ends };
+        let (mut s, _) = after_leader("j");
+        assert_eq!(keys(&mut s, "jk"), [sound(Command::VolumeDown, false), sound(Command::VolumeUp, false)]);
+        let held = |c| Press { key: Key::Letter(c), text: None, mods: Mods::default(), repeat: true };
+        assert_eq!(s.key(held('K'), STEP), Some(sound(Command::VolumeUp, false)));
+        assert_eq!(s.key(held('L'), STEP), None, "it would skip many tracks");
+        assert_eq!(keys(&mut s, "p"), [sound(Command::PlayPause, true)]);
+        // From the palette there is no list that could stay.
+        let louder = Found { elements: vec![], menu: vec![MenuItem { path: "Louder".into(), run: Run::Command(Command::VolumeUp) }] };
+        assert_eq!(leader_then("p", Find::Palette, louder, "loud\n").last(), Some(&sound(Command::VolumeUp, true)));
+    }
+
+    #[test]
+    fn a_code_is_copied_at_once() {
+        assert_eq!(after_leader("C").1, [Scan(Find::Code)]);
+        assert_eq!(showing(Find::Code, found(&["482913"], &[])).1, [Copy("482913".into())]);
+        assert_eq!(showing(Find::Code, Found::default()).1, [Scan(Find::OldCode)], "it may have gone already");
+        assert_eq!(showing(Find::OldCode, found(&["482913"], &[])).1, [Copy("482913".into())]);
+        assert!(matches!(showing(Find::OldCode, Found::default()).1[..], [Fail(_)]));
+    }
+
+    #[test]
+    fn hidden_icons_open_their_own_menus() {
+        let icons = || found(&["Cloud", "Updates"], &[]);
+        assert!(matches!(leader_then("u", Find::HiddenIcons, icons(), "S").last(), Some(Click(Action::RightClick, _))));
+        assert!(matches!(showing(Find::HiddenIcons, Found::default()).1[..], [Fail(_)]));
+    }
+
+    #[test]
     fn notifications_are_only_clicked() {
         let mut s = waiting();
         let mut items = found(&["Snooze for"], &[]);
@@ -952,7 +1090,7 @@ mod tests {
         assert!(matches!(s.mode, Mode::Help(_)));
         // Right goes into a list, Left comes back.
         let mut s = new();
-        keys(&mut s, "↑↑↑↑→");
+        keys(&mut s, "↑↑↑↑↑→");
         assert!(matches!(s.mode, Mode::Leader(Group::Desktops)) && s.row.is_none());
         keys(&mut s, "←");
         assert!(matches!(s.mode, Mode::Leader(Group::Main)));
@@ -1187,8 +1325,54 @@ mod tests {
         assert!(matches!(choose("2")[..], [Fail(_)]), "no name");
         assert!(matches!(choose("/open\n").last(), Some(Fail(_))), "not on the screen");
         assert_eq!(after_leader("w\x08f").1, [Redraw, Redraw, Scan(Find::Clickable)]);
-        assert_eq!(after_leader("b").1, [ListWindows]);
-        assert_eq!(after_leader("z\x1b").1, [End], "an unknown key does nothing");
+        assert_eq!(after_leader("b").1, [ListWindows(Wanted::Go)]);
+        assert_eq!(after_leader("x\x1b").1, [End], "an unknown key does nothing");
+    }
+
+    fn list(ids: &[(isize, char)], wanted: Wanted) -> Switcher {
+        let window = |&(id, c): &(isize, char)| switcher::Window { id, letter: Some(c), name: String::new(), closing: false };
+        Switcher::new(ids.iter().map(window).collect(), wanted, (2, 0))
+    }
+
+    #[test]
+    fn windows_go_side_by_side_or_to_another_desktop() {
+        let (mut s, effects) = after_leader("wv");
+        assert_eq!(effects.last(), Some(&ListWindows(Wanted::Beside)));
+        s.list_windows(list(&[(1, 'C'), (2, 'T')], Wanted::Beside), STEP);
+        assert_eq!(keys(&mut s, "t"), [Beside(2)]);
+        let (mut s, _) = after_leader("b");
+        s.list_windows(list(&[(1, 'C'), (2, 'T')], Wanted::Go), STEP);
+        assert_eq!(keys(&mut s, "2t"), [Redraw, SendWindow(2, 1)]);
+    }
+
+    #[test]
+    fn an_item_is_dragged_to_another_window() {
+        // All typed before the hints were there.
+        let (mut s, _) = after_leader("D");
+        s.wait_for(1);
+        keys(&mut s, "st");
+        let effects = s.scanned(1, Find::Clickable, Some(found(&["File", "Other"], &[])), &mut labels, STEP);
+        assert_eq!(effects, [ListWindows(Wanted::Drop((110, 10)))]);
+        let effects = s.list_windows(list(&[(1, 'C'), (2, 'T')], Wanted::Drop((110, 10))), STEP);
+        assert_eq!(effects, [AimAt { window: 2, from: (110, 10) }]);
+        s.wait_for(0);
+        let target = Rect::new(0, 0, 900, 900);
+        assert_eq!(s.aim(target, (10, 10), STEP), [Redraw]);
+        assert_eq!(keys(&mut s, "q "), [Redraw, Carry { from: (10, 10), to: (150, 150) }]);
+        let mut other = found(&["File", "Taskbar"], &[]);
+        other.elements[1].outside = true;
+        assert!(matches!(leader_then("D", Find::Clickable, other, "S").last(), Some(Fail(_))));
+    }
+
+    #[test]
+    fn a_part_of_the_screen_is_read() {
+        let (mut s, _) = after_leader("Y");
+        let part = s.screen;
+        assert_eq!(keys(&mut s, "\n"), [Scan(Find::Area(part))]);
+        s.wait_for(1);
+        let text = s.scanned(1, Find::Area(part), Some(found(&["one\ntwo"], &[])), &mut labels, STEP);
+        assert_eq!(text, [Copy("one\ntwo".into())]);
+        assert!(matches!(showing(Find::Area(part), Found::default()).1[..], [Fail(_)]));
     }
 
     #[test]
@@ -1209,7 +1393,7 @@ mod tests {
         let two = || found(&["One", "Two"], &[]);
         assert_eq!(leader_then("f", Find::Clickable, two(), "s"), [Click(Action::Click, (110, 10))]);
         assert_eq!(leader_then("y", Find::Clickable, two(), "s"), [Copy("Two".into())]);
-        assert_eq!(leader_then("h", Find::Clickable, two(), "S"), [Click(Action::Hover, (110, 10))]);
+        assert_eq!(leader_then("h", Find::Clickable, two(), "S"), [OpenMenu(Action::Hover, (110, 10))]);
         assert_eq!(leader_then("c", Find::Clickable, two(), "s"), [Click(Action::MiddleClick, (110, 10))]);
         assert_eq!(leader_then("/", Find::Clickable, two(), "tw\n").last(), Some(&Click(Action::Click, (110, 10))));
         assert_eq!(leader_then("s", Find::ScrollAreas, found(&["List"], &[]), "j"), [ScrollVertical(3)]);
@@ -1311,12 +1495,15 @@ mod tests {
     fn the_switcher_goes_to_a_window() {
         let open = || {
             let mut s = Session::new(Rect::new(0, 0, 1000, 600));
-            let window = |(id, c)| switcher::Window { id, letter: Some(c), name: String::new() };
-            s.mode = Mode::Switch(Switcher::new([(7, 'C'), (8, 'T')].map(window).into()));
+            let window = |(id, c)| switcher::Window { id, letter: Some(c), name: String::new(), closing: false };
+            s.mode = Mode::Switch(Switcher::new([(7, 'C'), (8, 'T')].map(window).into(), Wanted::Go, (1, 0)));
             s
         };
         assert_eq!(keys(&mut open(), "t"), [FocusWindow(8)]);
         assert_eq!(keys(&mut open(), "/"), [Scan(Find::Palette)]);
+        let mut s = open();
+        assert_eq!(keys(&mut s, "T"), [CloseWindow(8)]);
+        assert_eq!(keys(&mut s, "c"), [FocusWindow(7)], "the list is still there");
         assert_eq!(open().switch_now(), Some(FocusWindow(7)));
         assert_eq!(clickable(&["One"], &[]).switch_now(), None);
     }
@@ -1430,7 +1617,7 @@ mod tests {
     fn a_sequence_starts_with_its_key_or_from_the_palette() {
         let leader = || Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec!['x', 'N']);
         assert_eq!(keys(&mut leader(), "N"), [Play(1)]);
-        assert_eq!(keys(&mut leader(), "z"), []);
+        assert_eq!(keys(&mut leader(), "x"), [Play(0)]);
         assert_eq!(keys(&mut leader(), "wN"), [Redraw], "only right after the leader key");
         let mut all = found(&[], &[]);
         all.menu.push(MenuItem { path: "New note".into(), run: Run::Sequence(1) });

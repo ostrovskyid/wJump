@@ -2,9 +2,12 @@
 
 mod action;
 mod adjust;
+mod alt_tab;
 mod app;
 mod arrange;
+mod canvas;
 mod clipboard;
+mod codes;
 mod commands;
 mod config;
 mod desktop;

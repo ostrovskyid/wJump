@@ -1,10 +1,12 @@
 //! Finds clickable elements through UI Automation, in one bulk cached query per window.
 
+use crate::desktop;
 use crate::model::{dedup, Element, Rect, BUTTON, LINK};
 use crate::overlay::screen_dpi;
+use crate::opened::is_settled;
 use crate::strategy::{History, Method};
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::{Interface, Result, BOOL, BSTR, HRESULT};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::MapWindowPoints;
@@ -168,6 +170,90 @@ impl Scanner {
         let mut found = dedup(found);
         found.truncate(MAX_ELEMENTS);
         Ok(found)
+    }
+
+    /// All texts of a window, in the order of reading.
+    pub fn texts(&self, hwnd: HWND) -> Result<Vec<String>> {
+        self.texts_in(&unsafe { self.uia.ElementFromHandle(hwnd)? })
+    }
+
+    fn texts_in(&self, element: &IUIAutomationElement) -> Result<Vec<String>> {
+        unsafe {
+            let kind = VARIANT::from(UIA_TextControlTypeId.0);
+            let text = self.uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind)?;
+            let all = element.FindAllBuildCache(TreeScope_Subtree, &text, &self.cache)?;
+            (0..all.Length()?).map(|i| Ok(all.GetElement(i)?.CachedName()?.to_string())).collect()
+        }
+    }
+
+    /// Opens the list of icons that the taskbar hides, and returns them. Empty if it hides none.
+    pub fn hidden_icons(&mut self) -> Result<Vec<Element>> {
+        const WAIT: Duration = Duration::from_millis(800);
+        if desktop::hidden_icons().is_none() {
+            unsafe {
+                let id = |name: &str| {
+                    self.uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from(name)))
+                };
+                let icon = self.uia.CreateOrCondition(&id("SystemTrayIcon")?, &id("NotifyItemIcon")?)?;
+                // The arrow is before all icons. Its name depends on the language of Windows.
+                let bar = self.uia.ElementFromHandle(desktop::main_taskbar()?)?;
+                let Ok(first) = bar.FindFirst(TreeScope_Descendants, &icon) else { return Ok(vec![]) };
+                if first.CurrentAutomationId()? != "SystemTrayIcon" {
+                    return Ok(vec![]);
+                }
+                first.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke()?;
+            }
+        }
+        Ok(once_settled(WAIT, || desktop::hidden_icons().and_then(|h| self.scan(h).ok())))
+    }
+
+    /// What can be clicked in Windows' list of the last notifications, which is just opening.
+    pub fn history(&self) -> Result<Vec<Element>> {
+        unsafe {
+            // They are the same for every notification and would double the list.
+            let rare = self.uia.CreateOrCondition(&self.id("SettingsButton")?, &self.id("SeeMoreLessButton")?)?;
+            let useful = self.uia.CreateAndCondition(&self.condition, &self.uia.CreateNotCondition(&rare)?)?;
+            Ok(once_settled(PANEL_WAIT, || {
+                // Without the calendar below it.
+                let (list, area) = self.history_list("NotificationCenterGrid")?;
+                let all = list.FindAllBuildCache(TreeScope_Descendants, &useful, &self.cache).ok()?;
+                Some((0..all.Length().ok()?).filter_map(|i| read(&all.GetElement(i).ok()?, &area)).collect())
+            }))
+        }
+    }
+
+    /// The texts of each notification in that list, the newest first.
+    pub fn history_texts(&self) -> Result<Vec<Vec<String>>> {
+        let start = Instant::now();
+        unsafe {
+            let entry = self.uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0))?;
+            let mut last = vec![];
+            while start.elapsed() < PANEL_WAIT {
+                let read = || -> Option<Vec<Vec<String>>> {
+                    let all = self.history_list("MainListView")?.0.FindAll(TreeScope_Descendants, &entry).ok()?;
+                    (0..all.Length().ok()?).map(|i| self.texts_in(&all.GetElement(i).ok()?).ok()).collect()
+                };
+                let now = read().unwrap_or_default();
+                if !now.is_empty() && now == last {
+                    return Ok(now);
+                }
+                last = now;
+                std::thread::sleep(PANEL_PAUSE);
+            }
+            Ok(last)
+        }
+    }
+
+    fn id(&self, name: &str) -> Result<IUIAutomationCondition> {
+        unsafe { self.uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from(name))) }
+    }
+
+    /// A part of the list of the last notifications, and where that window is.
+    fn history_list(&self, part: &str) -> Option<(IUIAutomationElement, Rect)> {
+        let panel = desktop::history()?;
+        let root = unsafe { self.uia.ElementFromHandle(panel) }.ok()?;
+        let list = unsafe { root.FindFirst(TreeScope_Descendants, &self.id(part).ok()?) }.ok()?;
+        Some((list, window_rect(panel).ok()?))
     }
 
     /// Areas of a window that can be scrolled up and down.
@@ -428,6 +514,25 @@ fn visible_folders(tree: HWND, window: &Rect) -> Option<Vec<Element>> {
 }
 
 /// Converts a cached element, or None if it has no usable area inside the window.
+/// How long a panel of Windows may take to open, and the pause before each look.
+const PANEL_WAIT: Duration = Duration::from_millis(1500);
+const PANEL_PAUSE: Duration = Duration::from_millis(15);
+
+/// Looks at a panel that is opening until it stands still.
+fn once_settled(wait: Duration, mut look: impl FnMut() -> Option<Vec<Element>>) -> Vec<Element> {
+    let start = Instant::now();
+    let mut last = vec![];
+    while start.elapsed() < wait {
+        let now = look().unwrap_or_default();
+        if !now.is_empty() && is_settled(&last, &now) {
+            return now;
+        }
+        last = now;
+        std::thread::sleep(PANEL_PAUSE);
+    }
+    last
+}
+
 fn read(e: &IUIAutomationElement, window: &Rect) -> Option<Element> {
     unsafe {
         let rect = to_rect(e.CachedBoundingRectangle().ok()?).intersect(window)?;

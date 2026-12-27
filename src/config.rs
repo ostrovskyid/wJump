@@ -24,6 +24,8 @@ pub struct Config {
     pub scroll_hotkey: Option<Hotkey>,
     pub leader: Option<Hotkey>,
     pub switch_hotkey: Option<Hotkey>,
+    /// Alt+Tab opens our list of windows instead of Windows' own.
+    pub alt_tab: bool,
     pub keys: Keys,
     pub sequences: Vec<Sequence>,
     pub letters: String,
@@ -38,8 +40,15 @@ pub struct Config {
     pub hint_bold: bool,
     pub hint_corners: i32,
     pub hint_opacity: i32,
+    /// Around the letters, in pixels at 100%, as all sizes.
+    pub hint_padding: i32,
+    pub hint_border: i32,
+    pub hint_shadow: bool,
+    pub hint_lowercase: bool,
     pub hint_place: Place,
     pub outline_color: u32,
+    pub outline_width: i32,
+    pub outline_corners: i32,
     pub bar_place: BarPlace,
     pub bar_width: i32,
     pub bar_rows: i32,
@@ -50,6 +59,13 @@ pub struct Config {
     pub bar_selected_color: u32,
     pub bar_corners: i32,
     pub bar_opacity: i32,
+    pub bar_border: i32,
+    pub bar_border_color: u32,
+    /// Added to the font size for the height of a line.
+    pub bar_spacing: i32,
+    pub bar_shadow: bool,
+    /// Keys in lists look like keys of a keyboard.
+    pub bar_key_caps: bool,
     pub taskbar: bool,
     pub other_windows: bool,
     pub menus_in_search: bool,
@@ -77,7 +93,7 @@ pub struct AppRules {
 
 /// These work outside of any app.
 const NOT_PER_APP: &[&str] = &[
-    "hotkey", "scroll_hotkey", "leader", "switch_hotkey", "start_with_windows", "off_in", "layer", "layer_keys",
+    "hotkey", "scroll_hotkey", "leader", "switch_hotkey", "alt_tab", "start_with_windows", "off_in", "layer", "layer_keys",
 ];
 
 /// "Chrome.exe" -> "chrome"
@@ -103,6 +119,7 @@ impl Default for Config {
             scroll_hotkey: Some(key(true)),
             leader: Some(Hotkey { vk: VK_SPACE, ..key(false) }),
             switch_hotkey: Some(Hotkey { vk: VK_QUOTE, ..key(false) }),
+            alt_tab: false,
             keys: Keys::default(),
             sequences: vec![],
             letters: "SADFJKLEWCMPGH".into(),
@@ -117,8 +134,14 @@ impl Default for Config {
             hint_bold: true,
             hint_corners: 0,
             hint_opacity: 100,
+            hint_padding: 3,
+            hint_border: 1,
+            hint_shadow: false,
+            hint_lowercase: false,
             hint_place: Place::TopLeft,
             outline_color: 0xFFDD57,
+            outline_width: 1,
+            outline_corners: 0,
             bar_place: BarPlace::Bottom,
             bar_width: 460,
             bar_rows: 8,
@@ -129,6 +152,11 @@ impl Default for Config {
             bar_selected_color: 0x3B4A78,
             bar_corners: 0,
             bar_opacity: 100,
+            bar_border: 1,
+            bar_border_color: 0x3B4A78,
+            bar_spacing: 12,
+            bar_shadow: false,
+            bar_key_caps: false,
             taskbar: true,
             other_windows: false,
             menus_in_search: true,
@@ -327,6 +355,10 @@ impl Config {
                 Err(why) => problems.push(format!("{name}: {why}")),
             }
         }
+        // Before it had a setting of its own, the border had the colour of the selected line.
+        if named.contains(&"bar_selected_color") && !named.contains(&"bar_border_color") {
+            c.bar_border_color = c.bar_selected_color;
+        }
         c.apps.extend(section.map(|s| s.0));
         c.apps.retain(|a| !a.app.is_empty());
         if c.scroll_hotkey == Some(c.hotkey) {
@@ -446,8 +478,14 @@ impl Config {
             "hint_bold" => self.hint_bold = parse_bool(v)?,
             "hint_corners" => self.hint_corners = parse_number(v, 0, 12)?,
             "hint_opacity" => self.hint_opacity = parse_number(v, 30, 100)?,
+            "hint_padding" => self.hint_padding = parse_number(v, 1, 10)?,
+            "hint_border" => self.hint_border = parse_number(v, 0, 3)?,
+            "hint_shadow" => self.hint_shadow = parse_bool(v)?,
+            "hint_lowercase" => self.hint_lowercase = parse_bool(v)?,
             "hint_place" => self.hint_place = parse_choice(v, PLACES)?,
             "outline_color" => self.outline_color = parse_color(v)?,
+            "outline_width" => self.outline_width = parse_number(v, 1, 4)?,
+            "outline_corners" => self.outline_corners = parse_number(v, 0, 12)?,
             "bar_place" => self.bar_place = parse_choice(v, BAR_PLACES)?,
             "bar_width" => self.bar_width = parse_number(v, 250, 1200)?,
             "bar_rows" => self.bar_rows = parse_number(v, 1, 20)?,
@@ -458,6 +496,11 @@ impl Config {
             "bar_selected_color" => self.bar_selected_color = parse_color(v)?,
             "bar_corners" => self.bar_corners = parse_number(v, 0, 20)?,
             "bar_opacity" => self.bar_opacity = parse_number(v, 30, 100)?,
+            "bar_border" => self.bar_border = parse_number(v, 0, 3)?,
+            "bar_border_color" => self.bar_border_color = parse_color(v)?,
+            "bar_spacing" => self.bar_spacing = parse_number(v, 4, 24)?,
+            "bar_shadow" => self.bar_shadow = parse_bool(v)?,
+            "bar_key_caps" => self.bar_key_caps = parse_bool(v)?,
             "taskbar" => self.taskbar = parse_bool(v)?,
             "other_windows" => self.other_windows = parse_bool(v)?,
             "menus_in_search" => self.menus_in_search = parse_bool(v)?,
@@ -466,6 +509,7 @@ impl Config {
             "menu_hints" => self.menu_hints = parse_bool(v)?,
             "select_by" => self.select_by = parse_choice(v, SELECT_BY)?,
             "scroll_step" => self.scroll_step = parse_number(v, 1, 20)?,
+            "alt_tab" => self.alt_tab = parse_bool(v)?,
             "layer" => self.layer = parse_bool(v)?,
             "layer_keys" => self.layer_keys = layer::Map::parse(v)?,
             "start_with_windows" => self.start_with_windows = parse_bool(v)?,
@@ -482,7 +526,7 @@ impl std::fmt::Display for Config {
         let leader = self.leader.map_or("none".into(), |k| k.to_string());
         writeln!(f, "hotkey = {}\nscroll_hotkey = {scroll}\nleader = {leader}", self.hotkey)?;
         let switch = self.switch_hotkey.map_or("none".into(), |k| k.to_string());
-        writeln!(f, "switch_hotkey = {switch}\n")?;
+        writeln!(f, "switch_hotkey = {switch}\nalt_tab = {}\n", self.alt_tab)?;
         for (info, key) in self.keys.iter() {
             writeln!(f, "{} = {key}", info.setting)?;
         }
@@ -494,14 +538,20 @@ impl std::fmt::Display for Config {
         writeln!(f, "text_color = #{:06X}\nborder_color = #{:06X}", self.text_color, self.border_color)?;
         writeln!(f, "hint_font = {}\nhint_bold = {}", self.hint_font, self.hint_bold)?;
         writeln!(f, "hint_corners = {}\nhint_opacity = {}", self.hint_corners, self.hint_opacity)?;
+        writeln!(f, "hint_padding = {}\nhint_border = {}", self.hint_padding, self.hint_border)?;
+        writeln!(f, "hint_shadow = {}\nhint_lowercase = {}", self.hint_shadow, self.hint_lowercase)?;
         writeln!(f, "hint_place = {}", choice_name(self.hint_place, PLACES))?;
-        writeln!(f, "outline_color = #{:06X}\n", self.outline_color)?;
+        writeln!(f, "outline_color = #{:06X}", self.outline_color)?;
+        writeln!(f, "outline_width = {}\noutline_corners = {}\n", self.outline_width, self.outline_corners)?;
         writeln!(f, "bar_place = {}", choice_name(self.bar_place, BAR_PLACES))?;
         writeln!(f, "bar_width = {}\nbar_rows = {}", self.bar_width, self.bar_rows)?;
         writeln!(f, "bar_font = {}\nbar_font_size = {}", self.bar_font, self.bar_font_size)?;
         writeln!(f, "bar_color = #{:06X}\nbar_text_color = #{:06X}", self.bar_color, self.bar_text_color)?;
         writeln!(f, "bar_selected_color = #{:06X}", self.bar_selected_color)?;
-        writeln!(f, "bar_corners = {}\nbar_opacity = {}\n", self.bar_corners, self.bar_opacity)?;
+        writeln!(f, "bar_corners = {}\nbar_opacity = {}", self.bar_corners, self.bar_opacity)?;
+        writeln!(f, "bar_border = {}\nbar_border_color = #{:06X}", self.bar_border, self.bar_border_color)?;
+        writeln!(f, "bar_spacing = {}\nbar_shadow = {}", self.bar_spacing, self.bar_shadow)?;
+        writeln!(f, "bar_key_caps = {}\n", self.bar_key_caps)?;
         writeln!(f, "taskbar = {}\nother_windows = {}", self.taskbar, self.other_windows)?;
         writeln!(f, "menus_in_search = {}\nocr_when_empty = {}", self.menus_in_search, self.ocr_when_empty)?;
         writeln!(f, "type_names = {}", self.type_names)?;
@@ -542,11 +592,16 @@ mod tests {
 
     #[test]
     fn the_look_survives_a_round_trip() {
-        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nbar_corners = 9";
+        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nbar_corners = 9\nhint_padding = 5\nhint_border = 0\nhint_shadow = on\nhint_lowercase = yes\noutline_width = 2\noutline_corners = 4\nbar_border = 2\nbar_border_color = #123456\nbar_spacing = 20\nbar_shadow = on\nbar_key_caps = on";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!((c.hint_font.as_str(), c.hint_bold, c.hint_corners), ("Segoe UI Black", false, 6));
         assert_eq!((c.hint_place, c.bar_place), (Place::BottomRight, BarPlace::Top));
+        assert_eq!((c.hint_padding, c.hint_border, c.hint_shadow, c.hint_lowercase), (5, 0, true, true));
+        assert_eq!((c.outline_width, c.outline_corners, c.bar_border, c.bar_border_color), (2, 4, 2, 0x123456));
+        assert_eq!((c.bar_spacing, c.bar_shadow, c.bar_key_caps), (20, true, true));
+        let (old, _) = Config::parse("bar_selected_color = #654321");
+        assert_eq!(old.bar_border_color, 0x654321, "older files must look as before");
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let bad = "hint_place = left\nselect_by = 2\nbar_place = 3\nhint_opacity = 5\nbar_font =\nbar_width = 9000";
         let (c, problems) = Config::parse(bad);
@@ -595,7 +650,7 @@ mod tests {
 
     #[test]
     fn keys_after_the_leader_can_be_changed_but_not_doubled() {
-        let (c, problems) = Config::parse("leader = alt+space\nkey_hints = z\nkey_snap_left = z");
+        let (c, problems) = Config::parse("leader = alt+space\nkey_hints = z\nkey_snap_left = q");
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("key_hints = p\nkey_palette = p\nleader = ctrl+;");
@@ -614,7 +669,7 @@ mod tests {
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("sequence = n | Note | ctrl+n");
         assert_eq!((c.sequences.len(), problems.len()), (1, 1), "{problems:?}");
-        assert_eq!(c.keys.find(Group::Main, 'j'), Some(Command::Notifications));
+        assert_eq!(c.keys.find(Group::Main, 'x'), Some(Command::Notifications));
         assert_eq!(c.keys.find(Group::Desktops, 'n'), Some(Command::AddDesktop), "another list");
     }
 

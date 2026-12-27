@@ -58,6 +58,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/history.rs`, `src/places.rs` | going back to the last window or text field: the order, and the thread that does it. The first has no Windows code |
 | `src/scenes.rs` | saved window layouts, and which open window is which. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
+| `src/codes.rs` | finds a login code in the texts of a notification. No Windows code |
 | `src/arrange.rs`, `src/mouse.rs`, `src/grid.rs`, `src/adjust.rs` | window geometry; keys of mouse mode, of the grid and for moving a window. No Windows code |
 | `src/select.rs` | choosing text to copy, Google or replace, or a place for the cursor: by line, first letters or word. No Windows code |
 | `src/picture.rs` | pixels of the screen, and whether a place is empty |
@@ -66,10 +67,12 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/retype.rs` | fixes the selected text with it |
 | `src/clipboard.rs` | copies the selected text and puts the clipboard back |
 | `src/keyboard.rs` | keyboard hook, installed only while hints are showing |
+| `src/alt_tab.rs` | hook that takes Alt+Tab, on its own thread, only while the user wants that |
 | `src/layer.rs` | the CapsLock layer: what keys do while it is held. No Windows code |
 | `src/layer_hook.rs` | its keyboard hook, on its own thread, only while the layer is on |
 | `src/google.rs` | looks up the selected text |
 | `src/overlay.rs` | the window that draws the badges |
+| `src/canvas.rs` | smooth corners, borders and shadows, in pixels. No Windows code |
 | `src/input.rs` | what a key press is. No Windows code |
 | `src/search.rs`, `src/scroll.rs` | the search and scroll modes. No Windows code |
 | `src/config.rs` | settings: parsing, checking, writing. No Windows code |
@@ -124,6 +127,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Privacy:** element names can be private. Never write them to the log; only `--dump` prints them.
 - **Hotkeys and the hook:** the key of a hotkey went down before the hook was there, so its release must
   reach Windows (`HELD`), or the hotkey works only once.
+- **Drawing:** the overlay has an opacity for each pixel, and `DrawTextW` and `TextOutW` leave see-through pixels. Text goes
+  only on a filled box, between `Canvas::copy` and `Canvas::finish`.
 - **Empty text:** never pass an empty text to `DrawTextW`, it crashes.
 - **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others.
 - **Opened menus:** nothing is shown and no keys are captured until the menu is found, so a click
@@ -177,6 +182,22 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   that one is still at that place (`is_gone`), or it would reach what is behind. Windows shows them above our
   overlay, so their hints are in a list next to them (`notification_items`). A button there leaves the taskbar with the
   focus, so `go_back` returns it.
+- **Login codes** are private: never in the log or a message. A code needs a word such as "code" near it, or any number
+  would be copied.
+- **List of the last notifications** (`Find::History`): `Win+N` opens it and gives it the focus. Only `Esc` closes it, giving
+  another window the focus does not. It is above our overlay, so all our lists go next to it (`clear_of_history`). It counts as
+  open only while it has the focus: after `Esc` it stays visible for a moment.
+- **Win and a key** (`with_win`): Shift that is still held is not pressed again after it. If the user let go of it just then, it
+  would stay down.
+- **Alt+Tab:** let go of Alt means "go there" only while our list is showing (`switch_now`). In tests never choose one of the
+  first layouts of `Win+Z`: they can have windows of the user in them.
+- **Dragging to another window** (`carry`): from the button going down until it goes up nothing may return early.
+- **A part of the screen that is read** can have anything private in it. Its text is never logged.
+- **Hidden icons** (`Find::HiddenIcons`): opening their list gives it the focus, so `watch` goes by the list being open,
+  not by the active window. Nothing there is for `repeat`.
+- **Closing from the switcher:** `watch` takes windows out once they are gone, as one may ask to save first. The active
+  window is never in the list.
+- **Volume and music keys** pass the hook for hints, also our own.
 - **Arrows in hints** are given to the app (`hand_over`): the hints close, and a key that is still held goes on
   repeating there. Its release must reach the app too, or the key stays down.
 - **Copying a selection** uses `Ctrl+Insert`; `Ctrl+C` would stop programs in a terminal.

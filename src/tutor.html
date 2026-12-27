@@ -52,6 +52,7 @@ table{width:100%;border-collapse:collapse}td{padding:8px 16px;border-top:1px sol
 .list{height:260px;overflow:auto;border:1px solid var(--edge);border-radius:6px}.list p{margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
 .sky{height:300px;margin:-20px;border-radius:8px;background:#16203c;position:relative;overflow:hidden}
 .sky i{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;background:#ffdd57}
+.hidden{display:flex;gap:12px}#shown{visibility:hidden}.hidden:hover #shown{visibility:visible}
 .sky canvas{display:block;margin:0 auto}a{color:var(--accent)}
 .big{font-size:20px;text-align:center;padding:60px 0;color:var(--dim)}
 </style>
@@ -172,6 +173,9 @@ const link = 'https://example.com/wjump';
 const star = (on, ok, note) => on('click', e => { if (!e.target.closest('.sky')) return; hits(e, document.querySelector('.sky i')) ? ok() : note('Not quite on it. Try again.'); });
 const caretMoves = check => (on, ok) => { const t = document.querySelector('#scene textarea'); t.focus(); t.setSelectionRange(0, 0); on('selectionchange', () => check(t) && ok()); on('input', () => check(t) && ok()); };
 
+// A second window is open during these steps.
+const withPractice = scene => ({ scene, after: () => post('practice', '0'), before: () => post('practice', '1') });
+
 // need: keys that must be set. say: the task. more: a tip. scene: what is there. watch: calls ok() once it is done.
 // The task never has the words to choose from the scene: it would get hints for them, too.
 const LESSONS = [
@@ -224,12 +228,19 @@ const LESSONS = [
       scene: `<p><a href="${link}">Our web page</a></p><label>Paste it here<input></label>`, watch: paste(link) },
     { need: ['key_middle'], say: () => `Middle-click "News", which opens links in a new tab: press ${key('key_middle')}, then ${hint('it')}.`, more: 'Nothing opens here.',
       scene: buttons(['Home', 'News', 'About']), watch: (on, ok, note) => { on('auxclick', e => e.button === 1 && e.target.textContent === 'News' && ok()); on('click', () => note('That was a normal click. Try again.')); } },
-    { need: ['key_hover'], say: () => `Move the mouse to "Details" without a click, which shows tips and some menus: press ${key('key_hover')}, then ${hint('it')}.`,
-      scene: buttons(['Home', 'Details', 'About']), watch: (on, ok) => on('mousemove', e => e.target.textContent === 'Details' && ok()) },
+    // The green one is not where the mouse still is after the step before.
+    { need: ['key_hover'], say: () => `Some buttons only show up while the mouse is on something. Press ${key('key_hover')}, then ${hint('the green one')}. What shows up gets letters, too: type them.`, more: `If no letters come, press the key for hints.`,
+      scene: '<div class="many"><button>Home</button><button>About</button><span class="hidden"><button class="go">Photo</button><button id="shown">Edit</button></span></div>', watch: clicked('Edit') },
     { need: ['hotkey'], say: () => `Click the word in the picture. It has no hint, so press ${key('hotkey')}, then <kbd>Space</kbd> to read the screen, and ${hint('the word')}.`,
       scene: '<div class="sky"><canvas width="600" height="300"></canvas></div>', watch: (on, ok, note) => {
         const c = document.querySelector('#scene canvas').getContext('2d'); c.font = '48px Segoe UI'; c.fillStyle = '#fff'; c.fillText('Treasure', 200, 170);
         on('click', e => { if (e.target.tagName !== 'CANVAS') return; e.offsetX > 180 && e.offsetX < 430 && e.offsetY > 110 && e.offsetY < 200 ? ok() : note('Not quite on it. Try again.'); }); } },
+    { need: ['key_area', 'key_input'], say: () => `Copy the two words in the picture: press ${key('key_area')}, zoom in with <kbd>Q W E</kbd> <kbd>A S D</kbd> <kbd>Z X C</kbd> until they fill most of it, and press <kbd>Enter</kbd>. Go to the field with ${key('key_input')} and press <kbd>Ctrl+V</kbd>.`, more: 'For a larger part, press Space where it starts, zoom in where it ends, and press Space again.',
+      scene: '<div class="sky"><canvas width="600" height="300"></canvas></div><label>Paste it here<input></label>', watch: (on, ok, note) => {
+        const c = document.querySelector('#scene canvas').getContext('2d'); c.font = '44px Segoe UI'; c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText('Blue elephant', 300, 165);
+        on('input', e => plain(e.target.value).includes('blue elephant') ? ok() : note('That is not all of it. Empty the field and try again with a larger part.')); } },
+    { need: ['key_sound', 'key_volume_down', 'key_volume_up'], say: () => `Make the sound quieter and louder again: press ${key('key_volume_down')}. The list stays, so go on with <kbd>${esc(has.key_volume_up).toUpperCase()}</kbd>. <kbd>Esc</kbd> ends it.`, more: 'A held key goes on. The other keys there are for music.',
+      scene: '<p class="big">Quieter, then louder</p>', watch: (on, ok) => on('keydown', e => e.key === 'AudioVolumeUp' && ok()) },
   ] },
   { id: 'arrange', title: 'More with windows', about: 'Quarters, steps, marks, layouts', steps: [
     { need: ['key_top_left'], say: () => `Put this window into the top left quarter: ${key('key_top_left')}.`, scene: watchWindow, watch: placed(0, 500, 500) },
@@ -243,6 +254,22 @@ const LESSONS = [
         post('layout', '1');
         on('placed', e => { if (!back(e.detail)) away = true; else if (away) ok(); });
       }, after: () => post('layout', '0') },
+  ] },
+  { id: 'together', title: 'Two windows', about: 'Side by side, on top, desktops, drag from one to the other', steps: [
+    { need: ['key_beside'], ...withPractice(`<p class="big">Watch the windows</p>`), say: () => `There is another window now, "wJump practice". Put it beside this one: press ${key('key_beside')}, then its letter in the list.`, watch: placed(0, 500) },
+    { need: ['key_drag'], ...withPractice('<div class="many"><button id="box" class="go">Box</button></div>'), say: () => `Drag the box into the other window: press ${key('key_drag')}, ${hint('the box')}, then press the letter of "wJump practice" and <kbd>Space</kbd>.`, more: 'Space drops it in the middle. Zoom in first with the keys of the grid for another place.',
+      watch: (on, ok) => { let from = false; on('mousedown', e => from = e.target.id === 'box'); on('mouseup', () => from && post('dropped')); on('practice', e => e.detail === 'dropped' && from && ok()); } },
+    { need: ['alt_tab'], ...withPractice('<p class="big">Hold Alt</p>'), say: () => `Go to "wJump practice" with <kbd>Alt+Tab</kbd>: keep <kbd>Alt</kbd> down and press its letter.`, more: 'Tab goes on in the list, and letting go of Alt goes to the chosen one.', watch: (on, ok) => on('blur', ok) },
+    { need: ['key_switch', 'other_desktop'], ...withPractice('<p class="big">Send it away</p>'), say: () => `Send "wJump practice" to desktop ${has.other_desktop} without going there: press ${has.switch ? key('switch') : key('key_switch')}, <kbd>${has.other_desktop}</kbd> and its letter. <kbd>Esc</kbd> closes the list.`, watch: (on, ok) => on('practice', e => e.detail === 'away' && ok()) },
+    { need: ['key_switch'], ...withPractice('<p class="big">Close the other one</p>'), say: () => `Close "wJump practice" from the list: press ${has.switch ? key('switch') : key('key_switch')}, then its letter with <kbd>Shift</kbd>. <kbd>Esc</kbd> closes the list.`, watch: (on, ok) => on('practice', e => e.detail === 'closed' && ok()) },
+    { need: ['key_on_top'], ...withPractice(watchWindow), say: () => `Keep this window above all others: ${key('key_on_top')}. Then press the same keys again, so it no longer stays there.`, watch: (on, ok) => { let was = false; on('placed', e => { if (e.detail[5]) was = true; else if (was) ok(); }); } },
+    { need: ['key_layouts'], scene: watchWindow, say: () => `Windows has layouts of its own: press ${key('key_layouts')}. Type the number on an empty layout, then the one of a place in it.`, more: 'Layouts that show apps move those windows as well, with one number. If Windows offers windows for the rest, Esc closes that.', watch: (on, ok) => { const from = where; on('placed', e => !e.detail[4] && [0, 1, 2, 3].some(i => !near(e.detail[i], from[i])) && ok()); } },
+  ] },
+  { id: 'notices', title: 'Notifications and the clock', about: 'Login codes, the last notifications, hidden icons', steps: [
+    { need: ['key_code', 'key_input'], say: () => `A notification with a code comes now. Copy the code: press ${key('key_code')}. Go to the field with ${key('key_input')} and press <kbd>Ctrl+V</kbd>.`, more: 'If the notification has gone already, the code is taken from the last ones.',
+      scene: '<label>Code<input></label>', watch: (on, ok, note) => { post('notify'); paste('482913')(on, ok, note); } },
+    { need: ['key_history'], say: () => `Open the last notifications with letters on them: press ${key('key_history')}. Type one, or close it with <kbd>Esc</kbd>.`, scene: '<p class="big" id="gone">Open the list</p>', watch: andBack },
+    { need: ['key_icons'], say: () => `Open the hidden icons next to the clock: press ${key('key_icons')}. Close them with <kbd>Esc</kbd>.`, more: 'If Windows hides none, skip this step.', scene: '<p class="big" id="gone">Open the icons</p>', watch: andBack },
   ] },
   { id: 'layer', title: 'CapsLock layer', about: 'Arrows without leaving the letters', need: 'layer:left', steps: [
     { need: ['layer:right'], say: () => `Move the cursor behind "one": hold <kbd>CapsLock</kbd> and press ${keys(has['layer:right'].slice(9))} three times.`, scene: '<textarea spellcheck="false">one two three four</textarea>', watch: caretMoves(t => t.selectionStart === 3 && t.selectionEnd === 3) },
@@ -268,6 +295,7 @@ function go() {
   if (s.after) control.signal.addEventListener('abort', s.after);
   // On the window, so that nothing in the scene looks clickable that isn't.
   const on = (type, run) => addEventListener(type, run, { capture: true, signal: control.signal });
+  s.before?.();
   s.watch(on, () => {
     if (control.signal.aborted) return;
     control.abort();
@@ -307,6 +335,7 @@ chrome.webview.addEventListener('message', ({ data }) => {
   if (kind === 'wrong') { wrong = true; say(`Not ${body}. Press the keys that are shown`, 'bad'); }
   if (kind === 'end') end(table(body));
   if (kind === 'placed') { const detail = body.split('\t').map(Number); dispatchEvent(new CustomEvent('placed', { detail })); where = detail; }
+  if (kind === 'practice') dispatchEvent(new CustomEvent('practice', { detail: body }));
   if (kind === 'bad') { $('problem').hidden = false; $('problem').textContent = body; if (view === 'training') say(body, 'bad'); }
 });
 post('home');

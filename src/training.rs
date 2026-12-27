@@ -105,6 +105,7 @@ pub fn way_to(c: &Config, setting: &str) -> Option<Vec<Step>> {
         Group::Main => None,
         Group::Windows => Some("key_windows"),
         Group::Desktops => Some("key_desktops"),
+        Group::Sound => Some("key_sound"),
     };
     steps.extend(opens.map(|o| Step::key(key_of(&c.keys, o))));
     steps.push(Step::key(key));
@@ -115,7 +116,7 @@ fn key_of(keys: &Keys, setting: &str) -> char {
     keys.iter().find(|(i, _)| i.setting == setting).map_or(' ', |(_, k)| k)
 }
 
-/// A name for the file, what is asked, and the keys that do it.
+/// A name for the file, what is asked, and the keys that do it. " then " is between keys that follow each other.
 type Fixed = &'static [(&'static str, &'static str, &'static str)];
 
 /// The hint that the questions are about has the first of the letters: "*" in the keys.
@@ -137,6 +138,20 @@ const HINTS_BY_NAME: Fixed = &[
     ("tab", "Change to double-click, right-click or drag", "tab"),
     ("read", "Read the text on the screen", "space"),
     ("help", "Show all keys", "shift+/"),
+];
+/// The first window of the list has the first of the letters here.
+const SWITCHER: Fixed = &[
+    ("go", "Go to the window *", "*"),
+    ("close", "Close the window *, the list stays", "shift+*"),
+    ("close_chosen", "Close the window that is chosen", "shift+enter shift+space"),
+    ("send", "Send the window * to desktop 2", "2 then *"),
+    ("find", "Search by name", "/"),
+];
+/// The grid for copying a part of the screen, and for dropping something in a window.
+const AREA: Fixed = &[
+    ("one", "Copy the text of this part", "enter"),
+    ("start", "Start here, and choose where it ends", "space"),
+    ("back", "Take the start back", "backspace"),
 ];
 const TEXT: Fixed = &[
     ("line", "Take the rest of the line", "enter"),
@@ -214,11 +229,12 @@ pub fn cards(c: &Config) -> Vec<Card> {
             add("Hotkeys", id.into(), ask, vec![Step::hotkey(k)]);
         }
     }
-    for (info, _) in c.keys.iter().filter(|(i, _)| !matches!(i.setting, "key_windows" | "key_desktops")) {
+    for (info, _) in c.keys.iter().filter(|(i, _)| !matches!(i.setting, "key_windows" | "key_desktops" | "key_sound")) {
         let topic = match info.group {
             Group::Main => "Leader key",
             Group::Windows => "Windows",
             Group::Desktops => "Desktops",
+            Group::Sound => "Music and volume",
         };
         if let Some(steps) = way_to(c, info.setting) {
             add(topic, info.setting.into(), info.label, steps);
@@ -233,17 +249,20 @@ pub fn cards(c: &Config) -> Vec<Card> {
     }
     let modes = [
         ("While hints show", "hints", if c.type_names { HINTS_BY_NAME } else { HINTS }),
+        ("List of windows", "list", SWITCHER),
         ("Choosing text", "text", TEXT),
         ("While scrolling", "scroll", SCROLL),
         ("Grid", "grid", GRID),
+        ("Copying a part of the screen", "area", AREA),
         ("Mouse mode", "mouse", MOUSE),
         ("Moving a window in steps", "steps", STEPS),
     ];
     let letter = c.letters.get(..1).unwrap_or("S");
     for (topic, name, mode) in modes {
         for (id, ask, keys) in mode {
-            let step = Step::fixed(&keys.replace('*', letter));
-            step.into_iter().for_each(|s| add(topic, format!("{name}_{id}"), &ask.replace('*', letter), vec![s]));
+            let keys = keys.replace('*', letter);
+            let steps: Option<Vec<_>> = keys.split(" then ").map(Step::fixed).collect();
+            steps.into_iter().for_each(|s| add(topic, format!("{name}_{id}"), &ask.replace('*', letter), s));
         }
     }
     if c.layer {
@@ -522,7 +541,7 @@ mod tests {
     use crate::grid::Grid;
     use crate::hints::HintMode;
     use crate::input::{Key, Mods, Press};
-    use crate::{adjust, grid, hints, mouse, scroll};
+    use crate::{adjust, grid, hints, mouse, scroll, switcher};
 
     fn config(text: &str) -> Config {
         let (c, problems) = Config::parse(text);
@@ -555,7 +574,7 @@ mod tests {
         assert_eq!(find("layer_left"), "CapsLock+H");
         assert_eq!(find("own_N"), "Ctrl+K Shift+N");
         for i in crate::commands::COMMANDS {
-            let opens = matches!(i.setting, "key_windows" | "key_desktops");
+            let opens = matches!(i.setting, "key_windows" | "key_desktops" | "key_sound");
             assert_eq!(all.iter().any(|c| c.id == i.setting), !opens, "{}", i.setting);
         }
         let ids: std::collections::HashSet<_> = all.iter().map(|c| &c.id).collect();
@@ -611,6 +630,29 @@ mod tests {
             ("down", Vertical(3)), ("up", Vertical(-3)), ("page_down", Vertical(12)), ("page_up", Vertical(-12)),
             ("top", Vertical(-200)), ("end", Vertical(200)), ("right", Horizontal(3)), ("left", Horizontal(-3)),
             ("next", Other(1)), ("second", Area(1)),
+        ]);
+        use switcher::Outcome as W;
+        let list = |p| {
+            let window = |id, letter| switcher::Window { id, letter: Some(letter), name: String::new(), closing: false };
+            switcher::Switcher::new(vec![window(2, 'A'), window(1, 'S')], switcher::Wanted::Go, (3, 0)).key(p)
+        };
+        let alone: Vec<_> = SWITCHER.iter().filter(|f| f.0 != "send").copied().collect();
+        check(alone.leak(), list, &[("go", W::Go(1)), ("close", W::Close(1)), ("close_chosen", W::Close(2)), ("find", W::Search)]);
+        let send = cards(&Config::default()).into_iter().find(|c| c.id == "list_send").map(|c| c.steps.len());
+        assert_eq!(send, Some(2), "the number, then the letter");
+        let whole = Rect::new(0, 0, 900, 900);
+        let area = |p: Press| {
+            let mut a = grid::Area::new(whole);
+            a.key(Press { key: Key::Space, ..p });
+            // Only the last card is about what comes after the start.
+            if p.key != Key::Backspace {
+                a = grid::Area::new(whole);
+            }
+            (a.key(p), a.start.is_some())
+        };
+        check(AREA, area, &[
+            ("one", (grid::Chosen::Done(whole), false)), ("start", (grid::Chosen::Redraw, true)),
+            ("back", (grid::Chosen::Redraw, false)),
         ]);
         use mouse::Outcome as M;
         check(MOUSE, mouse::key, &[

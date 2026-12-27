@@ -3,7 +3,7 @@
 
 use crate::action::{self, is_down, OURS};
 use crate::input::{Key, Mods, Press};
-use crate::layer_hook;
+use crate::{alt_tab, layer_hook};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -18,10 +18,15 @@ pub const MSG_CANCEL: u32 = WM_APP + 2;
 /// Capture is over and every swallowed key is released, so the hook can go.
 pub const MSG_UNHOOK: u32 = WM_APP + 3;
 
+/// Alt was let go of, after `with_alt`.
+pub const MSG_ALT_UP: u32 = WM_APP + 4;
+
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 /// Ctrl may still be held from the hotkey; it only counts once it was released.
 static CTRL_ARMED: AtomicBool = AtomicBool::new(false);
+/// Alt is held since Alt+Tab, so with Alt a key means the same as without.
+static WITH_ALT: AtomicBool = AtomicBool::new(false);
 /// Pressed while capturing. The app never saw them go down, so it must not see them go up either.
 static SWALLOWED: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 /// Down since before capturing. Windows saw them go down, so it must see them go up: otherwise it
@@ -59,8 +64,15 @@ impl Keyboard {
             SWALLOWED.iter().for_each(|k| k.store(false, Relaxed));
             self.hook = Some(unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0)? });
         }
+        WITH_ALT.store(false, Relaxed);
         CAPTURING.store(true, Relaxed);
         Ok(())
+    }
+
+    /// Alt is held and does not count, until it is let go of. False if that has happened already.
+    pub fn with_alt(&self) -> bool {
+        WITH_ALT.store(true, Relaxed);
+        is_down(VK_MENU)
     }
 
     /// Stops capturing. The hook stays until held keys are up, so they don't leak into the app.
@@ -116,7 +128,8 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         // After the hints, keys we send are for the app, also while the user still holds the same key.
         // While hints show they are for the hints: Esc and arrows of the CapsLock layer.
         let ours = kb.dwExtraInfo == OURS;
-        let for_app = ours && !CAPTURING.load(Relaxed);
+        // With Win they are for Windows. They can come here later than they were sent.
+        let for_app = ours && (!CAPTURING.load(Relaxed) || is_down(VK_LWIN));
         if !for_app && !layer_hook::claims(kb) {
             if !ours && matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT) {
                 SHIFT[(vk == VK_RSHIFT) as usize].store(!up, Relaxed);
@@ -131,10 +144,20 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 }
 
 fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, shift: bool, was_down: bool, time: u32) -> bool {
+    // Volume and music work at any time, whether pressed or sent by us.
+    if (VK_VOLUME_MUTE.0..=VK_MEDIA_PLAY_PAUSE.0).contains(&vk.0) {
+        return false;
+    }
     match vk {
         VK_CONTROL | VK_LCONTROL | VK_RCONTROL => {
             if up {
                 CTRL_ARMED.store(true, Relaxed);
+            }
+            return false;
+        }
+        VK_MENU | VK_LMENU | VK_RMENU if up && WITH_ALT.swap(false, Relaxed) => {
+            if CAPTURING.load(Relaxed) {
+                post(MSG_ALT_UP, 0, 0);
             }
             return false;
         }
@@ -148,6 +171,9 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, shift: bool, was_down: bool, ti
     if up {
         held.store(false, Relaxed);
         let ours = slot.swap(false, Relaxed);
+        if ours && vk == VK_TAB {
+            alt_tab::let_go();
+        }
         if ours && !CAPTURING.load(Relaxed) && !any_swallowed() {
             post(MSG_UNHOOK, 0, 0);
         }
@@ -167,7 +193,7 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, shift: bool, was_down: bool, ti
     }
     // AltGr is how some layouts type letters. Windows reports it as Ctrl with the right Alt.
     let altgr = is_down(VK_RMENU) && is_down(VK_CONTROL);
-    if (alt && !altgr) || win {
+    if (alt && !altgr && !WITH_ALT.load(Relaxed)) || win {
         post(MSG_CANCEL, 0, 0);
         return false;
     }

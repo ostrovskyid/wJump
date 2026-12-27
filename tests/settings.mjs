@@ -119,9 +119,19 @@ try {
   check('a hotkey without Ctrl, Alt or Win is refused', (await status()).startsWith('Add Ctrl'));
   await press('KeyJ', 'J', 74, 1 | 2);
   check('a hotkey can be recorded', await js(`keys.hotkey`) === 'ctrl+alt+j', await js('keys.hotkey'));
-  await js(`[...document.querySelectorAll('#themes button')].find(b => b.textContent === 'Dark').click()`);
+  const pickTheme = name => js(`[...document.querySelectorAll('#themes button')].find(b => b.textContent === '${name}').click()`);
+  await pickTheme('Nord');
+  check('a theme sets borders and shadows too, and is marked', await js(`document.getElementById('hint_shadow').checked && document.getElementById('hint_border').value === '0' && all('#themes [aria-pressed=true]').map(b => b.textContent).join() === 'Nord'`));
+  await pickTheme('Dark');
+  check('text can be read in all themes', await js(`(() => {
+    const light = c => [1, 3, 5].map(i => parseInt(c.substr(i, 2), 16) / 255).map(x => x < 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4).reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0);
+    const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+    return Object.entries(themes).filter(([, t]) => t.slice(0, 4).some(c => contrast(c, t[4]) < 4.5) || contrast(t[8], t[7]) < 4.5 || contrast(t[8], t[9]) < 4.5 || contrast(t[6], t[7]) < 4.5 || contrast(t[6], t[9]) < 3).map(t => t[0]).join();
+  })()`) === '');
+  await set('hint_padding', 6); await set('outline_width', 3); await set('hint_lowercase', true);
+  check('the preview shows small letters', await js(`document.querySelector('#hint-preview b').textContent`) === 'a');
   await set('hint_place', 'center'); await set('bar_place', 'top'); await set('hint_font', 'Verdana'); await set('bar_opacity', 80);
-  check('the preview follows the form', await js(`(() => { const b = document.querySelector('#hint-preview b'), bar = document.getElementById('bar-preview'); return b.style.fontFamily.includes('Verdana') && b.style.top === '50%' && bar.style.opacity === '0.8' && bar.firstElementChild.className === 'query' })()`));
+  check('the preview follows the form', await js(`(() => { const b = document.querySelector('#hint-preview b'), bar = document.getElementById('bar-preview'); return b.style.fontFamily.includes('Verdana') && b.style.top === '50%' && bar.style.background.includes('80%') && bar.firstElementChild.className === 'query' })()`));
   await set('hint_place', 'beside');
   check('the preview shows a hint beside its item', await js(`(() => { const b = document.querySelector('#hint-preview b'); return b.getBoundingClientRect().right <= b.parentNode.getBoundingClientRect().left })()`));
   await set('hint_place', 'above');
@@ -134,7 +144,7 @@ try {
   await js(`document.getElementById('save').click()`);
   check('Save says so', await until(async () => await status() === 'Saved'), await status());
   const text = readFileSync(config, 'utf8');
-  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'layer = false', 'layer_keys = h=left x=ctrl+w', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL', 'bar_color = #1a1d27', 'hint_corners = 4', 'hint_place = center', 'select_by = letters', 'bar_place = top', 'hint_font = Verdana', 'bar_opacity = 80', 'leader = ctrl+space', "switch_hotkey = ctrl+'", 'key_hints = z', 'key_repeat = .', 'key_center = c', 'key_take_left = H', 'key_snap_left = H', 'off_in = game, mstsc', '[chrome]'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
+  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'layer = false', 'layer_keys = h=left x=ctrl+w', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL', 'bar_color = #1a1d27', 'hint_corners = 4', 'hint_padding = 6', 'hint_lowercase = true', 'hint_shadow = false', 'outline_width = 3', 'bar_border_color = #3a4670', 'bar_spacing = 12', 'bar_key_caps = false', 'hint_place = center', 'select_by = letters', 'bar_place = top', 'hint_font = Verdana', 'bar_opacity = 80', 'leader = ctrl+space', "switch_hotkey = ctrl+'", 'key_hints = z', 'key_repeat = .', 'key_center = c', 'key_take_left = H', 'key_snap_left = H', 'off_in = game, mstsc', '[chrome]'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
   check('app rules stay apart from the general settings', await js(`document.getElementById('apps').value`) === '[chrome]\nfont_size = 16' && await js(`document.getElementById('font_size').value`) === '20', await js(`document.getElementById('apps').value`));
   check('the running app takes them over', await until(() => loads() > before));
 

@@ -139,6 +139,16 @@ pub enum Find {
     Opened,
     /// The notifications in the corner of the screen, whatever window is active.
     Notifications,
+    /// The login code in one of them, as the name of an element.
+    Code,
+    /// Windows' list of the last notifications, which has to be open.
+    History,
+    /// The login code in one of those.
+    OldCode,
+    /// The icons that the taskbar hides, whose list this opens.
+    HiddenIcons,
+    /// All text in this part of the screen, as the name of one element.
+    Area(Rect),
 }
 
 /// Makes items shorter that have others in their middle, so that a click there reaches the item itself.
@@ -172,13 +182,15 @@ pub enum Action {
     Copy,
     /// Choose a key that is always its hint.
     GiveKey,
+    /// Drag it to a place in another window, which is chosen next.
+    Carry,
 }
 
 impl Action {
     /// Ctrl or Shift on the last key overrides the chosen action.
     pub fn with(self, mods: Mods) -> Action {
         match self {
-            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy | Action::GiveKey => self,
+            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy | Action::GiveKey | Action::Carry => self,
             _ if mods.ctrl => Action::DoubleClick,
             _ if mods.shift => Action::RightClick,
             _ => self,

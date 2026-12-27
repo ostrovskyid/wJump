@@ -29,6 +29,12 @@ $button = [Windows.Forms.Button]@{ Text = 'Alpha'; Left = 20; Top = 80; Width = 
 $button.add_Click({ Note 'click:Alpha' })
 $button.add_MouseEnter({ Note 'hover:Alpha' })
 $button.add_MouseUp({ if ($_.Button -eq 'Middle') { Note 'middle:Alpha' } })
+# A real drag, as from a file manager. It can be dropped on any of these windows.
+$parcel = [Windows.Forms.Button]@{ Text = 'Parcel'; Left = 160; Top = 80; Width = 100; Height = 30 }
+$parcel.add_MouseDown({ [void]$parcel.DoDragDrop('parcel', 'Copy') })
+$form.AllowDrop = $true
+$form.add_DragEnter({ $_.Effect = 'Copy' })
+$form.add_DragDrop({ Note "dropped:$($_.Data.GetData('Text'))" })
 $notes = [Windows.Forms.TextBox]@{ Left = 240; Top = 130; Width = 150; Height = 100; Multiline = $true; ScrollBars = 'Vertical'; ReadOnly = $true; TabStop = $false; Text = (1..60 -join "`r`n") }
 $notes.add_MouseWheel({ Note "notes:$([Math]::Sign($_.Delta))" })
 $context = [Windows.Forms.ContextMenuStrip]::new()
@@ -62,7 +68,7 @@ if ($Painted) {
     $form.FormBorderStyle = 'None'
 } else {
     $form.MainMenuStrip = $menu
-    $form.Controls.AddRange(@($text, $button, $list, $menu) + $(if ($TwoAreas) { $notes }))
+    $form.Controls.AddRange(@($text, $button, $parcel, $list, $menu) + $(if ($TwoAreas) { $notes }))
 }
 $form.add_Load({
     if ($Empty -or $Painted -or $Words -or $Page) { return }

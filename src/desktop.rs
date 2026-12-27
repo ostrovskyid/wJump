@@ -57,8 +57,30 @@ fn cloak_of(hwnd: HWND) -> u32 {
     cloaked
 }
 
+/// True on another virtual desktop, among others.
+pub fn is_cloaked(hwnd: HWND) -> bool {
+    cloak_of(hwnd) != 0
+}
+
 /// The windows of notifications that are showing. `EnumWindows` leaves them out.
 pub fn notifications() -> Vec<HWND> {
+    let mut found = notification_windows();
+    found.retain(|&h| !is_history(h));
+    found
+}
+
+/// Windows' list of the last notifications, if it is open.
+pub fn history() -> Option<HWND> {
+    notification_windows().into_iter().find(|&h| is_history(h))
+}
+
+/// It takes the whole height of the screen, single ones are small.
+fn is_history(hwnd: HWND) -> bool {
+    let tall = |r: Rect| screen_of(hwnd).is_ok_and(|s| r.height() > s.height() * 3 / 4);
+    window_rect(hwnd).is_ok_and(tall)
+}
+
+fn notification_windows() -> Vec<HWND> {
     let mut found = vec![];
     let mut last = None;
     while let Ok(hwnd) = unsafe { FindWindowExW(None, last, w!("Windows.UI.Core.CoreWindow"), None) } {
@@ -70,6 +92,33 @@ pub fn notifications() -> Vec<HWND> {
         }
     }
     found
+}
+
+/// The list of icons that the taskbar hides, if it is open.
+pub fn hidden_icons() -> Option<HWND> {
+    let list = unsafe { FindWindowExW(None, None, w!("TopLevelWindowForOverflowXamlIsland"), None) };
+    list.ok().filter(|&h| unsafe { IsWindowVisible(h) }.as_bool() && cloak_of(h) == 0)
+}
+
+pub fn main_taskbar() -> Result<HWND> {
+    unsafe { FindWindowExW(None, None, w!("Shell_TrayWnd"), None) }
+}
+
+/// Asks a window to close, as its X button does. It may ask its user something first. Returns why it can't.
+pub fn close(hwnd: HWND) -> Result<Option<&'static str>> {
+    if unsafe { IsHungAppWindow(hwnd) }.as_bool() {
+        return Ok(Some("This window is not responding"));
+    }
+    if is_out_of_reach(hwnd) {
+        return Ok(Some("This app runs as administrator. Start wJump the same way"));
+    }
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? };
+    Ok(None)
+}
+
+/// False once a window was closed, or hidden as some apps do instead.
+pub fn is_shown(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd) }.as_bool()
 }
 
 fn on_screen() -> Vec<HWND> {
@@ -230,6 +279,10 @@ pub fn active() -> HWND {
     }
 }
 
+pub fn is_minimized(hwnd: HWND) -> bool {
+    unsafe { IsIconic(hwnd) }.as_bool()
+}
+
 /// Brings a window to the front. No keys may be captured any more.
 pub fn focus(hwnd: HWND) -> Result<()> {
     unsafe {
@@ -287,7 +340,11 @@ fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
             }
             Command::Maximize => _ = ShowWindowAsync(target, SW_MAXIMIZE),
             Command::Minimize => _ = ShowWindowAsync(target, SW_MINIMIZE),
-            Command::Close => PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0))?,
+            Command::Close => return close(target),
+            Command::OnTop => return keep_on_top(target),
+            // It would not open, or do nothing.
+            Command::SnapLayouts if !is_resizable(target) => return Ok(Some("This window has a fixed size")),
+            Command::SnapLayouts => return crate::action::with_win(windows::Win32::UI::Input::KeyboardAndMouse::VK_Z).map(|_| None),
             _ => return arrange_window(target, command, is_resizable(target)),
         }
     }
@@ -383,6 +440,53 @@ pub fn adjust(hwnd: HWND, change: Change) -> Result<()> {
         let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | keep;
         SetWindowPos(hwnd, None, to.left, to.top, to.width(), to.height(), flags)
     }
+}
+
+/// Keeps a window above all others, or no longer. Returns what to tell the user.
+fn keep_on_top(hwnd: HWND) -> Result<Option<&'static str>> {
+    let on = !is_kept_on_top(hwnd);
+    let place = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { SetWindowPos(hwnd, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)? };
+    Ok(Some(if on { "This window stays on top now" } else { "This window no longer stays on top" }))
+}
+
+pub fn is_kept_on_top(hwnd: HWND) -> bool {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
+}
+
+/// Puts two windows side by side on the screen of the first one, which keeps the focus.
+/// Returns why it can't.
+pub fn side_by_side(left: HWND, right: HWND) -> Result<Option<&'static str>> {
+    if is_shell(left) {
+        return Ok(Some("No window is active"));
+    }
+    if is_out_of_reach(right) {
+        return Ok(Some("That app runs as administrator. Start wJump the same way"));
+    }
+    if [left, right].iter().any(|&h| unsafe { IsHungAppWindow(h) }.as_bool()) {
+        return Ok(Some("That window is not responding"));
+    }
+    if !is_resizable(left) || !is_resizable(right) {
+        return Ok(Some("One of the windows has a fixed size"));
+    }
+    let screen = screen_of(left)?;
+    for (hwnd, command) in [(right, Command::SnapRight), (left, Command::SnapLeft)] {
+        let Some(part) = arrange::part(command, screen) else { continue };
+        unsafe {
+            for _ in 0..2 {
+                // One that was maximized before it was minimized gets maximized first.
+                if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, if hwnd == left { SW_RESTORE } else { SW_SHOWNOACTIVATE });
+                }
+            }
+            // An app may change its size when it arrives on a screen with another scaling, so say it twice.
+            for _ in 0..if screen_of(hwnd)? == screen { 1 } else { 2 } {
+                let to = arrange::with_border(part, window_rect(hwnd)?, visible_rect(hwnd)?);
+                SetWindowPos(hwnd, Some(HWND_TOP), to.left, to.top, to.width(), to.height(), SWP_NOACTIVATE)?;
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Puts a window somewhere else on the screens.

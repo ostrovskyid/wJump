@@ -83,10 +83,12 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 #bar-stage{display:grid;min-height:0}
 #bar-preview{overflow:hidden;padding:4px;border:1px solid;justify-self:center}
 #bar-preview p{margin:0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#bar-preview kbd{all:unset;display:inline-block;margin-right:8px;min-width:1.4em;line-height:1.4;text-align:center}
 #themes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 #themes button{height:auto;padding:10px;display:grid;gap:8px;text-align:left}
 #themes i{display:flex;gap:4px;padding:8px;border:1px solid var(--line)}
-#themes i span{width:16px;height:16px;border:1px solid}
+#themes i span{width:16px;height:16px;box-sizing:border-box}
+#themes [aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 #board{display:grid;grid-template-columns:repeat(60,minmax(0,1fr));gap:4px}
 #board button,#board div{height:46px;padding:3px 1px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;line-height:1.15;color:var(--dim);border-radius:5px;overflow:hidden}
 #board div{border:1px dashed var(--line)}
@@ -116,6 +118,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 <section class="group"><h2>Start something</h2><div class="card">
   <div class="row"><div class="label" id="l-hotkey">Show hints<small>Letters appear on everything you can click</small></div><button class="key" data-key="hotkey" aria-labelledby="l-hotkey"></button></div>
   <div class="row"><div class="label" id="l-switch_hotkey">Switch windows<small>Press it twice for the previous window</small></div><button class="quiet" data-off="switch_hotkey">Turn off</button><button class="key" data-key="switch_hotkey" aria-labelledby="l-switch_hotkey"></button></div>
+  <div class="row"><label for="alt_tab">Alt+Tab opens this list<small>Instead of the one of Windows, which can't have letters. Hold Alt and type a letter, or let go to switch</small></label><input type="checkbox" id="alt_tab"></div>
   <div class="row"><div class="label" id="l-leader">Leader key<small>Press it, then a key from the Leader keys page</small></div><button class="quiet" data-off="leader">Turn off</button><button class="key" data-key="leader" aria-labelledby="l-leader"></button></div>
   <div class="row"><div class="label" id="l-scroll_hotkey">Scroll with the keyboard</div><button class="quiet" data-off="scroll_hotkey">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll_hotkey"></button></div>
 </div></section>
@@ -140,17 +143,23 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 </div></section>
 <section class="group"><h2>Desktops</h2><p class="path" id="path-desktop"></p><div class="card" id="desktop-keys">
 </div></section>
+<section class="group"><h2>Music and volume</h2><p class="path" id="path-sound"></p><div class="card" id="sound-keys">
+</div></section>
 </article>
 <article class="page" id="page-look" data-title="Look" hidden><h1>Look</h1><p class="lead">Start from a theme, then change what you like. The preview shows it right away.</p>
-<div class="stage" aria-hidden="true"><div id="hint-preview"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div><div id="bar-stage"><div id="bar-preview"><p>Settings</p><p class="selected">Save as</p><p>Send</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div></div>
-<section class="group"><h2>Theme</h2><div id="themes" class="row bare" data-words="theme classic dark light contrast colors"></div></section>
+<div class="stage" aria-hidden="true"><div id="hint-preview"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div><div id="bar-stage"><div id="bar-preview"><p><kbd>s</kbd>Settings</p><p class="selected"><kbd>a</kbd>Save as</p><p><kbd>d</kbd>Send</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div></div>
+<section class="group"><h2>Theme</h2><div id="themes" class="row bare" data-words="theme color scheme modern"></div></section>
 <section class="group"><h2>Hints</h2><div class="card">
   <div class="row"><label for="hint_place">Position<small>Above and beside keep the text of an item readable. In crowded places hints move and get smaller</small></label><select id="hint_place"><option value="top-left">Top left</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="center">Center</option><option value="above">Above</option><option value="beside">Beside, where there is room</option></select></div>
   <div class="row"><label for="hint_font">Font</label><input type="text" class="font" id="hint_font" list="fonts" maxlength="31" spellcheck="false" autocomplete="off"></div>
   <div class="row"><label for="font_size">Size</label><input type="number" id="font_size" min="8" max="32"></div>
   <div class="row"><label for="hint_bold">Bold</label><input type="checkbox" id="hint_bold"></div>
+  <div class="row"><label for="hint_lowercase">Small letters</label><input type="checkbox" id="hint_lowercase"></div>
+  <div class="row"><label for="hint_padding">Space around the letters</label><input type="range" id="hint_padding" min="1" max="10"><output data-for="hint_padding" data-unit=""></output></div>
   <div class="row"><label for="hint_corners">Round corners</label><input type="range" id="hint_corners" min="0" max="12"><output data-for="hint_corners" data-unit=""></output></div>
-  <div class="row"><label for="hint_opacity">Opacity</label><input type="range" id="hint_opacity" min="30" max="100"><output data-for="hint_opacity" data-unit="%"></output></div>
+  <div class="row"><label for="hint_border">Border</label><input type="range" id="hint_border" min="0" max="3"><output data-for="hint_border" data-unit=""></output></div>
+  <div class="row"><label for="hint_shadow">Shadow</label><input type="checkbox" id="hint_shadow"></div>
+  <div class="row"><label for="hint_opacity">Opacity<small>Only of the background, the text stays solid</small></label><input type="range" id="hint_opacity" min="30" max="100"><output data-for="hint_opacity" data-unit="%"></output></div>
   <div class="row"><div class="label">Colors</div><div class="colors"><label><input type="color" id="click_color">Click</label><label><input type="color" id="double_color">Double</label><label><input type="color" id="right_color">Right</label><label><input type="color" id="drag_color">Drag</label><label><input type="color" id="text_color">Text</label><label><input type="color" id="border_color">Border</label></div></div>
 </div></section>
 <section class="group"><h2>Search bar</h2><div class="card">
@@ -159,9 +168,18 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><label for="bar_rows">Results shown</label><input type="number" id="bar_rows" min="1" max="20"></div>
   <div class="row"><label for="bar_font">Font</label><input type="text" class="font" id="bar_font" list="fonts" maxlength="31" spellcheck="false" autocomplete="off"></div>
   <div class="row"><label for="bar_font_size">Size</label><input type="number" id="bar_font_size" min="10" max="32"></div>
+  <div class="row"><label for="bar_spacing">Space between lines</label><input type="range" id="bar_spacing" min="4" max="24"><output data-for="bar_spacing" data-unit=""></output></div>
   <div class="row"><label for="bar_corners">Round corners</label><input type="range" id="bar_corners" min="0" max="20"><output data-for="bar_corners" data-unit=""></output></div>
-  <div class="row"><label for="bar_opacity">Opacity</label><input type="range" id="bar_opacity" min="30" max="100"><output data-for="bar_opacity" data-unit="%"></output></div>
-  <div class="row"><div class="label">Colors</div><div class="colors"><label><input type="color" id="bar_color">Background</label><label><input type="color" id="bar_text_color">Text</label><label><input type="color" id="bar_selected_color">Selected</label><label><input type="color" id="outline_color">Match outline</label></div></div>
+  <div class="row"><label for="bar_border">Border</label><input type="range" id="bar_border" min="0" max="3"><output data-for="bar_border" data-unit=""></output></div>
+  <div class="row"><label for="bar_shadow">Shadow</label><input type="checkbox" id="bar_shadow"></div>
+  <div class="row"><label for="bar_key_caps">Keys as key caps<small>In the lists that show which key does what</small></label><input type="checkbox" id="bar_key_caps"></div>
+  <div class="row"><label for="bar_opacity">Opacity<small>Only of the background, the text stays solid</small></label><input type="range" id="bar_opacity" min="30" max="100"><output data-for="bar_opacity" data-unit="%"></output></div>
+  <div class="row"><div class="label">Colors</div><div class="colors"><label><input type="color" id="bar_color">Background</label><label><input type="color" id="bar_text_color">Text</label><label><input type="color" id="bar_selected_color">Selected</label><label><input type="color" id="bar_border_color">Border</label></div></div>
+</div></section>
+<section class="group"><h2>Outlines</h2><div class="card">
+  <div class="row"><label for="outline_width">Thickness<small>The chosen item gets a thicker one</small></label><input type="range" id="outline_width" min="1" max="4"><output data-for="outline_width" data-unit=""></output></div>
+  <div class="row"><label for="outline_corners">Round corners</label><input type="range" id="outline_corners" min="0" max="12"><output data-for="outline_corners" data-unit=""></output></div>
+  <div class="row"><div class="label">Color<small>Also for the keys in lists</small></div><div class="colors"><label><input type="color" id="outline_color">Outline</label></div></div>
 </div></section>
 </article>
 <article class="page" id="page-layer" data-title="CapsLock layer" hidden><h1>CapsLock layer</h1><p class="lead">Hold CapsLock to give other keys a second meaning. Tap it for Esc. Insert + CapsLock is the usual CapsLock.</p>
@@ -214,13 +232,14 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 const $ = id => document.getElementById(id), all = (what, from = document) => [...from.querySelectorAll(what)];
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_place','outline_color','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
+const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','switch_hotkey','alt_tab','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_padding','hint_border','hint_shadow','hint_lowercase','hint_place','outline_color','outline_width','outline_corners','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','bar_border','bar_border_color','bar_spacing','bar_shadow','bar_key_caps','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
 const keys = {};
 // The same list as in commands.rs. A capital means with Shift.
 const commands = {
-  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_link','Copy the address of a link'],['key_notifications','Click in a notification'],['key_select','Select and copy text'],['key_google','Select text and Google it'],['key_replace','Select text to replace it'],['key_cursor','Put the cursor at a word'],['key_hover','Move the mouse to an item'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_grid','Click anywhere with a grid'],['key_layout','Fix text typed in the wrong layout'],['key_back','Go back to the last window or field'],['key_give','Give an item a key of its own'],['key_windows','Windows'],['key_desktops','Desktops'],['key_jump','Go to a marked window']],
-  'window-keys': [['key_focus_left','Window on the left'],['key_focus_down','Window below'],['key_focus_up','Window above'],['key_focus_right','Window on the right'],['key_snap_left','Left half'],['key_snap_right','Right half'],['key_top_left','Top left quarter'],['key_top_right','Top right quarter'],['key_bottom_left','Bottom left quarter'],['key_bottom_right','Bottom right quarter'],['key_left_third','Left third'],['key_middle_third','Middle third'],['key_right_third','Right third'],['key_center','Center'],['key_next_screen','To the other screen'],['key_adjust','Move and resize in steps'],['key_maximize','Maximize or restore'],['key_minimize','Minimize'],['key_close','Close'],['key_mark','Mark with a letter'],['key_save_windows','Save where all windows are'],['key_put_windows','Put all windows back as saved']],
+  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_link','Copy the address of a link'],['key_notifications','Click in a notification'],['key_code','Copy the login code in a notification'],['key_history','Click in the list of last notifications'],['key_icons','Click a hidden icon next to the clock'],['key_select','Select and copy text'],['key_area','Copy text from a part of the screen'],['key_google','Select text and Google it'],['key_replace','Select text to replace it'],['key_cursor','Put the cursor at a word'],['key_hover','Move the mouse to an item'],['key_drag','Drag an item to another window'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_grid','Click anywhere with a grid'],['key_layout','Fix text typed in the wrong layout'],['key_back','Go back to the last window or field'],['key_give','Give an item a key of its own'],['key_windows','Windows'],['key_desktops','Desktops'],['key_sound','Music and volume'],['key_jump','Go to a marked window']],
+  'window-keys': [['key_focus_left','Window on the left'],['key_focus_down','Window below'],['key_focus_up','Window above'],['key_focus_right','Window on the right'],['key_snap_left','Left half'],['key_snap_right','Right half'],['key_top_left','Top left quarter'],['key_top_right','Top right quarter'],['key_bottom_left','Bottom left quarter'],['key_bottom_right','Bottom right quarter'],['key_left_third','Left third'],['key_middle_third','Middle third'],['key_right_third','Right third'],['key_center','Center'],['key_beside','Put another window beside this one'],['key_layouts','Choose one of Windows\' layouts'],['key_next_screen','To the other screen'],['key_adjust','Move and resize in steps'],['key_maximize','Maximize or restore'],['key_minimize','Minimize'],['key_on_top','Keep the window on top, or no longer'],['key_close','Close'],['key_mark','Mark with a letter'],['key_save_windows','Save where all windows are'],['key_put_windows','Put all windows back as saved']],
   'desktop-keys': [['key_desktop_left','Desktop on the left'],['key_desktop_right','Desktop on the right'],['key_take_left','Take the window to the left'],['key_take_right','Take the window to the right'],['key_add_desktop','New desktop'],['key_close_desktop','Close this desktop']],
+  'sound-keys': [['key_volume_down','Quieter'],['key_volume_up','Louder'],['key_previous_track','Previous track'],['key_next_track','Next track'],['key_play','Play or pause'],['key_mute','Sound off or on']],
 };
 // A field for one key, which is pressed instead of typed.
 function keyInput(props, allowed, why) {
@@ -280,26 +299,31 @@ const family = id => `"${$(id).value.replace(/["\\]/g, '')}", sans-serif`;
 const pageLetters = () => [...new Set($('letters').value.toUpperCase().replace(/[^A-Z]/g, '') + 'SADFJKLEW')];
 function preview() {
   const letters = $('letters').value.toUpperCase(), v = id => $(id).value;
+  const clear = (color, opacity) => `color-mix(in srgb, ${color} ${v(opacity)}%, transparent)`;
   document.querySelectorAll('#hint-preview b').forEach((b, i) => {
     const at = v('hint_place'), out = at === 'above' || at === 'beside', [y, x] = at === 'center' || out ? ['', ''] : at.split('-');
     Object.assign(b.style, {
-      background: v(b.dataset.c), color: v('text_color'), borderColor: v('border_color'), opacity: v('hint_opacity') / 100,
+      background: clear(v(b.dataset.c), 'hint_opacity'), color: v('text_color'), border: `${v('hint_border')}px solid ${v('border_color')}`, boxShadow: $('hint_shadow').checked ? '0 1px 4px #0006' : 'none',
       font: `${$('hint_bold').checked ? 700 : 400} ${size('font_size', 8, 32, 13)} ${family('hint_font')}`,
-      borderRadius: v('hint_corners') + 'px', padding: `0 ${3 + v('hint_corners') / 4}px`,
+      borderRadius: v('hint_corners') + 'px', padding: `${v('hint_padding') / 3}px ${+v('hint_padding') + v('hint_corners') / 4}px`,
       top: y === 'top' ? '-1px' : y ? 'auto' : '50%', bottom: y === 'bottom' ? '-1px' : 'auto',
       left: x === 'left' ? '-1px' : x ? 'auto' : '50%', right: x === 'right' ? '-1px' : 'auto',
       transform: { above: 'translate(-50%,-100%)', beside: 'translate(calc(-100% - 2px),-50%)' }[at] ?? (y ? '' : 'translate(-50%,-50%)'),
       ...(at === 'beside' && { left: '0' }), ...(at === 'above' && { top: '-1px' }),
     });
-    b.textContent = letters[i] ?? '?';
+    const label = letters[i] ?? '?'; b.textContent = $('hint_lowercase').checked ? label.toLowerCase() : label;
+    Object.assign(b.parentNode.style, i ? {} : { outline: `${v('outline_width')}px solid ${v('outline_color')}`, borderRadius: v('outline_corners') + 'px' });
   });
   const bar = $('bar-preview'), query = bar.querySelector('.query'), corners = v('bar_corners');
   Object.assign(bar.style, {
-    width: `min(100%, ${size('bar_width', 250, 1200, 460)})`, background: v('bar_color'), color: v('bar_text_color'), borderColor: v('bar_selected_color'),
-    borderRadius: corners + 'px', opacity: v('bar_opacity') / 100, fontFamily: family('bar_font'), fontSize: size('bar_font_size', 10, 32, 14),
-    lineHeight: `calc(${size('bar_font_size', 10, 32, 14)} + 12px)`,
+    width: `min(100%, ${size('bar_width', 250, 1200, 460)})`, background: clear(v('bar_color'), 'bar_opacity'), color: v('bar_text_color'), border: `${v('bar_border')}px solid ${v('bar_border_color')}`, boxShadow: $('bar_shadow').checked ? '0 5px 15px #0006' : 'none',
+    borderRadius: corners + 'px', fontFamily: family('bar_font'), fontSize: size('bar_font_size', 10, 32, 14),
+    lineHeight: `calc(${size('bar_font_size', 10, 32, 14)} + ${v('bar_spacing')}px)`,
   });
   Object.assign(bar.querySelector('.selected').style, { background: v('bar_selected_color'), borderRadius: Math.max(0, corners - 4) + 'px' });
+  for (const b of $('themes').children) b.setAttribute('aria-pressed', b.isChosen());
+  const caps = $('bar_key_caps').checked;
+  for (const k of all('kbd', bar)) Object.assign(k.style, { color: v('outline_color'), background: caps ? `color-mix(in srgb, ${v('bar_text_color')} 13%, transparent)` : 'none', borderRadius: Math.min(5, corners) + 'px' });
   if (v('bar_place') === 'bottom') bar.append(query); else bar.prepend(query);
   bar.style.alignSelf = { top: 'start', bottom: 'end' }[v('bar_place')] ?? 'center';
   // The pages have hints too, in the same look.
@@ -332,7 +356,7 @@ function checkKeys() {
   }
   const cap = k => make('kbd', { textContent: k }), leader = keys.leader === 'none' ? null : pretty(keys.leader);
   const path = (id, ...then) => $(id).replaceChildren(...(leader ? ['Press ', cap(leader), ...then.flatMap(k => [', then ', cap(title(value(k)))]), ', then one of these'] : ['Works once a leader key is set on the Shortcuts page']));
-  path('path-main'); path('path-window', 'key_windows'); path('path-desktop', 'key_desktops');
+  path('path-main'); path('path-window', 'key_windows'); path('path-desktop', 'key_desktops'); path('path-sound', 'key_sound');
 }
 function refresh() {
   for (const b of all('.key')) if (b !== recording) b.textContent = pretty(keys[b.dataset.key]);
@@ -371,19 +395,31 @@ function fill(config) {
   $('sequences').replaceChildren();
   for (const [, line] of general.matchAll(/^sequence\s*=(.*)$/gm)) addSequence(line);
 }
-// click, double, right, drag, hint text, border, match outline, bar, bar text, selected, hint corners, bar corners
+// Colors: click, double, right, drag, hint text, hint border, outline and keys, bar, bar text, selected, bar border.
+// Then round corners of hints, bar and outlines, borders of hints and bar, modern (shadows and key caps) and the opacity of the bar.
+const flat = [4, 10, 4, 0, 1, true, 100], plainShape = [0, 0, 0, 1, 1, false, 100], soft = [4, 8, 0, 1, 1, false, 100];
 const themes = {
-  Classic: ['#ffdd57','#86efac','#93c5fd','#fdba74','#141414','#463c14','#ffdd57','#1e2230','#e8ecf8','#3b4a78',0,0],
-  Dark: ['#2b3350','#1f5138','#1d4a75','#6b3a17','#f4f6fc','#7c8bb5','#8fa8ff','#1a1d27','#eef1fa','#3a4670',4,8],
-  Light: ['#ffffff','#d9f7e4','#dcebff','#ffe8d1','#1b1f2a','#6b7488','#2f5fd0','#ffffff','#1b1f2a','#d5e1ff',4,8],
-  Contrast: ['#ffff00','#00ff66','#66e0ff','#ffb000','#000000','#000000','#ffff00','#000000','#ffffff','#0040c0',0,0],
+  Classic: ['#ffdd57','#86efac','#93c5fd','#fdba74','#141414','#463c14','#ffdd57','#1e2230','#e8ecf8','#3b4a78','#3b4a78', plainShape],
+  Dark: ['#2b3350','#1f5138','#1d4a75','#6b3a17','#f4f6fc','#7c8bb5','#8fa8ff','#1a1d27','#eef1fa','#3a4670','#3a4670', soft],
+  Light: ['#ffffff','#d9f7e4','#dcebff','#ffe8d1','#1b1f2a','#6b7488','#2f5fd0','#ffffff','#1b1f2a','#d5e1ff','#d5e1ff', soft],
+  Contrast: ['#ffff00','#00ff66','#66e0ff','#ffb000','#000000','#000000','#ffff00','#000000','#ffffff','#0040c0','#0040c0', plainShape],
+  Glass: ['#8b7cff','#4ade80','#60a5fa','#fbbf24','#101014','#2a2838','#a99eff','#121118','#f6f6f8','#37334d','#3a3748', [6, 14, 5, 0, 1, true, 90]],
+  Graphite: ['#2b303b','#2f5546','#33507a','#6a4a2c','#e6e9ef','#596273','#a9b8d6','#21252e','#dde1e9','#3a4252','#3f4757', [5, 10, 4, 1, 1, true, 100]],
+  Paper: ['#ffffff','#e3f4e8','#e4edfb','#fdeedd','#24272e','#c9ced8','#4a69c8','#fcfcfd','#24272e','#e9ecf2','#d9dde5', [6, 12, 5, 1, 1, true, 100]],
+  Nord: ['#88c0d0','#a3be8c','#b7a0d0','#e0a287','#2e3440','#4c566a','#88c0d0','#2e3440','#eceff4','#434c5e','#4c566a', flat],
+  Catppuccin: ['#cba6f7','#a6e3a1','#89b4fa','#fab387','#1e1e2e','#45475a','#cba6f7','#1e1e2e','#cdd6f4','#45475a','#45475a', flat],
+  'Tokyo Night': ['#7aa2f7','#9ece6a','#bb9af7','#ff9e64','#1a1b26','#414868','#7dcfff','#1a1b26','#c0caf5','#33467c','#3b4261', flat],
+  'Ros\u00E9 Pine': ['#ebbcba','#9ccfd8','#c4a7e7','#f6c177','#191724','#403d52','#ebbcba','#1f1d2e','#e0def4','#403d52','#403d52', flat],
+  Gruvbox: ['#fabd2f','#b8bb26','#83a598','#fe8019','#282828','#504945','#fabd2f','#282828','#ebdbb2','#504945','#665c54', [3, 6, 3, 0, 1, true, 100]],
+  Dracula: ['#bd93f9','#50fa7b','#8be9fd','#ffb86c','#21222c','#44475a','#ff79c6','#282a36','#f8f8f2','#44475a','#6272a4', flat],
 };
-const themed = ['click_color','double_color','right_color','drag_color','text_color','border_color','outline_color','bar_color','bar_text_color','bar_selected_color','hint_corners','bar_corners'];
-for (const [name, values] of Object.entries(themes)) {
-  const [click, double, right, drag, , border, , bar, , selected, , round] = values;
-  const look = make('i', { style: `background:${bar};border-radius:${round}px` }, ...[click, double, right, drag, selected].map(c => make('span', { style: `background:${c};border-color:${border};border-radius:${values[10] / 2}px` })));
-  const b = make('button', {}, look, name);
-  b.onclick = () => { themed.forEach((id, i) => $(id).value = values[i]); $('hint_opacity').value = $('bar_opacity').value = 100; status(name + ' theme chosen. Save to use it', 'info'); refresh(); };
+const themed = ['click_color','double_color','right_color','drag_color','text_color','border_color','outline_color','bar_color','bar_text_color','bar_selected_color','bar_border_color','hint_corners','bar_corners','outline_corners','hint_border','bar_border','hint_shadow','bar_opacity','bar_shadow','bar_key_caps','hint_opacity'];
+for (const [name, theme] of Object.entries(themes)) {
+  const [click, double, right, drag, , border, , bar, , selected, edge, shape] = theme, [round, barRound, , line] = shape;
+  const values = [...theme.slice(0, 11), ...shape, shape[5], shape[5], 100].map(String);
+  const look = make('i', { style: `background:${bar};border-color:${edge};border-radius:${barRound}px` }, ...[click, double, right, drag, selected].map(c => make('span', { style: `background:${c};border:${line}px solid ${border};border-radius:${round}px` })));
+  const b = make('button', { isChosen: () => themed.every((id, i) => String(value(id)).toLowerCase() === values[i]) }, look, name);
+  b.onclick = () => { themed.forEach((id, i) => put(id, values[i])); status(name + ' theme chosen. Save to use it', 'info'); refresh(); };
   $('themes').append(b);
 }
 
@@ -465,10 +501,11 @@ function go(page) { $('find').value = ''; current = page; showPages(); document.
 const alsoCalled = {
   start_with_windows: 'autostart startup boot login launch', off_in: 'disable exclude ignore blacklist block games', apps: 'per app rules override',
   hint_opacity: 'transparent transparency', bar_opacity: 'transparent transparency', font_size: 'font bigger smaller text zoom', bar_font_size: 'font bigger smaller text zoom',
+  hint_padding: 'size margin padding', bar_spacing: 'line height margin padding compact', hint_lowercase: 'lowercase uppercase capital case', hint_shadow: 'depth', bar_shadow: 'depth', bar_key_caps: 'kbd keyboard button', hint_border: 'frame edge line none', bar_border: 'frame edge line none', outline_width: 'frame border match highlight', outline_corners: 'radius rounded',
   hint_corners: 'radius rounded', bar_corners: 'radius rounded', bar_rows: 'number of lines', click_color: 'colour theme', bar_color: 'colour theme',
   letters: 'alphabet characters labels home row', type_names: 'homerow type names immediately instant filter', ocr_when_empty: 'ocr recognize image', menu_hints: 'popup dropdown submenu context',
-  other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
-  key_layout: 'keyboard language ukrainian russian english', key_mouse: 'cursor pointer', key_copy: 'yank clipboard', key_link: 'url clipboard', key_notifications: 'toast popup message alert dismiss reply', key_select: 'clipboard mark', key_google: 'search look up web internet', key_replace: 'overwrite edit change paste', key_cursor: 'caret insert edit type', key_back: 'previous return jump last', key_give: 'fixed hint permanent assign shortcut number', key_save_windows: 'window layout arrangement workspace store', key_put_windows: 'window layout arrangement workspace restore', key_adjust: 'size bigger smaller wider nudge position', key_palette: 'command palette launcher tabs',
+  other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', alt_tab: 'switcher replace task view', key_history: 'action center win n', key_area: 'ocr recognize image screenshot region snip', key_drag: 'drop move file', key_beside: 'split side by side tile', key_layouts: 'snap layouts win z zones', key_on_top: 'pin always on top topmost', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
+  key_layout: 'keyboard language ukrainian russian english', key_mouse: 'cursor pointer', key_copy: 'yank clipboard', key_link: 'url clipboard', key_notifications: 'toast popup message alert dismiss reply', key_code: 'otp sms 2fa verification password clipboard', key_icons: 'tray systray notification area overflow', key_sound: 'audio media', key_volume_down: 'sound audio lower', key_volume_up: 'sound audio higher', key_play: 'media', key_mute: 'silent audio', key_select: 'clipboard mark', key_google: 'search look up web internet', key_replace: 'overwrite edit change paste', key_cursor: 'caret insert edit type', key_back: 'previous return jump last', key_give: 'fixed hint permanent assign shortcut number', key_save_windows: 'window layout arrangement workspace store', key_put_windows: 'window layout arrangement workspace restore', key_adjust: 'size bigger smaller wider nudge position', key_palette: 'command palette launcher tabs',
   export: 'backup file share', import: 'restore file load', reset: 'defaults', add: 'macro sequence snippet custom automation',
 };
 // All that a setting can be found by, with what is chosen now.

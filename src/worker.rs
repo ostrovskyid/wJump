@@ -1,10 +1,10 @@
 //! Background threads that look for targets, so a hanging app can't block the keyboard.
 
 use crate::commands::{Command, COMMANDS};
-use crate::model::{clear_middles, dedup, Element, Find, Found, MenuItem, Run};
+use crate::model::{clear_middles, dedup, Element, Find, Found, MenuItem, Rect, Run};
 use crate::opened::{self, Change};
 use crate::scanner::{window_rect, Scanner};
-use crate::{desktop, menus, ocr};
+use crate::{codes, desktop, menus, ocr};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -164,7 +164,7 @@ fn palette(target: HWND, menus: bool, sequences: &[String]) -> Vec<MenuItem> {
         path: format!("{}   on {place}", w.name()),
         run: Run::Window(w.hwnd.0 as isize),
     }));
-    let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Windows | Command::Desktops));
+    let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Windows | Command::Desktops | Command::Sound));
     items.extend(useful.map(|i| MenuItem { path: i.label.into(), run: Run::Command(i.command) }));
     items.push(MenuItem { path: "Learn and practise the keys".into(), run: Run::Command(Command::Tutor) });
     let own = sequences.iter().enumerate();
@@ -173,6 +173,11 @@ fn palette(target: HWND, menus: bool, sequences: &[String]) -> Vec<MenuItem> {
         items.extend(menus::read(target));
     }
     items
+}
+
+/// A text to copy, which has no place.
+fn only_text(name: String) -> Element {
+    Element { name, rect: Rect::new(0, 0, 0, 0), kind: 0, invokable: false, opens_menu: false, outside: false }
 }
 
 fn find(
@@ -196,6 +201,27 @@ fn find(
             let mut elements: Vec<_> = shown.flatten().collect();
             clear_middles(&mut elements);
             return Ok(Found { elements, menu: vec![] });
+        }
+        Find::History => {
+            const MOST: usize = 30;
+            let mut elements = scanner.history()?;
+            elements.truncate(MOST);
+            clear_middles(&mut elements);
+            return Ok(Found { elements, menu: vec![] });
+        }
+        Find::Area(area) => {
+            let text = Some(ocr::text(area)?).filter(|t| !t.trim().is_empty());
+            return Ok(Found { elements: text.map(only_text).into_iter().collect(), menu: vec![] });
+        }
+        Find::HiddenIcons => return Ok(Found { elements: scanner.hidden_icons()?, menu: vec![] }),
+        Find::Code => {
+            let texts = desktop::notifications().into_iter().filter_map(|h| scanner.texts(h).ok());
+            let code = texts.into_iter().find_map(|t| codes::find(&t));
+            return Ok(Found { elements: code.map(only_text).into_iter().collect(), menu: vec![] });
+        }
+        Find::OldCode => {
+            let code = scanner.history_texts()?.iter().find_map(|t| codes::find(t));
+            return Ok(Found { elements: code.map(only_text).into_iter().collect(), menu: vec![] });
         }
         Find::Clickable | Find::Opened => {}
     }

@@ -94,6 +94,7 @@ not slower than before.
 - [x] Settings file with checked values; changes apply without a restart
 - [x] Settings window with import and export
 - [x] Look of the hints and the search bar: themes, colors, fonts, size, position, corners, opacity
+- [x] Modern themes, smooth corners, borders, shadows, spacing, key caps, small letters, outlines; only the background is see-through
 
 ## 6. More ways to act
 
@@ -216,6 +217,32 @@ A practice window, like vimtutor. Decided 2026-12-27.
 - [x] Lessons where wJump is used on harmless things: hints, names, text, scrolling, items, windows, layouts, CapsLock layer
 - [x] With the keys as they are set. Progress is in `config.training`
 - [x] Opened from the tray icon, the palette, or with `--tutor`; a process of its own, so wJump stays small
+
+## 19. Look and small gaps
+
+Decided 2026-12-27.
+
+- [x] Smooth corners and shadows, 13 themes, more settings for the look
+- [x] Close windows from the switcher, the list stays: `Shift` + letter
+- [x] Icons that the taskbar hides: leader, `u`
+- [x] Copy the login code in a notification: leader, `C`
+- [x] Volume and music: leader, `j`
+
+## 20. Notifications, windows together, text from anywhere
+
+Decided 2026-12-27.
+
+- [x] The list of the last notifications with hints: leader, `H`. `C` looks for the code there too
+- [x] Alt+Tab opens our window list, off by default. The one of Windows can't have letters: nothing in it can be read,
+      it is above every other window, and Windows gives its hotkey to nobody. So this needs a keyboard hook
+- [x] The layouts of Windows: leader, `w`, `z`. Windows puts numbers on them itself
+- [x] Send a window to another desktop from the switcher: number, letter
+- [x] Copy the text of a part of the screen: leader, `Y`
+- [x] Two windows side by side: leader, `w`, `v`
+- [x] What shows up under the mouse gets hints: leader, `h`
+- [x] Drag to another window: leader, `D`
+- [x] Keep a window on top: leader, `w`, `t`
+- [x] Lessons and training for all of it
 
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.

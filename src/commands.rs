@@ -14,6 +14,11 @@ pub enum Command {
     Copy,
     CopyLink,
     Notifications,
+    CopyCode,
+    History,
+    HiddenIcons,
+    CopyArea,
+    DragTo,
     SelectText,
     GoogleText,
     ReplaceText,
@@ -41,14 +46,24 @@ pub enum Command {
     MiddleThird,
     RightThird,
     Center,
+    SideBySide,
+    SnapLayouts,
     NextScreen,
     Adjust,
     Maximize,
     Minimize,
+    OnTop,
     Close,
     Mark,
     SaveScene,
     Scene,
+    Sound,
+    VolumeDown,
+    VolumeUp,
+    PreviousTrack,
+    NextTrack,
+    PlayPause,
+    Mute,
     Desktops,
     DesktopLeft,
     DesktopRight,
@@ -68,6 +83,8 @@ pub enum Group {
     Windows,
     /// After the key for `Command::Desktops`. The keys 1 to 9 go to a desktop, too.
     Desktops,
+    /// After the key for `Command::Sound`. Stays open, as the volume needs several steps.
+    Sound,
 }
 
 pub struct Info {
@@ -97,11 +114,16 @@ pub const COMMANDS: &[Info] = &[
     info(Command::Copy, Group::Main, "key_copy", 'y', "Copy the text of an item"),
     info(Command::CopyLink, Group::Main, "key_link", 'l', "Copy the address of a link"),
     info(Command::Notifications, Group::Main, "key_notifications", 'n', "Click in a notification"),
+    info(Command::CopyCode, Group::Main, "key_code", 'C', "Copy the login code in a notification"),
+    info(Command::History, Group::Main, "key_history", 'H', "Click in the list of last notifications"),
+    info(Command::HiddenIcons, Group::Main, "key_icons", 'u', "Click a hidden icon next to the clock"),
     info(Command::SelectText, Group::Main, "key_select", 'v', "Select and copy text"),
+    info(Command::CopyArea, Group::Main, "key_area", 'Y', "Copy text from a part of the screen"),
     info(Command::GoogleText, Group::Main, "key_google", 'q', "Select text and Google it"),
     info(Command::ReplaceText, Group::Main, "key_replace", 'e', "Select text to replace it"),
     info(Command::PutCursor, Group::Main, "key_cursor", 'a', "Put the cursor at a word"),
     info(Command::Hover, Group::Main, "key_hover", 'h', "Move the mouse to an item"),
+    info(Command::DragTo, Group::Main, "key_drag", 'D', "Drag an item to another window"),
     info(Command::MiddleClick, Group::Main, "key_middle", 'c', "Middle-click"),
     info(Command::Mouse, Group::Main, "key_mouse", 'm', "Move the mouse with keys"),
     info(Command::Grid, Group::Main, "key_grid", 'g', "Click anywhere with a grid"),
@@ -110,6 +132,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::GiveKey, Group::Main, "key_give", 'k', "Give an item a key of its own"),
     info(Command::Windows, Group::Main, "key_windows", 'w', "Windows..."),
     info(Command::Desktops, Group::Main, "key_desktops", 'd', "Desktops..."),
+    info(Command::Sound, Group::Main, "key_sound", 'j', "Music and volume..."),
     info(Command::Jump, Group::Main, "key_jump", '\'', "Go to a marked window"),
     info(Command::FocusLeft, Group::Windows, "key_focus_left", 'h', "Go to the window on the left"),
     info(Command::FocusDown, Group::Windows, "key_focus_down", 'j', "Go to the window below"),
@@ -125,10 +148,13 @@ pub const COMMANDS: &[Info] = &[
     info(Command::MiddleThird, Group::Windows, "key_middle_third", 's', "Middle third"),
     info(Command::RightThird, Group::Windows, "key_right_third", 'd', "Right third"),
     info(Command::Center, Group::Windows, "key_center", 'c', "Center"),
+    info(Command::SideBySide, Group::Windows, "key_beside", 'v', "Put another window beside this one"),
+    info(Command::SnapLayouts, Group::Windows, "key_layouts", 'z', "Choose one of Windows' layouts"),
     info(Command::NextScreen, Group::Windows, "key_next_screen", 'o', "Move to the other screen"),
     info(Command::Adjust, Group::Windows, "key_adjust", 'r', "Move and resize in steps"),
     info(Command::Maximize, Group::Windows, "key_maximize", 'K', "Maximize or restore"),
     info(Command::Minimize, Group::Windows, "key_minimize", 'J', "Minimize"),
+    info(Command::OnTop, Group::Windows, "key_on_top", 't', "Keep the window on top, or no longer"),
     info(Command::Close, Group::Windows, "key_close", 'x', "Close the window"),
     info(Command::Mark, Group::Windows, "key_mark", 'm', "Mark this window with a letter"),
     info(Command::SaveScene, Group::Windows, "key_save_windows", 'S', "Save where all windows are"),
@@ -139,6 +165,12 @@ pub const COMMANDS: &[Info] = &[
     info(Command::TakeRight, Group::Desktops, "key_take_right", 'L', "Take this window to the right"),
     info(Command::AddDesktop, Group::Desktops, "key_add_desktop", 'n', "New desktop"),
     info(Command::CloseDesktop, Group::Desktops, "key_close_desktop", 'x', "Close this desktop, keep its windows"),
+    info(Command::VolumeDown, Group::Sound, "key_volume_down", 'j', "Quieter"),
+    info(Command::VolumeUp, Group::Sound, "key_volume_up", 'k', "Louder"),
+    info(Command::PreviousTrack, Group::Sound, "key_previous_track", 'h', "Previous track"),
+    info(Command::NextTrack, Group::Sound, "key_next_track", 'l', "Next track"),
+    info(Command::PlayPause, Group::Sound, "key_play", 'p', "Play or pause"),
+    info(Command::Mute, Group::Sound, "key_mute", 'm', "Sound off or on"),
 ];
 
 /// The keys in use, in the order of `COMMANDS`.
@@ -221,7 +253,7 @@ mod tests {
         let keys = Keys::default();
         assert_eq!(keys.find(Group::Windows, 'h'), Some(Command::FocusLeft));
         assert_eq!(keys.find(Group::Windows, 'H'), Some(Command::SnapLeft));
-        assert_eq!(keys.find(Group::Main, 'H'), None);
+        assert_eq!(keys.find(Group::Main, 'X'), None);
     }
 
     #[test]

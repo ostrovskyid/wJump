@@ -1,18 +1,21 @@
 //! The tutor: lessons where wJump is used on harmless things, and training for its keys.
 //! A window of its own, in a process of its own, like the settings.
 
-use crate::app::{MSG_FORGET, MSG_PAUSE};
+use crate::app::{MSG_FORGET, MSG_NOTIFY, MSG_PAUSE};
 use crate::config::{Config, Hotkey};
 use crate::select::By;
 use crate::training::{cards, way_to, Outcome, Pressed, Progress, Round};
 use crate::webview::{self, reply, tell_app, Page};
+use crate::virtual_desktop::Desktops;
 use crate::{action, desktop, files, help, layer, overlay};
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 static PAGE: Page = Page {
@@ -54,6 +57,79 @@ pub fn run(path: PathBuf) -> Result<()> {
     Ok(())
 }
 
+/// A second window, for lessons that need two. 0 = it is not open.
+static PRACTICE: AtomicIsize = AtomicIsize::new(0);
+
+/// Shows it behind the tutor, which keeps the focus.
+fn open_practice(tutor: HWND) -> Result<()> {
+    close_practice(tutor);
+    unsafe {
+        let instance = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(practice),
+            hInstance: instance,
+            lpszClassName: w!("wJumpPractice"),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+            ..Default::default()
+        };
+        RegisterClassW(&class); // fails if it is there already
+        let screen = desktop::work_area(MonitorFromWindow(tutor, MONITOR_DEFAULTTONEAREST))?;
+        let (w, h) = (screen.width() / 3, screen.height() / 3);
+        let (x, y) = (screen.right - w - 20, screen.bottom - h - 20);
+        let (name, style) = (w!("wJump practice"), WS_OVERLAPPEDWINDOW);
+        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class.lpszClassName, name, style, x, y, w, h, None, None, Some(instance), None)?;
+        PRACTICE.store(hwnd.0 as isize, Relaxed);
+        SetWindowPos(hwnd, Some(tutor), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+        // Nothing tells a window that it was moved to another desktop.
+        SetTimer(Some(hwnd), 1, 200, None);
+    }
+    Ok(())
+}
+
+/// Also undoes what the lesson about it did to the tutor.
+fn close_practice(tutor: HWND) {
+    let hwnd = HWND(PRACTICE.swap(0, Relaxed) as _);
+    unsafe {
+        if desktop::is_kept_on_top(tutor) {
+            let _ = SetWindowPos(tutor, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if !hwnd.is_invalid() {
+            if GetForegroundWindow() == hwnd {
+                let _ = SetForegroundWindow(tutor);
+            }
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}
+
+unsafe extern "system" fn practice(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_CLOSE => {
+            PRACTICE.store(0, Relaxed);
+            let _ = DestroyWindow(hwnd);
+            reply("practice", "closed");
+        }
+        WM_LBUTTONUP => reply("practice", "dropped"),
+        WM_TIMER if desktop::is_cloaked(hwnd) => reply("practice", "away"),
+        WM_SIZE => {
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
+        WM_PAINT => {
+            let (mut ps, mut area) = (PAINTSTRUCT::default(), RECT::default());
+            let dc = BeginPaint(hwnd, &mut ps);
+            let _ = GetClientRect(hwnd, &mut area);
+            let old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+            let mut text: Vec<u16> = "This window is only for practice".encode_utf16().collect();
+            DrawTextW(dc, &mut text, &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dc, old);
+            let _ = EndPaint(hwnd, &ps);
+        }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
 /// Takes away the layout that was saved for practice.
 fn forget_layout() {
     let letter = STATE.with_borrow_mut(|s| s.free.filter(|_| std::mem::take(&mut s.used)));
@@ -62,7 +138,8 @@ fn forget_layout() {
 
 fn event(hwnd: HWND, msg: u32, wp: WPARAM, _: LPARAM) -> bool {
     match msg {
-        WM_MOVE | WM_SIZE => {
+        // The last one also tells that the window is kept on top.
+        WM_MOVE | WM_SIZE | WM_WINDOWPOSCHANGED => {
             if let Some(place) = place(hwnd) {
                 reply("placed", &place);
             }
@@ -70,6 +147,7 @@ fn event(hwnd: HWND, msg: u32, wp: WPARAM, _: LPARAM) -> bool {
         }
         WM_CLOSE => {
             forget_layout();
+            close_practice(hwnd);
             false
         }
         // Alt alone would open the window menu, and the page would no longer get the keys.
@@ -78,13 +156,15 @@ fn event(hwnd: HWND, msg: u32, wp: WPARAM, _: LPARAM) -> bool {
     }
 }
 
-/// Where the window is, in thousandths of the usable screen: left, top, width, height, and if it is maximized.
+/// Where the window is, in thousandths of the usable screen: left, top, width, height,
+/// if it is maximized, and if it is kept on top.
 fn place(hwnd: HWND) -> Option<String> {
     let screen = desktop::work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }).ok()?;
     let r = desktop::visible_rect(hwnd).ok()?;
     let (w, h) = (screen.width().max(1), screen.height().max(1));
     let zoomed = unsafe { IsZoomed(hwnd) }.as_bool() as i32;
-    let place = [(r.left - screen.left) * 1000 / w, (r.top - screen.top) * 1000 / h, r.width() * 1000 / w, r.height() * 1000 / h, zoomed];
+    let on_top = desktop::is_kept_on_top(hwnd) as i32;
+    let place = [(r.left - screen.left) * 1000 / w, (r.top - screen.top) * 1000 / h, r.width() * 1000 / w, r.height() * 1000 / h, zoomed, on_top];
     Some(place.map(|n| n.to_string()).join("\t"))
 }
 
@@ -106,6 +186,24 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
     let mut replies: Vec<(&str, String)> = vec![];
     if kind == "layout" && body == "0" {
         forget_layout();
+    }
+    match (kind, body) {
+        ("practice", "1") => {
+            if let Err(e) = open_practice(hwnd) {
+                reply("bad", &format!("The window to practise with could not be opened: {e}"));
+            }
+        }
+        ("practice", _) => close_practice(hwnd),
+        // The page had the mouse until the button went up.
+        ("dropped", _) => {
+            let mut at = POINT::default();
+            let under = unsafe { GetCursorPos(&mut at).map(|_| WindowFromPoint(at)) };
+            if under.is_ok_and(|w| !w.is_invalid() && w.0 as isize == PRACTICE.load(Relaxed)) {
+                reply("practice", "dropped");
+            }
+        }
+        ("notify", _) => tell_app(MSG_NOTIFY, 0),
+        _ => {}
     }
     STATE.with_borrow_mut(|s| match kind {
         "home" => {
@@ -239,6 +337,10 @@ fn setup(c: &Config, free: Option<char>) -> String {
         }
     }
     all.extend(free.map(|l| ("free".into(), l.to_string())));
+    let desktops = Desktops::read();
+    let other = (0..desktops.count().min(9)).find(|&n| n != desktops.current);
+    all.extend(other.map(|n| ("other_desktop".into(), (n + 1).to_string())));
+    all.extend(c.alt_tab.then(|| ("alt_tab".into(), "Alt+Tab".into())));
     all.push(("names".into(), (c.type_names as u8).to_string()));
     let by = match c.select_by {
         By::Line => "line",

@@ -56,8 +56,8 @@ try {
   }
 
   check('the list opens', await until(async () => (await text('due')).startsWith('0 of ')), await text('due'));
-  check('it has every lesson, and the CapsLock layer when it is on', (await js(`document.querySelectorAll('[data-lesson]').length`)) === 8);
-  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,While hints show,Choosing text,While scrolling,Grid,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
+  check('it has every lesson, and the CapsLock layer when it is on', (await js(`document.querySelectorAll('[data-lesson]').length`)) === 10);
+  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
 
   await js(`document.getElementById('all').click()`);
   check('training starts with a new key that is shown', await shows('training') && await isShown());
@@ -91,7 +91,7 @@ try {
 
   // What wJump would do is done here by the page itself.
   const begin = async name => { await js(`home()`); await until(() => js(`!!document.querySelector('[data-lesson=${name}]')`)); await js(`document.querySelector('[data-lesson=${name}]').click()`); await shows('lesson'); };
-  const next = () => until(() => js(`at === ${before + 1} || view === 'home'`)); let before = 0;
+  const next = () => until(() => js(`at > ${before} || view === 'home'`)); let before = 0;
   const does = async (what, code) => { before = await js('at'); await js(code); check(what, await next(), await text('task')); };
   const button = name => `[...document.querySelectorAll('#scene button')].find(b => b.textContent === '${name}')`;
   const fire = (name, type) => `${button(name)}.dispatchEvent(new MouseEvent('${type}', { bubbles: true }))`;
@@ -129,8 +129,11 @@ try {
   await does('lesson: copy an item', pasteIt('Order 4711'));
   await does('lesson: copy a link', pasteIt('https://example.com/wjump'));
   await does('lesson: middle-click', `${button('News')}.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }))`);
-  await does('lesson: move the mouse there', fire('Details', 'mousemove'));
+  check('a button is hidden until the mouse is there', await js(`getComputedStyle(document.getElementById('shown')).visibility`) === 'hidden');
+  await does('lesson: hints after hover', `${button('Edit')}.click()`);
   await does('lesson: read the screen', `{ const r = document.querySelector('canvas').getBoundingClientRect(); document.querySelector('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + 300, clientY: r.top + 155 })) }`);
+  await does('lesson: copy a part of the screen', pasteIt('Blue  elephant'));
+  await does('lesson: volume', `dispatchEvent(new KeyboardEvent('keydown', { key: 'AudioVolumeUp' }))`);
   await begin('arrange');
   const move = (...place) => `dispatchEvent(new CustomEvent('placed', { detail: [${place}] })); where = [${place}];`;
   await does('lesson: quarter', move(0, 0, 500, 500, 0));
@@ -140,6 +143,18 @@ try {
   await js(move(20, 0, 520, 500, 0));
   check('a layout goes to a free letter', /T/.test(await text('task')), await text('task'));
   await does('lesson: layouts', move(500, 0, 500, 1000, 0) + move(20, 0, 520, 500, 0));
+  await begin('together');
+  const other = what => `dispatchEvent(new CustomEvent('practice', { detail: '${what}' }))`;
+  await does('lesson: side by side', move(0, 0, 500, 1000, 0));
+  await does('lesson: drag to another window', fire('Box', 'mousedown') + ';' + other('dropped'));
+  if (await js('!!has.other_desktop')) await does('lesson: send to a desktop', other('away'));
+  await does('lesson: close from the list', other('closed'));
+  await does('lesson: on top', move(0, 0, 500, 1000, 0, 1) + move(0, 0, 500, 1000, 0, 0));
+  await does('lesson: layouts of Windows', move(500, 0, 500, 500, 0, 0));
+  await begin('notices');
+  await does('lesson: login code', pasteIt('482913'));
+  await does('lesson: last notifications', `dispatchEvent(new Event('blur')); dispatchEvent(new Event('focus'))`);
+  await does('lesson: hidden icons', `dispatchEvent(new Event('blur')); dispatchEvent(new Event('focus'))`);
   await begin('layer');
   await does('lesson: arrows of the layer', `document.querySelector('#scene textarea').setSelectionRange(3, 3)`);
   await does('lesson: select with the layer', `document.querySelector('#scene textarea').setSelectionRange(0, 3)`);

@@ -1,6 +1,7 @@
 //! Click-through, never-focused window that draws badges, outlines and panels.
 //! Created once and reused.
 
+use crate::canvas::{shadow_reach, Canvas};
 use crate::config::Config;
 use crate::hints::{place_badges, Sizes, Spot};
 use crate::model::{BarPlace, Place, Rect};
@@ -17,8 +18,9 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASS: PCWSTR = w!("wJumpOverlay");
-/// Pixels of this colour are fully transparent.
-const KEY: COLORREF = COLORREF(0x030201);
+/// How soft shadows are.
+const HINT_BLUR: i32 = 4;
+const BAR_BLUR: i32 = 15;
 
 /// Something to draw, in screen coordinates. Colours are 0xRRGGBB.
 pub enum Item {
@@ -58,6 +60,11 @@ pub struct Overlay {
 
 fn color(rgb: u32) -> COLORREF {
     COLORREF((rgb & 0xFF) << 16 | (rgb & 0xFF00) | rgb >> 16)
+}
+
+/// A hint as it is shown.
+fn shown(label: &str, look: &Config) -> Vec<u16> {
+    wide(&if look.hint_lowercase { label.to_lowercase() } else { label.into() })
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -147,20 +154,21 @@ impl Overlay {
         SCENE.with_borrow(|s| unsafe {
             let dc = GetDC(None);
             // Round corners would touch the letters without more room at the sides.
-            let round = s.look.hint_corners / 2;
+            let round = s.look.hint_corners / 2 + 2 * (s.look.hint_border - 1).max(0);
+            let padding = s.look.hint_padding;
             let measure = |font: HFONT, sides: i32, ends: i32| {
                 let old = SelectObject(dc, font.into());
                 let (sides, ends) = (scale(target, sides), scale(target, ends));
                 let size = |t: &String| {
-                    let size = text_size(dc, &wide(t));
+                    let size = text_size(dc, &shown(t, &s.look));
                     (size.cx + sides, size.cy + ends)
                 };
                 let sizes: Vec<_> = texts.iter().map(size).collect();
                 SelectObject(dc, old);
                 sizes
             };
-            let small = measure(s.small_font, 3 + round / 2, 0);
-            let sizes = measure(s.badge_font, 6 + round, 2).into_iter().zip(small).map(|(a, b)| [a, b]).collect();
+            let small = measure(s.small_font, padding + round / 2, 0);
+            let sizes = measure(s.badge_font, 2 * padding + round, 2 * padding / 3).into_iter().zip(small).map(|(a, b)| [a, b]).collect();
             ReleaseDC(None, dc);
             sizes
         })
@@ -176,21 +184,51 @@ impl Overlay {
             self.hide();
             return Ok(());
         };
-        let has_panel = items.iter().any(|i| matches!(i, Item::Panel { .. }));
-        let opacity = SCENE.with_borrow_mut(|s| {
+        SCENE.with_borrow_mut(|s| unsafe {
+            let around = scale(target, items.iter().map(|i| shadow_reach(blur(i, &s.look))).max().unwrap_or(0));
+            let area = Rect::new(area.left - around, area.top - around, area.right + around, area.bottom + around);
             s.origin = (area.left, area.top);
             s.items = items;
-            if has_panel { s.look.bar_opacity } else { s.look.hint_opacity }
-        });
-        unsafe {
-            SetLayeredWindowAttributes(self.hwnd, KEY, (opacity * 255 / 100) as u8, LWA_COLORKEY | LWA_ALPHA)?;
-            let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS;
-            let (w, h) = (area.width(), area.height());
-            SetWindowPos(self.hwnd, Some(HWND_TOPMOST), area.left, area.top, w, h, flags)?;
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
-            let _ = UpdateWindow(self.hwnd);
-        }
-        Ok(())
+            self.show(s, area.width(), area.height())
+        })
+    }
+
+    /// Draws the scene in memory and hands it to Windows, which mixes it with what is below.
+    unsafe fn show(&self, s: &Scene, width: i32, height: i32) -> Result<()> {
+        let mut bits = std::ptr::null_mut();
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // the first row is the top one
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // Windows fills it with zeros, which is see-through.
+        let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        let dc = CreateCompatibleDC(None);
+        let old = SelectObject(dc, bitmap.into());
+        paint(dc, bits.cast(), (width, height), s);
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+            ..Default::default()
+        };
+        let (at, size) = (POINT { x: s.origin.0, y: s.origin.1 }, SIZE { cx: width, cy: height });
+        let from = POINT::default();
+        let result = UpdateLayeredWindow(
+            self.hwnd, None, Some(&at), Some(&size), Some(dc), Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA,
+        );
+        SelectObject(dc, old);
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(bitmap.into());
+        result?;
+        let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE;
+        SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)
     }
 
     /// The search bar: one line per row.
@@ -210,7 +248,7 @@ impl Overlay {
         let (width, keys) = SCENE.with_borrow(|s| unsafe {
             let dc = GetDC(None);
             let old = SelectObject(dc, s.panel_font.into());
-            let gap = scale(target, 12);
+            let gap = scale(target, 12 + if s.look.bar_key_caps { 2 * CAP } else { 0 });
             let keys = rows.iter().filter(|r| !r.key.is_empty()).map(|r| text_size(dc, &wide(&r.key)).cx + gap);
             let keys = keys.max().unwrap_or(0).max(scale(target, s.look.bar_font_size * 2));
             let widths = rows.iter().map(|r| {
@@ -277,9 +315,11 @@ impl Overlay {
 /// Space between the edge of a panel and its rows, and between a row and its text.
 const EDGE: i32 = 4;
 const INDENT: i32 = 8;
+/// Space around the text of a key that is drawn as a key cap.
+const CAP: i32 = 5;
 
 fn row_height(look: &Config) -> i32 {
-    look.bar_font_size + 12
+    look.bar_font_size + look.bar_spacing
 }
 
 fn prepare_fonts(target: HWND) {
@@ -315,24 +355,6 @@ fn text_size(dc: HDC, text: &[u16]) -> SIZE {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut ps);
-            let mut client = RECT::default();
-            let _ = GetClientRect(hwnd, &mut client);
-            // Draw off-screen first so keystrokes don't flicker.
-            let mem = CreateCompatibleDC(Some(dc));
-            let bitmap = CreateCompatibleBitmap(dc, client.right, client.bottom);
-            let old = SelectObject(mem, bitmap.into());
-            SCENE.with_borrow(|s| paint(mem, &client, s));
-            let _ = BitBlt(dc, 0, 0, client.right, client.bottom, Some(mem), 0, 0, SRCCOPY);
-            SelectObject(mem, old);
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(mem);
-            let _ = EndPaint(hwnd, &ps);
-            LRESULT(0)
-        }
-        WM_ERASEBKGND => LRESULT(1),
         WM_DESTROY => {
             PostQuitMessage(0);
             LRESULT(0)
@@ -342,103 +364,126 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
     }
 }
 
-unsafe fn fill(dc: HDC, rect: &RECT, rgb: COLORREF) {
-    let brush = CreateSolidBrush(rgb);
-    FillRect(dc, rect, brush);
-    let _ = DeleteObject(brush.into());
-}
-
-unsafe fn frame(dc: HDC, mut rect: RECT, rgb: u32, width: i32) {
-    let brush = CreateSolidBrush(color(rgb));
-    for _ in 0..width {
-        FrameRect(dc, &rect, brush);
-        rect = RECT { left: rect.left + 1, top: rect.top + 1, right: rect.right - 1, bottom: rect.bottom - 1 };
-    }
-    let _ = DeleteObject(brush.into());
-}
-
-/// A filled box with a thin border and round corners.
-unsafe fn card(dc: HDC, r: &RECT, back: u32, border: u32, corners: i32) {
-    if corners == 0 {
-        fill(dc, r, color(back));
-        return frame(dc, *r, border, 1);
-    }
-    let (brush, pen) = (CreateSolidBrush(color(back)), CreatePen(PS_SOLID, 1, color(border)));
-    let (old_brush, old_pen) = (SelectObject(dc, brush.into()), SelectObject(dc, pen.into()));
-    let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, 2 * corners, 2 * corners);
-    SelectObject(dc, old_brush);
-    SelectObject(dc, old_pen);
-    let _ = DeleteObject(brush.into());
-    let _ = DeleteObject(pen.into());
-}
-
 /// The halfway mix of two colours, used to dim letters already typed.
 fn blend(a: u32, b: u32) -> u32 {
     ((a >> 1) & 0x7F7F7F) + ((b >> 1) & 0x7F7F7F)
 }
 
-unsafe fn paint(dc: HDC, client: &RECT, s: &Scene) {
+/// A little of one colour in another.
+fn hint_of(of: u32, on: u32) -> u32 {
+    blend(blend(blend(of, on), on), on)
+}
+
+fn to_windows(r: &Rect) -> RECT {
+    RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+}
+
+/// The softness of the shadow around an item. 0 = it has none.
+fn blur(item: &Item, look: &Config) -> i32 {
+    match item {
+        Item::Badge { .. } if look.hint_shadow => HINT_BLUR,
+        Item::Panel { .. } if look.bar_shadow => BAR_BLUR,
+        _ => 0,
+    }
+}
+
+unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene) {
     let (dpi, look) = (s.dpi.max(96), &s.look);
     let px = |v: i32| v * dpi / 96;
-    let local = |r: &Rect| RECT {
-        left: r.left - s.origin.0,
-        top: r.top - s.origin.1,
-        right: r.right - s.origin.0,
-        bottom: r.bottom - s.origin.1,
+    // Lines stay visible at any scaling.
+    let line_px = |v: i32| if v == 0 { 0 } else { px(v).max(1) };
+    let local = |r: &Rect| {
+        Rect::new(r.left - s.origin.0, r.top - s.origin.1, r.right - s.origin.0, r.bottom - s.origin.1)
     };
-    fill(dc, client, KEY);
+    // Taken anew after Windows has drawn, as it uses the same memory.
+    let canvas = || {
+        let _ = GdiFlush();
+        Canvas::new(std::slice::from_raw_parts_mut(bits, width as usize * height as usize), width, height)
+    };
+    let badge_corners = |spot: &Spot| px(if spot.small { look.hint_corners / 2 } else { look.hint_corners });
     SetBkMode(dc, TRANSPARENT);
     let old = SelectObject(dc, s.badge_font.into());
+    // All shadows first, so that none falls on a hint or list next to it.
+    for item in &s.items {
+        let (rect, corners) = match item {
+            Item::Badge { spot, .. } => (&spot.rect, badge_corners(spot)),
+            Item::Outline { rect, .. } | Item::Panel { rect, .. } => (rect, px(look.bar_corners)),
+        };
+        let blur = px(blur(item, look));
+        if blur > 0 {
+            canvas().shadow(&local(rect), corners, blur);
+        }
+    }
     for item in &s.items {
         match item {
             Item::Badge { spot, text, typed, fill: back } => {
-                let (r, text) = (local(&spot.rect), wide(text));
-                let corners = if spot.small { look.hint_corners / 2 } else { look.hint_corners };
-                card(dc, &r, *back, look.border_color, px(corners));
-                let font = SelectObject(dc, if spot.small { s.small_font } else { s.badge_font }.into());
+                let (r, text, corners) = (local(&spot.rect), shown(text, look), badge_corners(spot));
+                canvas().card(&r, corners, *back, look.border_color, line_px(look.hint_border));
+                let before = canvas().copy(&r);
+                SelectObject(dc, if spot.small { s.small_font } else { s.badge_font }.into());
                 let size = text_size(dc, &text);
-                let x = r.left + (r.right - r.left - size.cx) / 2;
-                let y = r.top + (r.bottom - r.top - size.cy) / 2;
+                let x = r.left + (r.width() - size.cx) / 2;
+                let y = r.top + (r.height() - size.cy) / 2;
                 SetTextColor(dc, color(look.text_color));
                 let _ = TextOutW(dc, x, y, &text);
                 if let Some(done) = text.get(..*typed).filter(|t| !t.is_empty()) {
                     SetTextColor(dc, color(blend(look.text_color, *back)));
                     let _ = TextOutW(dc, x, y, done);
                 }
-                SelectObject(dc, font);
+                canvas().finish(&r, &before, look.hint_opacity as u32);
             }
             Item::Outline { rect, color, thick } => {
-                frame(dc, local(rect), *color, if *thick { px(3) } else { px(1) });
+                let width = look.outline_width + if *thick { 2 } else { 0 };
+                canvas().outline(&local(rect), px(look.outline_corners), *color, line_px(width));
             }
             Item::Panel { rect, rows, keys } => {
                 let r = local(rect);
-                card(dc, &r, look.bar_color, look.bar_selected_color, px(look.bar_corners));
+                let corners = px(look.bar_corners);
+                canvas().card(&r, corners, look.bar_color, look.bar_border_color, line_px(look.bar_border));
                 let height = px(row_height(look));
                 SelectObject(dc, s.panel_font.into());
-                for (i, row) in rows.iter().enumerate() {
-                    let top = r.top + px(EDGE) + height * i as i32;
-                    let mut line =
-                        RECT { left: r.left + px(EDGE), top, right: r.right - px(EDGE), bottom: top + height };
+                // The boxes first, then all text.
+                let lines: Vec<_> = (0..rows.len() as i32)
+                    .map(|i| r.top + px(EDGE) + height * i)
+                    .map(|top| Rect::new(r.left + px(EDGE), top, r.right - px(EDGE), top + height))
+                    .collect();
+                let caps: Vec<_> = rows.iter().zip(&lines).map(|(row, line)| {
+                    let has_cap = look.bar_key_caps && !row.key.is_empty();
+                    has_cap.then(|| {
+                        let size = text_size(dc, &wide(&row.key));
+                        let tall = (size.cy + px(2)).min(height - px(2));
+                        let (left, top) = (line.left + px(INDENT), line.top + (height - tall) / 2);
+                        Rect::new(left, top, left + (size.cx + 2 * px(CAP)).max(tall), top + tall)
+                    })
+                }).collect();
+                for ((row, line), cap) in rows.iter().zip(&lines).zip(&caps) {
                     if row.selected {
-                        let back = look.bar_selected_color;
-                        card(dc, &line, back, back, px((look.bar_corners - EDGE).max(0)));
+                        canvas().fill(line, px((look.bar_corners - EDGE).max(0)), look.bar_selected_color);
                     }
-                    line.left += px(INDENT);
-                    line.right -= px(INDENT);
-                    SetTextColor(dc, color(if row.dim { blend(look.bar_text_color, look.bar_color) } else { look.bar_text_color }));
-                    if !row.key.is_empty() {
-                        SetTextColor(dc, color(look.outline_color));
-                        DrawTextW(dc, &mut wide(&row.key), &mut line, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-                        SetTextColor(dc, color(look.bar_text_color));
-                        line.left += keys;
-                    }
-                    // Windows crashes on a text without any characters.
-                    if !row.text.is_empty() {
-                        let format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-                        DrawTextW(dc, &mut wide(&row.text), &mut line, format);
+                    if let Some(cap) = cap {
+                        let below = if row.selected { look.bar_selected_color } else { look.bar_color };
+                        canvas().fill(cap, px(look.bar_corners.min(5)), hint_of(look.bar_text_color, below));
                     }
                 }
-                SelectObject(dc, s.badge_font.into());
+                let before = canvas().copy(&r);
+                let single = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+                for ((row, line), cap) in rows.iter().zip(&lines).zip(&caps) {
+                    let mut text = to_windows(line);
+                    text.left += px(INDENT);
+                    text.right -= px(INDENT);
+                    if !row.key.is_empty() {
+                        SetTextColor(dc, color(look.outline_color));
+                        let (mut place, format) = cap.map_or((text, single), |c| (to_windows(&c), single | DT_CENTER));
+                        DrawTextW(dc, &mut wide(&row.key), &mut place, format);
+                        text.left += keys;
+                    }
+                    SetTextColor(dc, color(if row.dim { blend(look.bar_text_color, look.bar_color) } else { look.bar_text_color }));
+                    // Windows crashes on a text without any characters.
+                    if !row.text.is_empty() {
+                        DrawTextW(dc, &mut wide(&row.text), &mut text, single | DT_END_ELLIPSIS);
+                    }
+                }
+                canvas().finish(&r, &before, look.bar_opacity as u32);
             }
         }
     }

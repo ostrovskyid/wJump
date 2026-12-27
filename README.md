@@ -56,7 +56,8 @@ Right-click the icon next to the clock and choose *Practise the keys*, or press 
 
 - **Training** asks for an action and you press its keys, as you have set them. wJump is paused meanwhile, so nothing
   happens. New keys are shown first. What was wrong or slow comes up more often, the rest after 1, 2, 4, 8 and 16 days.
-- **Lessons** let you use wJump on a page made for it: hints, names, text, scrolling, items, windows and the CapsLock layer.
+- **Lessons** let you use wJump on a page made for it: hints, names, text, scrolling, items, windows,
+  notifications and the CapsLock layer. Some open a small second window to practise with.
 
 What you have learned is kept in `config.training`, next to the settings.
 
@@ -85,6 +86,18 @@ there. A window keeps its letter while it is open, and a mark you set becomes it
 `Ctrl+'` twice for the previous window. `Up`, `Down` and `Enter` work too, and `/` searches by name,
 also through the tabs of all Chrome, Edge and Firefox windows.
 
+`Shift` with a window's letter closes that window, and the list stays open for the next one.
+`Shift+Enter` closes the chosen one. A window that asks whether to save stays in the list.
+The window you are in is not listed; the leader key, `w`, `x` closes it.
+
+A number and then a window's letter send that window to the virtual desktop with this number. You stay
+where you are, and the list stays open.
+
+**Alt+Tab:** Windows' own list can't get letters. If you want this list there, turn on *Alt+Tab opens this list* in the
+settings under *Shortcuts*. Hold `Alt` and type a letter, or go on with `Tab` and let go of `Alt` to switch. While this is
+on, wJump sees every key you press, which it otherwise does only while hints are showing.
+In windows of apps that run as administrator you still get the one of Windows.
+
 ### Searching
 
 Every search is fuzzy: type parts of words in any order (`as sav` finds "Save as") or leave letters out
@@ -105,10 +118,18 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `y`, hint | copy the text of an item |
 | `l`, hint | copy the address of a link |
 | `n`, hint | click in a notification that is showing: open it, press its buttons or dismiss it. The hints are in a list next to it |
+| `H`, hint | open the list of the last notifications (`Win+N`) with hints: open one, dismiss it, or clear all |
+| `C` | copy the login code in a notification that is showing, or else in the last ones |
+| `u`, hint | click a hidden icon, one behind the arrow next to the clock. With `Shift` its menu |
+| `j`, then `j` `k` | quieter, louder; the list stays, and a held key goes on |
+| `j`, then `h` `l` / `p` / `m` | previous, next track / play or pause / sound off or on |
 | `v`, line, first word, last word | select text and copy it, see below |
+| `Y` | copy the text in a part of the screen, also from pictures and videos, see below |
 | `q` / `e`, the same way | select text and Google it / select text to replace it: type over it or paste |
 | `a`, line, word | put the cursor before a word and type there. With `Shift` on the last letter behind it |
-| `h`, hint / `c`, hint | move the mouse there / middle-click |
+| `h`, hint | move the mouse there. What shows up then gets hints too |
+| `c`, hint | middle-click |
+| `D`, hint, window's letter | drag an item to another window. Then `Space` drops it in the middle, or zoom in first as in the grid |
 | `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button |
 | `g` | click anywhere with a grid, see below |
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
@@ -118,6 +139,9 @@ Press `Ctrl+Space`; a panel shows what can follow. All of these keys can be chan
 | `w`, then `H` `L` `K` `J` | left half, right half, maximize or restore, minimize |
 | `w`, then `y` `u` `b` `n` | quarters: top left, top right, bottom left, bottom right |
 | `w`, then `a` `s` `d` | left, middle, right third |
+| `w`, then `v`, window's letter | this window on the left half, that one on the right |
+| `w`, then `z` | the layouts of Windows (`Win+Z`): press the number on one, then that of a place |
+| `w`, then `t` | keep the window on top of all others, or no longer |
 | `w`, then `c` / `o` | center / move to the other screen |
 | `w`, then `r` | move the window in steps with `H` `J` `K` `L`, with `Shift` make it narrower, taller, shorter or wider, with `Ctrl` in small steps, until `Esc` |
 | `w`, then `x` / `m` + letter | close the window / mark it |
@@ -170,6 +194,12 @@ For places that can't get a hint, such as pictures, maps and games: `Ctrl+Space`
 split into nine parts, and `Q W E` / `A S D` / `Z X C` zoom into one of them. `Space` clicks the middle
 (with `Shift` right-click, with `Ctrl` double-click), `Backspace` zooms out, `M` goes on in mouse mode.
 
+### Text from a part of the screen
+
+`Ctrl+Space`, then `Y`. Zoom in as with the grid, and `Enter` copies the text of that part. For a part that
+does not fit the grid, press `Space` where it starts, zoom in where it ends, and press `Space` again: everything
+from one to the other is copied. An outline shows it. The text is read on your computer.
+
 ### Wrong keyboard layout
 
 Typed `ghbdsn` instead of `привіт`? Select it and press `Ctrl+Space`, then `t`. The text is typed again as
@@ -200,8 +230,8 @@ in that one, or `Tab` and `Shift+Tab` for the next and the one before.
 ## Settings
 
 Click the wJump icon next to the clock, or start wJump a second time. You can change the hotkeys,
-hint letters, your own sequences, the look of the hints and the search bar (themes, colors, fonts, position, corners,
-opacity) and where to look, and export or import everything as a file.
+hint letters, your own sequences, the look of the hints and the search bar (13 themes, colors, fonts, position, corners,
+borders, shadows, spacing, opacity) and where to look, and export or import everything as a file.
 
 The window works without a mouse: press the letter shown next to a page to open it, `/` to find a
 setting and `Ctrl+S` to save.
@@ -239,7 +269,7 @@ git push origin v0.1.0
 ```
 
 Tests: `cargo test`, `node tests/settings.mjs`, `node tests/tutor.mjs`, then `pwsh tests/e2e.ps1` (takes over keyboard and
-mouse for about a minute).
+mouse for about three minutes).
 
 Apps running as administrator can only be clicked if wJump runs as administrator too. The window list marks
 them with "Admin".

@@ -1,6 +1,6 @@
 //! The cheat sheet: every key on one screen, as they are set now. No Windows code.
 
-use crate::commands::Group;
+use crate::commands::{Command, Group};
 use crate::config::{Config, Hotkey};
 use crate::input::{Key, Press};
 use crate::layer::{Action, Map};
@@ -36,6 +36,33 @@ const TYPING: [(&str, &str); 9] = [
     ("Esc", "Close"),
 ];
 
+/// Commands that share a line, or the sheet would not fit on a small screen.
+const TOGETHER: [(&[Command], &str); 9] = [
+    (&[Command::FocusLeft, Command::FocusDown, Command::FocusUp, Command::FocusRight], "Go to the window left, below, above, right"),
+    (&[Command::SnapLeft, Command::SnapRight], "Left half, right half"),
+    (&[Command::TopLeft, Command::TopRight, Command::BottomLeft, Command::BottomRight], "Quarter: top left, right, bottom left, right"),
+    (&[Command::LeftThird, Command::MiddleThird, Command::RightThird], "Left, middle, right third"),
+    (&[Command::SaveScene, Command::Scene], "Save where all windows are, put them back"),
+    (&[Command::DesktopLeft, Command::DesktopRight], "Go to the desktop on the left, right"),
+    (&[Command::TakeLeft, Command::TakeRight], "Take this window to the left, right"),
+    (&[Command::VolumeDown, Command::VolumeUp], "Quieter, louder"),
+    (&[Command::PreviousTrack, Command::NextTrack], "Previous track, next track"),
+];
+/// Their lists have a section each, whose title has the key.
+const LISTS: [Command; 3] = [Command::Windows, Command::Desktops, Command::Sound];
+
+fn commands(c: &Config, group: Group) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = vec![];
+    for (info, key) in c.keys.group(group).filter(|(i, _)| !LISTS.contains(&i.command)) {
+        let text = TOGETHER.iter().find(|t| t.0.contains(&info.command)).map_or(info.label, |t| t.1);
+        match rows.iter_mut().find(|r| r.1 == text) {
+            Some(row) => row.0 += &format!(" {key}"),
+            None => rows.push((key.to_string(), text.to_string())),
+        }
+    }
+    rows
+}
+
 pub fn sections(c: &Config) -> Vec<Section> {
     let section = |title: &str, rows: &[(&str, &str)]| Section {
         title: title.into(),
@@ -50,13 +77,17 @@ pub fn sections(c: &Config) -> Vec<Section> {
     let hotkeys = hotkeys.into_iter().filter_map(|(k, text)| Some((shown(k?), text.to_string())));
     let group = |title: String, group: Group| Section {
         title,
-        rows: c.keys.group(group).map(|(info, key)| (key.to_string(), info.label.to_string())).collect(),
+        rows: commands(c, group),
     };
     // The key that opens a group, as it is set now.
     let opens = |setting: &str| c.keys.iter().find(|(i, _)| i.setting == setting).map_or(' ', |(_, k)| k);
     let mut desktops = group(format!("Leader, {}: desktops", opens("key_desktops")), Group::Desktops);
     desktops.rows.push(("1-9".into(), "Go to that desktop".into()));
     desktops.rows.push(("Shift+1-9".into(), "Take this window there".into()));
+    let mut list = vec![("a-z", "Go to that window"), ("Shift+a-z", "Close it"), ("1-9 a-z", "Send it to that desktop")];
+    if c.alt_tab {
+        list.push(("Alt+Tab", "Opens the list, too"));
+    }
     // In an order that makes columns of about the same height, or they would not fit on a small screen.
     let mut all = vec![
         Section { title: "Anywhere".into(), rows: hotkeys.collect() },
@@ -75,15 +106,13 @@ pub fn sections(c: &Config) -> Vec<Section> {
             ] },
         ),
         section(
-            "Scroll",
-            &[("j k", "Down, up"), ("d u", "Page down, up"), ("h l", "Left, right"), ("g G", "Top, end"), ("Tab 1-9", "Another area")],
-        ),
-        section(
             "Grid",
             &[("q w e a s d z x c", "Zoom in"), ("Space", "Click"), ("m", "Go on with the mouse")],
         ),
+        desktops,
         group("Leader".into(), Group::Main),
         group(format!("Leader, {}: windows", opens("key_windows")), Group::Windows),
+        section("List of windows", &list),
         section(
             "Mouse",
             &[
@@ -95,7 +124,11 @@ pub fn sections(c: &Config) -> Vec<Section> {
                 ("v", "Hold the button, let go"),
             ],
         ),
-        desktops,
+        section(
+            "Scroll",
+            &[("j k", "Down, up"), ("d u", "Page down, up"), ("h l", "Left, right"), ("g G", "Top, end"), ("Tab 1-9", "Another area")],
+        ),
+        group(format!("Leader, {}: sound", opens("key_sound")), Group::Sound),
     ];
     let own = c.sequences.iter().map(|s| (s.key.to_string(), s.name.clone()));
     if !c.sequences.is_empty() {
@@ -174,16 +207,17 @@ pub fn columns(sections: Vec<Section>, most: usize) -> Vec<Vec<Section>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::COMMANDS;
 
     #[test]
     fn every_command_is_there_with_the_key_that_is_set() {
         let (c, _) = Config::parse("key_hints = e\nkey_windows = q\nscroll_hotkey = none");
         let all = sections(&c);
         let rows: Vec<_> = all.iter().flat_map(|s| &s.rows).collect();
-        for i in COMMANDS {
-            assert!(rows.iter().any(|r| r.1 == i.label), "{}", i.label);
+        for (i, key) in c.keys.iter().filter(|(i, _)| !LISTS.contains(&i.command)) {
+            let text = TOGETHER.iter().find(|t| t.0.contains(&i.command)).map_or(i.label, |t| t.1);
+            assert!(rows.iter().any(|r| r.1 == text && r.0.split(' ').any(|k| k == key.to_string())), "{}", i.label);
         }
+        assert!(rows.contains(&&("h j k l".to_string(), "Go to the window left, below, above, right".to_string())));
         assert!(rows.contains(&&("e".to_string(), "Click with a hint".to_string())));
         assert!(all.iter().any(|s| s.title == "Leader, q: windows"));
         assert_eq!(all[0].rows.len(), 3, "a hotkey that is off is left out");
@@ -203,12 +237,12 @@ mod tests {
 
     #[test]
     fn sections_stay_whole_and_in_order() {
-        let all = sections(&Config::parse("layer = on").0);
+        let all = sections(&Config::parse("layer = on\nalt_tab = on").0);
         let titles: Vec<_> = all.iter().map(|s| s.title.clone()).collect();
         let split = columns(all, 4);
         assert!(split.len() <= 4 && split.iter().all(|c| !c.is_empty()));
         let tallest = split.iter().map(|c| c.iter().map(Section::height).sum::<usize>()).max().unwrap();
-        assert!(tallest <= 32, "{tallest} lines are too many for a small screen");
+        assert!(tallest <= 32, "{tallest} lines are too many for a small screen: {:?}", split.iter().map(|c| c.iter().map(|s| (&s.title, s.height())).collect::<Vec<_>>()).collect::<Vec<_>>());
         assert_eq!(split.iter().flatten().map(|s| s.title.clone()).collect::<Vec<_>>(), titles);
     }
 }

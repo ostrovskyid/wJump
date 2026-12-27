@@ -1,6 +1,8 @@
 //! Real mouse input: clicks, drags and scrolling.
 
+use crate::commands::Command;
 use crate::config::Hotkey;
+use crate::desktop;
 use crate::model::Action;
 use std::time::Duration;
 use windows::core::{Error, Result};
@@ -135,6 +137,14 @@ pub fn combination(k: Hotkey) -> Result<()> {
     send(&keys)
 }
 
+/// Win and this key. Shift and Ctrl that are still held from the command are let go of for good:
+/// if they went up just now, pressing them again would leave them down.
+pub fn with_win(vk: VIRTUAL_KEY) -> Result<()> {
+    let mut keys = release_modifiers();
+    keys.extend([key(VK_LWIN, false), key(vk, false), key(vk, true), key(VK_LWIN, true)]);
+    send(&keys)
+}
+
 pub fn toggle_capslock() -> Result<()> {
     send(&[key(VK_CAPITAL, false), key(VK_CAPITAL, true)])
 }
@@ -159,6 +169,59 @@ fn drag_now(from: Point, to: Point) -> Result<()> {
         pause(60);
         send(&[mouse(up, 0)])
     }
+}
+
+/// Drags something from one window into another, which may cover it. Not for the UI thread.
+/// Returns false if the first window could not be reached any more.
+pub fn carry(source: HWND, from: Point, window: HWND, to: Point) -> Result<bool> {
+    const STEPS: i32 = 10;
+    let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+    // Brings a window to the front and waits until it is there.
+    let front = |hwnd: HWND, at: Point| {
+        let _ = desktop::focus(hwnd);
+        (0..50).any(|_| {
+            pause(20);
+            desktop::is_on_top(hwnd, at)
+        })
+    };
+    if !front(source, from) {
+        return Ok(false);
+    }
+    pause(80);
+    let (down, up) = button(true);
+    move_to(from)?;
+    pause(40);
+    let mut press = release_modifiers();
+    press.push(mouse(down, 0));
+    send(&press)?;
+    // Never return early from here on, or the button would stay pressed.
+    let go = |(ax, ay): Point, (bx, by): Point| {
+        for i in 1..=STEPS {
+            let _ = move_to((ax + (bx - ax) * i / STEPS, ay + (by - ay) * i / STEPS));
+            pause(12);
+        }
+    };
+    pause(60);
+    // A drag only starts after some pixels. By then the other window may come.
+    let near = (from.0 + 24, from.1 + 12);
+    go(from, near);
+    pause(60);
+    let arrived = front(window, to);
+    if arrived {
+        go(near, to);
+        pause(150); // many apps show first that something can be dropped there
+        let _ = move_to((to.0 + 1, to.1));
+        pause(60);
+    } else {
+        // Nothing is dropped.
+        let _ = press_escape();
+    }
+    send(&[mouse(up, 0)])?;
+    Ok(arrived)
+}
+
+pub fn press_escape() -> Result<()> {
+    send(&[key(VK_ESCAPE, false), key(VK_ESCAPE, true)])
 }
 
 pub fn move_to((x, y): Point) -> Result<()> {
@@ -205,6 +268,19 @@ fn desktop_key(vk: VIRTUAL_KEY, times: usize) -> Result<()> {
     }
     keys.extend([key(VK_LCONTROL, true), key(VK_LWIN, true)]);
     send(&keys)
+}
+
+/// The volume or the music, as with the keys that some keyboards have for it.
+pub fn sound(command: Command) -> Result<()> {
+    let vk = match command {
+        Command::VolumeDown => VK_VOLUME_DOWN,
+        Command::VolumeUp => VK_VOLUME_UP,
+        Command::PreviousTrack => VK_MEDIA_PREV_TRACK,
+        Command::NextTrack => VK_MEDIA_NEXT_TRACK,
+        Command::Mute => VK_VOLUME_MUTE,
+        _ => VK_MEDIA_PLAY_PAUSE,
+    };
+    send(&[key(vk, false), key(vk, true)])
 }
 
 /// Puts text on the clipboard. Windows wants a window as its owner.

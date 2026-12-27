@@ -64,6 +64,14 @@ impl Tray {
         let _ = unsafe { Shell_NotifyIconW(NIM_ADD, &self.data()) };
     }
 
+    /// Shows a notification.
+    pub fn notify(&self, title: &str, text: &str) {
+        let mut d = NOTIFYICONDATAW { uFlags: NIF_INFO, dwInfoFlags: NIIF_NOSOUND, ..self.data() };
+        title.encode_utf16().take(63).enumerate().for_each(|(i, c)| d.szInfoTitle[i] = c);
+        text.encode_utf16().take(255).enumerate().for_each(|(i, c)| d.szInfo[i] = c);
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+    }
+
     /// Shows the menu at the cursor and waits for a choice.
     pub fn menu(&self) -> Option<Choice> {
         unsafe {

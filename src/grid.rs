@@ -12,6 +12,14 @@ const SMALLEST: i32 = 3;
 pub const HELP: &str =
     "Grid:  Q W E  A S D  Z X C  zoom in   Space  click   Shift  right   Ctrl  double   M  mouse   Backspace   Esc";
 
+/// When copying a part of the screen, before and after its first part was chosen.
+pub const HELP_AREA: &str =
+    "Copy text:  Q W E  A S D  Z X C  zoom in   Enter  copy this part   Space  start here, then choose where it ends   Esc";
+pub const HELP_AREA_END: &str =
+    "Copy text up to:  Q W E  A S D  Z X C  zoom in   Space  copy   Backspace   Esc";
+pub const HELP_DROP: &str =
+    "Drop:  Space  in the middle   Q W E  A S D  Z X C  zoom in first   Backspace   Esc";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Ignore,
@@ -86,6 +94,58 @@ impl Grid {
     }
 }
 
+/// Chooses a part of the screen: one part of the grid, or all from one part to another.
+pub struct Area {
+    pub grid: Grid,
+    /// The part where it starts.
+    pub start: Option<Rect>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Chosen {
+    Ignore,
+    Redraw,
+    Cancel,
+    Done(Rect),
+}
+
+impl Area {
+    pub fn new(screen: Rect) -> Self {
+        Self { grid: Grid::new(screen), start: None }
+    }
+
+    /// What would be taken now.
+    pub fn area(&self) -> Rect {
+        match self.start {
+            // Nothing was chosen since.
+            Some(start) if self.grid.is_whole() => start,
+            Some(start) => start.union(&self.grid.area()),
+            None => self.grid.area(),
+        }
+    }
+
+    pub fn key(&mut self, p: Press) -> Chosen {
+        match p.key {
+            Key::Backspace if self.grid.is_whole() && !p.repeat => match self.start.take() {
+                Some(_) => Chosen::Redraw,
+                None => Chosen::Ignore,
+            },
+            key if clicks(key) && p.repeat => Chosen::Ignore,
+            Key::Space if self.start.is_none() => {
+                self.start = Some(self.grid.area());
+                self.grid = Grid::new(self.grid.areas[0]);
+                Chosen::Redraw
+            }
+            key if clicks(key) => Chosen::Done(self.area()),
+            _ => match self.grid.key(p) {
+                Outcome::Redraw => Chosen::Redraw,
+                Outcome::Cancel => Chosen::Cancel,
+                _ => Chosen::Ignore,
+            },
+        }
+    }
+}
+
 /// These keys click, also with Ctrl or Shift. In the grid they come before a hotkey on the same keys.
 pub fn clicks(key: Key) -> bool {
     matches!(key, Key::Space | Key::Enter)
@@ -117,6 +177,29 @@ mod tests {
         g.key(press(Key::Backspace));
         assert!(g.is_whole());
         assert_eq!(g.key(press(Key::Backspace)), Outcome::Ignore);
+    }
+
+    #[test]
+    fn an_area_goes_from_one_part_to_another() {
+        let screen = Rect::new(0, 0, 900, 900);
+        let mut a = Area::new(screen);
+        a.key(press(Key::Letter('Q')));
+        assert_eq!(a.key(press(Key::Enter)), Chosen::Done(Rect::new(0, 0, 300, 300)), "one part at once");
+        assert_eq!(a.key(press(Key::Space)), Chosen::Redraw);
+        assert_eq!(a.area(), Rect::new(0, 0, 300, 300), "Space twice takes that part, too");
+        a.key(press(Key::Letter('S')));
+        assert_eq!(a.key(press(Key::Space)), Chosen::Done(Rect::new(0, 0, 600, 600)));
+        a.key(press(Key::Backspace));
+        a.key(press(Key::Backspace));
+        assert_eq!((a.start, a.area()), (None, screen));
+        assert_eq!(a.key(press(Key::Backspace)), Chosen::Ignore);
+        // The other way round.
+        for c in "XQ".chars() {
+            a.key(press(Key::Letter(c)));
+        }
+        a.key(press(Key::Space));
+        a.key(press(Key::Letter('A')));
+        assert_eq!(a.area(), Rect::new(0, 300, 400, 700));
     }
 
     #[test]
