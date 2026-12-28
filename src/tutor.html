@@ -63,6 +63,7 @@ table{width:100%;border-collapse:collapse}td{padding:8px 16px;border-top:1px sol
   <p class="lead">With the keys as you have set them.</p>
   <p class="note" id="problem" hidden></p>
   <div class="card row"><span><b>Training</b><br><small id="due"></small></span><button class="main" id="all">Start training</button></div>
+  <div id="tips" hidden><h2>Not used lately</h2><div class="card" id="tiplist"></div></div>
   <h2>Lessons</h2><div class="card" id="lessons"></div>
   <h2>Train one topic</h2><div class="card" id="topics"></div>
 </section>
@@ -328,6 +329,13 @@ chrome.webview.addEventListener('message', ({ data }) => {
     $('due').textContent = `${learned} of ${all} keys learned` + (due ? `, ${due} to repeat today` : '');
     $('topics').innerHTML = rows.map(([name, all, learned, known]) => `<div class="row"><span>${esc(name)}</span><small>${learned} of ${all}</small><div class="bar" title="${known} known well"><i class="some" style="width:${100 * learned / all}%"></i><i style="width:${100 * known / all}%"></i></div><button data-topic="${esc(name)}" aria-label="Train ${esc(name)}">Train</button></div>`).join('');
     for (const b of document.querySelectorAll('[data-topic]')) b.onclick = () => train(b.dataset.topic);
+  }
+  if (kind === 'tips') {
+    const [wait, ...lines] = body.split('\n'), rows = lines.map(l => l.split('\t'));
+    $('tips').hidden = !+wait && !rows.length;
+    $('tiplist').innerHTML = +wait ? `<div class="row"><span><small>Tips for commands you don't use come after ${wait} more after the leader key</small></span></div>`
+      : rows.map(([what, name, why, how]) => `<div class="row"><span><b>${esc(name)}</b><br><small>${esc(why)}</small></span><span>${keys(how)}</span><button data-tip="${esc(what)}" aria-label="Train: ${esc(name)}">Train</button></div>`).join('');
+    for (const b of document.querySelectorAll('[data-tip]')) b.onclick = () => train(b.dataset.tip);
   }
   if (kind === 'ask') ask(body.split('\t'));
   if (kind === 'step') { const k = $('steps').children[step++]; k.className = 'ok'; if (k.dataset.key) k.textContent = k.dataset.key; }

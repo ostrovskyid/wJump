@@ -55,7 +55,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/strategy.rs` | picks full scan or skip-hidden scan per browser window. No Windows code |
 | `src/opened.rs` | which items appeared after a click that opened a menu. No Windows code |
 | `src/commands.rs` | what can follow the leader key: one table for leader, palette and settings. No Windows code |
-| `src/usage.rs` | how often each command was used, for the order after the leader key. No Windows code |
+| `src/usage.rs` | how often each command was used, for the order after the leader key and the tips in the tutor. No Windows code |
 | `src/repeat.rs` | the last action, and finding its item again. No Windows code |
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
 | `src/history.rs`, `src/places.rs` | going back to the last window or text field: the order, and the thread that does it. The first has no Windows code |
@@ -145,7 +145,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   that opens nothing never swallows typing.
 - **Settings page:** `Alt+F4` never reaches the page, so `settings.rs` catches it while a shortcut is being
   recorded. Error texts start with the setting's name (`letters: …`); the page uses it to jump there.
-- **Leader commands:** a new one goes into `COMMANDS` in `commands.rs` and the list in `settings.html`
+- **Leader commands:** a new one goes into `COMMANDS` in `commands.rs`, `TIPS` in `usage.rs` and the list in `settings.html`
   (a test compares them).
 - **Tutor:** training pauses wJump (`MSG_PAUSE`) only while its window has the focus. A key added to `scroll.rs` or
   `mouse.rs`, `grid.rs`, `adjust.rs` or `hints.rs` belongs into the lists in `training.rs`. Its file never has names the user gave (sequences).

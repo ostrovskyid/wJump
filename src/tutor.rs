@@ -219,12 +219,13 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
                 format!("{}\t{}\t{}\t{}\t{}", t.name, t.all, t.learned, t.known, t.due)
             };
             replies.push(("topics", topics.iter().map(line).collect::<Vec<_>>().join("\n")));
+            replies.push(("tips", tips(s)));
             replies.push(("lessons", s.progress.lessons().join(" ")));
         }
-        // An empty topic means all of them.
+        // A topic, or one card. Empty means all of them.
         "train" => {
             let mut all = cards(&s.config);
-            all.retain(|c| body.is_empty() || c.topic == body);
+            all.retain(|c| body.is_empty() || c.topic == body || c.id == body);
             s.round = Round::new(all, &s.progress, today(), now().subsec_nanos());
             tell_app(MSG_PAUSE, s.round.is_some() as usize);
             replies.push(ask(s));
@@ -272,6 +273,26 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
         _ => {}
     });
     replies.iter().for_each(|(kind, body)| reply(kind, body));
+}
+
+/// First how many more commands it takes until there are tips. Then one per line: what to train, what it does,
+/// what it is good for, and its keys.
+fn tips(s: &State) -> String {
+    let usage = files::load_usage(&s.path);
+    let line = |(info, why): (&crate::commands::Info, &str)| {
+        let keys = way_to(&s.config, info.setting)?;
+        // These open a list, which is a topic.
+        let train = match info.setting {
+            "key_windows" => "Windows",
+            "key_desktops" => "Desktops",
+            "key_sound" => "Music and volume",
+            one => one,
+        };
+        let keys = keys.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        Some(fields([train, info.label.trim_end_matches("..."), why, &keys]))
+    };
+    let first = if s.config.leader.is_some_and(|k| !k.win) { usage.until_tips().to_string() } else { String::new() };
+    std::iter::once(first).chain(usage.tips(today()).into_iter().filter_map(line)).collect::<Vec<_>>().join("\n")
 }
 
 fn save(s: &State, replies: &mut Vec<(&str, String)>) {

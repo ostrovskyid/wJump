@@ -262,6 +262,7 @@ Decided 2026-12-28.
 - [x] The commands used most come first after the leader key
 - [x] A hint can be dragged with the mouse
 - [x] Hold `'` to look under the hints
+- [x] The tutor shows commands that are not used, and what they are good for
 
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.

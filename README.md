@@ -60,6 +60,8 @@ Right-click the icon next to the clock and choose *Practise the keys*, or press 
 
 - **Training** asks for an action and you press its keys, as you have set them. wJump is paused meanwhile, so nothing
   happens. New keys are shown first. What was wrong or slow comes up more often, the rest after 1, 2, 4, 8 and 16 days.
+- **Not used lately** shows three commands you don't use, what they are good for and their keys, others every day. It starts once
+  you have used ten commands after the leader key. Hotkeys such as `Ctrl+;` are not counted.
 - **Lessons** let you use wJump on a page made for it: hints, names, text, scrolling, items, windows,
   notifications and the CapsLock layer. Some open a small second window to practise with.
 
