@@ -16,6 +16,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const READ_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// From another process of ours: steps of a sequence were recorded.
+const MSG_RECORDED: u32 = WM_APP + 2;
+
 static PAGE: Page = Page {
     class: w!("wJumpSettings"),
     title: w!("wJump settings"),
@@ -31,6 +34,8 @@ struct State {
     unsaved: bool,
     /// The page waits for the keys of a shortcut.
     recording: bool,
+    /// It has shown the settings, so it can take more.
+    ready: bool,
 }
 
 thread_local!(static STATE: RefCell<State> = RefCell::default());
@@ -41,6 +46,14 @@ pub fn is_open() -> bool {
 
 pub fn run(path: PathBuf) -> Result<()> {
     STATE.with_borrow_mut(|s| s.path = path.clone());
+    if files::has_recorded(&path) {
+        // If it is open already, it doesn't look for them by itself.
+        unsafe {
+            if let Ok(open) = FindWindowW(PAGE.class, None) {
+                let _ = PostMessageW(Some(open), MSG_RECORDED, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
     let Err(e) = webview::run(&PAGE) else { return Ok(()) };
     let text = format!(
         "The settings window needs Microsoft Edge WebView2, which could not start.\n\nYou can edit the settings in Notepad instead.\n\n{e}"
@@ -65,12 +78,26 @@ fn event(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
             reply("pressed", "alt+f4");
             true
         }
+        MSG_RECORDED => {
+            if STATE.with_borrow(|s| s.ready) {
+                show_recorded();
+            }
+            true
+        }
         WM_CLOSE if STATE.with_borrow(|s| s.unsaved) => {
             let text = w!("Close without saving your changes?");
             let style = MB_OKCANCEL | MB_ICONQUESTION;
             unsafe { MessageBoxW(Some(hwnd), text, w!("wJump settings"), style) != IDOK }
         }
         _ => false,
+    }
+}
+
+/// Adds the steps to the form. Nothing changes until the user saves.
+fn show_recorded() {
+    let path = STATE.with_borrow(|s| s.path.clone());
+    if let Some(text) = files::take_recorded(&path) {
+        reply("recorded", &text);
     }
 }
 
@@ -94,6 +121,8 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
             if !problems.is_empty() {
                 reply("bad", &format!("Please check your settings:\n{}", problems.join("\n")));
             }
+            STATE.with_borrow_mut(|s| s.ready = true);
+            show_recorded();
         }
         "dirty" => STATE.with_borrow_mut(|s| s.unsaved = body == "1"),
         "pause" => {

@@ -209,6 +209,31 @@ impl Scanner {
         Ok(parts.join(" < "))
     }
 
+    /// The name of what is clicked at a place, if a sequence can find it again.
+    pub fn name_at(&self, (x, y): (i32, i32)) -> Result<Option<String>> {
+        const MOST: usize = 6;
+        unsafe {
+            let up = self.uia.ControlViewWalker()?;
+            let mut next = self.uia.ElementFromPointBuildCache(POINT { x, y }, &self.walk_cache);
+            for _ in 0..MOST {
+                // At the top there is nothing further up.
+                let Ok(e) = next else { break };
+                let clickable = CLICKABLE.contains(&e.CachedControlType()?) || cached_bool(&e, UIA_IsInvokePatternAvailablePropertyId);
+                let name = e.CachedName()?.to_string();
+                if clickable && !name.trim().is_empty() {
+                    return Ok(Some(name));
+                }
+                next = up.GetParentElementBuildCache(&e, &self.walk_cache);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether what is typed now goes to a password field.
+    pub fn is_in_password(&self) -> bool {
+        unsafe { self.uia.GetFocusedElement().and_then(|e| e.CurrentIsPassword()) }.is_ok_and(|b| b.as_bool())
+    }
+
     /// All texts of a window, in the order of reading.
     pub fn texts(&self, hwnd: HWND) -> Result<Vec<String>> {
         self.texts_in(&unsafe { self.uia.ElementFromHandle(hwnd)? })

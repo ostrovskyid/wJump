@@ -49,6 +49,7 @@ const TIPS: &[(&str, &str)] = &[
     ("key_drag", "Drop a file in another window"),
     ("key_layout", "For text typed with the wrong keyboard layout"),
     ("key_mouse", "Small moves, and holding the button"),
+    ("key_record", "Do something once, and one key does it from then on"),
     ("key_report", "Hints that are missing or wrong can then be fixed"),
 ];
 

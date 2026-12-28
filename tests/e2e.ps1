@@ -684,6 +684,42 @@ try {
     Hints; Tap $ESC
     Check 'and hints again when it is allowed' ((ShownCount) -eq $n + 1)
     #endregion
+    #region recording
+    # Its result opens the settings window, and one of the user must not get it.
+    if ([W.U]::FindWindow('wJumpSettings', [NullString]::Value) -ne 0) { throw 'Close the settings window of wJump first' }
+    $recorded = [IO.Path]::ChangeExtension($config, 'recorded')
+    # Reads the steps before the settings window takes them, and closes that one.
+    function StopRecording {
+        Leader 'Q'
+        $found = WaitFor { Test-Path $recorded } 3000
+        $text = if ($found) { @(Lines $recorded) } else { @('', '') }
+        $taken = WaitFor { -not (Test-Path $recorded) } 15000
+        Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" | Where-Object CommandLine -like '*--settings*' | ForEach-Object { Stop-Process -Id $_.ProcessId }
+        [void](WaitFor { [W.U]::FindWindow('wJumpSettings', [NullString]::Value) -eq 0 }); FocusTarget
+        $text; $taken
+    }
+    NewTarget '-Secret'
+    $alpha = LabelOf 'Alpha'; $row = & $Exe --config $config --dump $hwnd | ForEach-Object { , ($_ -split "`t") } | Where-Object { $_[1] -eq 'Two' }
+    $two = [int[]]([regex]::Matches($row[3], '\d+').Value)
+    function Record { Leader 'Q'; [void](WaitFor { @(Lines $log)[-1] -eq 'recording' }); Start-Sleep -Milliseconds 100; Guard }
+    Record; LeaderHints 'i'; Start-Sleep -Milliseconds 400; Guard; TypeText 'secret'; Start-Sleep -Milliseconds 200
+    $left, $steps, $taken = StopRecording
+    Check 'a password is not recorded' ((LastText) -like '*secret' -and $left -eq 'a password' -and $steps -eq 'click "Editor"')
+    Check 'the settings window takes the recorded steps' $taken
+
+    NewTarget
+    Record; Hints; TypeLabel $alpha; Start-Sleep -Milliseconds 300
+    LeaderHints 'i'; Start-Sleep -Milliseconds 400; Guard; TypeText 'hi yo'; Down $CTRL; Tap ([byte][char]'A'); Up $CTRL; TypeText 'k'
+    [void][W.U]::SetCursorPos(($two[0] + $two[2]) / 2, ($two[1] + $two[3]) / 2); Start-Sleep -Milliseconds 50
+    foreach ($i in 1, 2) { [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+    Start-Sleep -Milliseconds 200; $left, $steps, $taken = StopRecording
+    Check 'hints, typing, keys and the mouse are recorded' ($steps -eq 'click "Alpha" click "Editor" wait 300 type "hi yo" ctrl+a type "k" double-click "Two"' -and $left -eq '')
+    if ($steps -notlike '*double*') { "      $steps / $left" }
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`nsequence = z | Again | $steps"
+    $n = Count 'click:Alpha'; $d = Count 'double:Two'; Leader 'z'
+    Check 'and can be played' ((WaitFor { (Count 'double:Two') -eq $d + 1 } 5000) -and (Count 'click:Alpha') -eq $n + 1 -and (LastText) -eq 'text:k')
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
+    #endregion
     #region reading
     Reload "taskbar = false`nocr_when_empty = false"
     NewTarget '-Empty'

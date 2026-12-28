@@ -153,6 +153,7 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `k`, hint, key | give an item a key of its own, see below |
 | `O`, hint | click something, also in another window, and come back to the text you were typing |
 | `F`, then `Q W E` `A S D` `Z X C` or an arrow | short hints only in that ninth or half of the window |
+| `Q` | record a sequence of your own, and stop recording, see below |
 | `R`, hint | note that this hint is wrong. `Space` instead: a hint is missing, choose where. See below |
 | `t` | fix selected text that was typed in the wrong keyboard layout |
 | `w`, then `h` `j` `k` `l` | go to the window on that side |
@@ -242,8 +243,14 @@ sequence = N | New note | ctrl+n wait 300 type "Hello" enter
 sequence = x | Export | click "File > Export" click "OK"
 ```
 
+The easy way is to record one: press `Ctrl+Space`, `Q`, do the steps as usual, and press the same keys again. The settings
+open with the steps written down. Choose a key and a name, and save. While it records, the icon next to the clock is a red dot;
+after five minutes or 100 steps it stops by itself. Keys, typed text and clicks are recorded, with hints or the mouse.
+Dragging and most other wJump commands are left out, and so are clicks on things without a name; the settings say so.
+Text in password fields is not recorded, but a terminal doesn't say that it is asking for a password. So don't type one there.
+
 A step is a key or combination, `type "text"`, `click "name"` (an item in the window or an entry of a
-classic menu; it waits up to 3 seconds for it) or `wait` with milliseconds. If an item is missing or two
+classic menu; it waits up to 3 seconds for it), the same with `double-click` and `right-click`, or `wait` with milliseconds. If an item is missing or two
 have the same name, the sequence stops. An app can have its own under `[app]`. Don't put passwords there:
 the file is plain text.
 

@@ -2,15 +2,17 @@
 //! Written as `n | New note | ctrl+n wait 300 type "Hello" click "Save as"`.
 
 use crate::config::Hotkey;
+use crate::model::Action;
 
 const MAX_WAIT: u32 = 10_000;
+const CLICKS: [(&str, Action); 3] = [("click", Action::Click), ("double-click", Action::DoubleClick), ("right-click", Action::RightClick)];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Keys(Hotkey),
     Type(String),
     /// Click the item with this name, or run this entry of a classic menu.
-    Click(String),
+    Click(Action, String),
     /// Milliseconds.
     Wait(u32),
 }
@@ -54,12 +56,16 @@ fn parse_steps(text: &str) -> Result<Vec<Step>, String> {
         let mut next = || words.next().map(|w| w.0).filter(|w| !w.is_empty());
         steps.push(match word.to_lowercase().as_str() {
             "type" => Step::Type(next().ok_or("type needs a text, as in type \"Hello\"")?),
-            "click" => Step::Click(next().ok_or("click needs a name, as in click \"Save as\"")?),
             "wait" => {
                 let ms = next().and_then(|n| n.parse().ok()).filter(|n| (1..=MAX_WAIT).contains(n));
                 Step::Wait(ms.ok_or(format!("wait needs milliseconds, from 1 to {MAX_WAIT}"))?)
             }
-            _ => Step::Keys(Hotkey::parse_any(&word)?),
+            other => match CLICKS.iter().find(|c| c.0 == other) {
+                Some(&(kind, action)) => {
+                    Step::Click(action, next().ok_or(format!("{kind} needs a name, as in {kind} \"Save as\""))?)
+                }
+                None => Step::Keys(Hotkey::parse_any(&word)?),
+            },
         });
     }
     Ok(steps)
@@ -94,15 +100,25 @@ fn words(text: &str) -> Result<Vec<(String, bool)>, String> {
 
 impl std::fmt::Display for Sequence {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{} | {} |", self.key, self.name)?;
-        let quoted = |t: &str| t.replace('"', "\"\"");
-        self.steps.iter().try_for_each(|s| match s {
-            Step::Keys(k) => write!(f, " {k}"),
-            Step::Type(t) => write!(f, " type \"{}\"", quoted(t)),
-            Step::Click(t) => write!(f, " click \"{}\"", quoted(t)),
-            Step::Wait(ms) => write!(f, " wait {ms}"),
-        })
+        write!(f, "{} | {} | {}", self.key, self.name, written(&self.steps))
     }
+}
+
+/// How a sequence names this kind of click.
+pub fn click_word(action: Action) -> Option<&'static str> {
+    CLICKS.iter().find(|c| c.1 == action).map(|c| c.0)
+}
+
+/// The steps as they stand in the settings.
+pub fn written(steps: &[Step]) -> String {
+    let quoted = |t: &str| t.replace('"', "\"\"");
+    let step = |s: &Step| match s {
+        Step::Keys(k) => k.to_string(),
+        Step::Type(t) => format!("type \"{}\"", quoted(t)),
+        Step::Click(action, t) => format!("{} \"{}\"", click_word(*action).unwrap_or("click"), quoted(t)),
+        Step::Wait(ms) => format!("wait {ms}"),
+    };
+    steps.iter().map(step).collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, PartialEq)]
@@ -143,11 +159,11 @@ mod tests {
 
     #[test]
     fn steps_are_read_and_written() {
-        let text = "n | New note | ctrl+n wait 300 type \"Say \"\"hi\"\" | now\" click \"File > Save as\" click OK enter";
+        let text = "n | New note | ctrl+n wait 300 type \"Say \"\"hi\"\" | now\" click \"File > Save as\" double-click OK right-click A";
         let s = Sequence::parse(text).unwrap();
         assert_eq!((s.key, s.name.as_str(), s.steps.len()), ('n', "New note", 6));
         assert_eq!(s.steps[2], Step::Type("Say \"hi\" | now".into()));
-        assert_eq!(s.steps[3], Step::Click("File > Save as".into()));
+        assert_eq!(s.steps[3], Step::Click(Action::Click, "File > Save as".into()));
         assert_eq!(Sequence::parse(&s.to_string()), Ok(s));
     }
 
@@ -165,6 +181,7 @@ mod tests {
             ("n | A | \"x\"", "before \"x\""),
             ("n | A | wait 99999", "milliseconds"),
             ("n | A | click \"\"", "needs a name"),
+            ("n | A | right-click", "right-click needs a name"),
         ] {
             let e = Sequence::parse(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");

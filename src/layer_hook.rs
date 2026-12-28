@@ -3,7 +3,7 @@
 
 use crate::action::{self, is_down};
 use crate::layer::{Event, Layer, Map, Step, CAPSLOCK, RIGHT_SHIFT};
-use crate::{google, retype};
+use crate::{google, record_hook, retype};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
@@ -101,6 +101,7 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 
 fn carry_out(steps: Vec<Step>) {
     for step in steps {
+        record_hook::layer_step(&step);
         // Nothing sensible can be done if Windows refuses a key.
         let _ = match step {
             Step::Down(vk) => action::press(vk, false),

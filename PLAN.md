@@ -276,12 +276,19 @@ Decided 2026-12-28.
 
 Warp shows nothing to other programs, so its text is read. Its buttons without text can't have hints; the grid reaches them.
 
+## Stage 24: recording sequences
+
+Decided 2026-12-28.
+
+- [x] Leader, `Q` records keys, text and clicks; the settings open with the steps
+- [x] Sequences can double-click and right-click
+
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 
 ## Not planned
 
-Only if a real need shows up: scripting, recording macros, launching apps, searching
+Only if a real need shows up: scripting, launching apps, searching
 files, zoom, animations, statistics, clipboard history, Vim editing in every app.
 
 **Windows only for now** (decided 2026-12-23). No cross-platform layer until a second system is wanted.

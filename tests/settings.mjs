@@ -171,6 +171,15 @@ try {
   check('a sequence is saved', await until(() => readFileSync(config, 'utf8').includes('sequence = N | New   note | ctrl+n type "a | b"')) && await js(`document.querySelectorAll('.sequence').length === 1 && document.getElementById('save').disabled`), readFileSync(config, 'utf8').match(/^sequence.*/m)?.[0]);
   await js(`document.querySelector('.sequence button').click(); document.getElementById('save').click()`);
   check('and removed again', await until(() => readFileSync(config, 'utf8') === text));
+  // Recorded while the window is open: it takes the steps when wJump opens it once more.
+  const recorded = join(dir, 'config.recorded');
+  writeFileSync(recorded, 'a password\nctrl+n type "a | b" enter');
+  spawn(exe, ['--settings', '--config', config], { env });
+  const row = () => js(`[...document.querySelectorAll('.sequence input')].map(i => i.value).join('~')`);
+  check('recorded steps are added', await until(async () => await row() === '~~ctrl+n type "a | b" enter') && !existsSync(recorded), await row());
+  check('it says what was left out, and waits for the key', (await status()).endsWith('Left out: a password') && await js(`document.activeElement === document.querySelector('.sequence .cap input')`), await status());
+  check('nothing is saved yet', readFileSync(config, 'utf8') === text && !await js(`document.getElementById('save').disabled`));
+  await js(`document.getElementById('discard').click()`);
   await js(`document.querySelector('[data-board=q]').click(); document.getElementById('record').click()`);
   await press('KeyT', 'е', 84, 2);
   check('a CapsLock key is set on the drawn keyboard', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w q=ctrl+t', await js(`document.getElementById('layer_keys').value`));

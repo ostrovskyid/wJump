@@ -87,15 +87,7 @@ impl Keyboard {
     /// After `release`: gives a key we took to the app after all. If it is still held, the app gets
     /// everything that follows from the key itself, such as its auto-repeat.
     pub fn hand_over(&mut self, key: Key) -> Result<()> {
-        let vk = match key {
-            Key::Up => VK_UP,
-            Key::Down => VK_DOWN,
-            Key::Left => VK_LEFT,
-            Key::Right => VK_RIGHT,
-            Key::Enter => VK_RETURN,
-            _ => return Ok(()),
-        }
-        .0;
+        let Some(VIRTUAL_KEY(vk)) = arrow(key) else { return Ok(()) };
         let sent = action::press(vk, false);
         // Asked only now: it may go up while we send, and the hook still takes that.
         let still_held = SWALLOWED[vk as usize].swap(false, Relaxed);
@@ -111,6 +103,18 @@ impl Keyboard {
             }
         }
     }
+}
+
+/// Those that `hand_over` can give to an app.
+pub fn arrow(key: Key) -> Option<VIRTUAL_KEY> {
+    Some(match key {
+        Key::Up => VK_UP,
+        Key::Down => VK_DOWN,
+        Key::Left => VK_LEFT,
+        Key::Right => VK_RIGHT,
+        Key::Enter => VK_RETURN,
+        _ => return None,
+    })
 }
 
 fn any_swallowed() -> bool {
@@ -210,6 +214,11 @@ fn swallow(vk: VIRTUAL_KEY, up: bool, alt: bool, shift: bool, was_down: bool, ti
     true
 }
 
+/// True for keys that are for the hints, not for an app.
+pub fn takes(vk: VIRTUAL_KEY) -> bool {
+    CAPTURING.load(Relaxed) || SWALLOWED.get(vk.0 as usize).is_some_and(|s| s.load(Relaxed))
+}
+
 /// Shift and Ctrl as they count for a click of the mouse.
 pub fn mods() -> Mods {
     Mods {
@@ -248,7 +257,7 @@ pub fn decode(wparam: WPARAM, lparam: LPARAM, target: HWND) -> Press {
     Press { key, text, mods, repeat: lparam.0 & 4 != 0 }
 }
 
-fn is_capslock_on() -> bool {
+pub fn is_capslock_on() -> bool {
     unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 }
 }
 

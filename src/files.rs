@@ -97,6 +97,26 @@ pub fn add_report(config: &Path, line: &str) -> io::Result<()> {
     write(&path, &report::add(&before, line))
 }
 
+/// The steps of a sequence on their way to the settings window, which takes them away.
+fn recorded(config: &Path) -> PathBuf {
+    config.with_extension("recorded")
+}
+
+pub fn save_recorded(config: &Path, text: &str) -> io::Result<()> {
+    write(&recorded(config), text)
+}
+
+pub fn has_recorded(config: &Path) -> bool {
+    recorded(config).exists()
+}
+
+pub fn take_recorded(config: &Path) -> Option<String> {
+    let path = recorded(config);
+    let text = std::fs::read_to_string(&path).ok();
+    let _ = std::fs::remove_file(path);
+    text
+}
+
 /// What was learned in the tutor, also next to the settings.
 fn progress(config: &Path) -> PathBuf {
     config.with_extension("training")

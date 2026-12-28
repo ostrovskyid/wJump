@@ -32,6 +32,8 @@ mod overlay;
 mod picture;
 mod places;
 mod pointer;
+mod record;
+mod record_hook;
 mod repeat;
 mod report;
 mod retype;

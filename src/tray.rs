@@ -23,6 +23,8 @@ pub enum Choice {
 pub struct Tray {
     hwnd: HWND,
     icon: HICON,
+    /// A red dot while a sequence is recorded.
+    recording: Option<HICON>,
 }
 
 /// Passes icon events from the window procedure to the message loop.
@@ -41,7 +43,7 @@ pub fn forward(hwnd: HWND, msg: u32, l: LPARAM) -> bool {
 
 impl Tray {
     pub fn new(hwnd: HWND) -> Result<Self> {
-        let tray = Self { hwnd, icon: load_icon(true)? };
+        let tray = Self { hwnd, icon: load_icon(true)?, recording: None };
         tray.add();
         Ok(tray)
     }
@@ -53,15 +55,25 @@ impl Tray {
             uID: 1,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: MSG_ICON,
-            hIcon: self.icon,
+            hIcon: self.recording.unwrap_or(self.icon),
             ..Default::default()
         };
-        "wJump".encode_utf16().enumerate().for_each(|(i, c)| d.szTip[i] = c);
+        let tip = if self.recording.is_some() { "wJump is recording" } else { "wJump" };
+        tip.encode_utf16().enumerate().for_each(|(i, c)| d.szTip[i] = c);
         d
     }
 
     pub fn add(&self) {
         let _ = unsafe { Shell_NotifyIconW(NIM_ADD, &self.data()) };
+    }
+
+    pub fn set_recording(&mut self, on: bool) {
+        let before = self.recording.take();
+        self.recording = if on { red_dot().ok() } else { None };
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data()) };
+        if let Some(icon) = before {
+            let _ = unsafe { DestroyIcon(icon) };
+        }
     }
 
     /// Shows a notification.
@@ -104,6 +116,15 @@ impl Drop for Tray {
             let _ = DestroyIcon(self.icon);
         }
     }
+}
+
+fn red_dot() -> Result<HICON> {
+    const SIZE: i32 = 32;
+    // Twice the distance from the middle, which is between two pixels.
+    let is_in = |i: i32| (2 * (i % SIZE) - SIZE + 1).pow(2) + (2 * (i / SIZE) - SIZE + 1).pow(2) <= 26 * 26;
+    let pixels: Vec<u8> = (0..SIZE * SIZE).flat_map(|i| if is_in(i) { [0x3C, 0x3C, 0xF0, 0xFF] } else { [0; 4] }).collect();
+    let mask = [0u8; (SIZE * SIZE / 8) as usize];
+    unsafe { CreateIcon(None, SIZE, SIZE, 1, 32, mask.as_ptr(), pixels.as_ptr()) }
 }
 
 /// The icon that `build.rs` put into the exe, in the small or the normal size.

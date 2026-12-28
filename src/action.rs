@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 type Point = (i32, i32);
 
-/// Marks keys sent by wJump, so the CapsLock layer leaves them alone.
+/// Marks keys and clicks sent by wJump, so the CapsLock layer and the recorder leave them alone.
 pub const OURS: usize = 0x774A_756D;
 /// 10 ms apart. This is on the UI thread, so not for long.
 const CLIPBOARD_TRIES: u32 = 20;
@@ -449,6 +449,6 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
 }
 
 fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
-    let mi = MOUSEINPUT { dwFlags: flags, mouseData: data as u32, ..Default::default() };
+    let mi = MOUSEINPUT { dwFlags: flags, mouseData: data as u32, dwExtraInfo: OURS, ..Default::default() };
     INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }
 }

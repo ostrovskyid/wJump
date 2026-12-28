@@ -67,6 +67,8 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/select.rs` | choosing text to copy, Google or replace, or a place for the cursor: by line, first letters or word. No Windows code |
 | `src/picture.rs` | pixels of the screen, and whether a place is empty |
 | `src/sequence.rs` | the user's own key sequences: parsing, and which item a name means. No Windows code |
+| `src/record.rs` | turns keys and clicks into the steps of a sequence. No Windows code |
+| `src/record_hook.rs` | sees keys and clicks while the user records, on threads of its own |
 | `src/layouts.rs` | what a text would be in another keyboard layout. No Windows code |
 | `src/retype.rs` | fixes the selected text with it |
 | `src/clipboard.rs` | copies the selected text and puts the clipboard back |
@@ -183,6 +185,10 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   the old clipboard, which can be a password.
 - **Sequences:** start once Shift and Ctrl are up: a key going up between mouse down and up cancels some clicks.
   An item is clicked only if exactly one has the name. Never log a step.
+- **Recording:** its hooks are there only while the user records, and take nothing. They ignore what carries `OURS`, so
+  `App::record` and the CapsLock layer (`layer_step`) tell what we do for the user. A new effect that ends a session is
+  "left out" by itself. Never log a step. Text in password fields must stay out (`is_in_password`).
+- **Recorded steps** go to the settings window in `config.recorded`, which it deletes once read.
 - **Keys we send** pass the hook for hints once those are gone, also while the user still holds that key. While
   hints show they must not: the CapsLock layer sends Esc and arrows to them.
 - **Typing names** (`type_names`): `type_name` in `session.rs` sees keys first and returns None for all that mean the

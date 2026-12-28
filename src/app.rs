@@ -27,7 +27,8 @@ use crate::tabs::{Tabs, MSG_TABS};
 use crate::usage::Usage;
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
-use crate::{action, adjust, alt_tab, arrange, desktop, files, google, grid, help, hints, layer_hook, menus, mouse, scroll, settings, tutor};
+use crate::record::Recorded;
+use crate::{action, adjust, alt_tab, arrange, desktop, files, google, grid, help, hints, layer_hook, menus, mouse, record_hook, scroll, settings, tutor};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
@@ -88,6 +89,9 @@ const RETURN_MS: u32 = 100;
 const COME_BACK_TIMER: usize = 8;
 /// Time for a window to take a click before the user goes back to the one before.
 const COME_BACK_MS: u32 = 200;
+/// Nobody records for so long, so it was forgotten.
+const RECORD_TIMER: usize = 9;
+const RECORD_MS: u32 = 5 * 60 * 1000;
 /// How long to wait for a notification to close after its button was clicked.
 const RETURN_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a window may take to come to the front.
@@ -181,6 +185,10 @@ struct App {
     running: Option<Running>,
     opening: Option<Opening>,
     playing: Option<Playing>,
+    /// The user records a sequence.
+    recording: Option<record_hook::Running>,
+    /// It ended, and its steps are on their way.
+    recorded: Option<Receiver<Recorded>>,
     /// Which hint letters items had before.
     hint_letters: Letters,
     /// How often commands were used.
@@ -265,6 +273,8 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         running: None,
         opening: None,
         playing: None,
+        recording: None,
+        recorded: None,
         paused: false,
         off: false,
         active_hook: None,
@@ -370,6 +380,9 @@ impl App {
                     self.message(desktop::active(), "That could not be dragged there");
                 }
             }
+            record_hook::MSG_RECORDED => self.show_recorded(),
+            record_hook::MSG_FULL => self.stop_recording(),
+            WM_TIMER if msg.wParam.0 == RECORD_TIMER => self.stop_recording(),
             keyboard::MSG_UNHOOK => self.keyboard.unhook_if_idle(),
             WM_TIMER if msg.wParam.0 == MESSAGE_TIMER => self.hide_message(),
             WM_TIMER if msg.wParam.0 == WATCH_TIMER => self.watch(),
@@ -899,6 +912,9 @@ impl App {
         if let Some(command) = self.running.as_mut().and_then(|r| r.session.used.take()) {
             self.usage.add(command);
         }
+        if self.recording.is_some() {
+            self.record(&effect);
+        }
         // Never log an item's name: it can be private.
         match effect {
             Effect::PlaceHints => self.place_hints(),
@@ -1181,6 +1197,10 @@ impl App {
                 retype::fix_selection();
                 self.log("fix the layout");
             }
+            Effect::Record => {
+                self.end();
+                self.toggle_recording(target);
+            }
             Effect::Play(index) => {
                 self.end();
                 self.play(index);
@@ -1246,7 +1266,7 @@ impl App {
                 pause = ms;
                 Ok(())
             }
-            Step::Click(_) => {
+            Step::Click(..) => {
                 let _ = unsafe { KillTimer(Some(self.overlay.hwnd), PLAY_TIMER) };
                 // Earlier steps may have opened another window.
                 let target = desktop::active();
@@ -1263,7 +1283,7 @@ impl App {
     /// The window was scanned for the item that a sequence clicks next.
     fn click_found(&mut self, found: Option<Found>) {
         let Some(p) = &mut self.playing else { return };
-        let Some(Step::Click(name)) = p.steps.front() else { return };
+        let Some(Step::Click(action, name)) = p.steps.front() else { return };
         let Found { elements, menu } = found.unwrap_or_default();
         let names = elements.iter().map(|e| e.name.as_str()).chain(menu.iter().map(|m| m.path.as_str()));
         let late = p.looking.is_some_and(|since| since.elapsed() > FIND_TIMEOUT);
@@ -1281,7 +1301,7 @@ impl App {
             _ => return self.play_after(FIND_MS),
         };
         let result = match elements.get(index) {
-            Some(e) => action::click(Action::Click, e.rect.center()),
+            Some(e) => action::click(*action, e.rect.center()),
             None => match menu[index - elements.len()].run {
                 Run::Menu(id) => menus::run(p.target, id),
                 _ => Ok(()),
@@ -1311,6 +1331,98 @@ impl App {
         self.stop_playing();
         self.log("sequence stopped");
         self.message(desktop::active(), why);
+    }
+
+    // --- recording ----------------------------------------------------------------------------
+
+    fn toggle_recording(&mut self, target: HWND) {
+        if self.recording.is_some() {
+            return self.stop_recording();
+        }
+        let c = &self.base;
+        let alt_tab = |shift| Hotkey { ctrl: false, alt: true, shift, win: false, vk: VK_TAB.0 };
+        let mut ours: Vec<_> = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey].into_iter().flatten().collect();
+        if c.alt_tab {
+            ours.extend([alt_tab(false), alt_tab(true)]);
+        }
+        match record_hook::start(self.overlay.hwnd, ours) {
+            Ok(running) => {
+                self.recording = Some(running);
+                self.tray.set_recording(true);
+                unsafe { SetTimer(Some(self.overlay.hwnd), RECORD_TIMER, RECORD_MS, None) };
+                self.log("recording");
+                self.message(target, "Recording. The same keys stop it");
+            }
+            Err(e) => {
+                self.log(&format!("recording failed: {e}"));
+                self.message(target, "Windows didn't allow that");
+            }
+        }
+    }
+
+    fn stop_recording(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), RECORD_TIMER) };
+        if let Some(running) = self.recording.take() {
+            self.recorded = running.finish();
+            self.tray.set_recording(false);
+        }
+    }
+
+    /// The settings window shows the steps, to give them a key and a name. They are never logged.
+    fn show_recorded(&mut self) {
+        let Some(done) = self.recorded.take().and_then(|r| r.recv().ok()) else { return };
+        self.log(&format!("recorded {} steps", done.count));
+        if done.count == 0 {
+            let why = if done.left_out.is_empty() { "Nothing was recorded".into() } else { format!("Nothing was recorded. Left out: {}", done.left_out) };
+            return self.message(desktop::active(), &why);
+        }
+        match files::save_recorded(&self.config_path, &format!("{}\n{}", done.left_out, done.steps)) {
+            Ok(()) => self.open("--settings"),
+            Err(e) => {
+                self.log(&format!("recorded: {e}"));
+                self.message(desktop::active(), "The recording could not be saved");
+            }
+        }
+    }
+
+    /// Clicks of ours go by the name of the item, not by what Windows says is at that place.
+    fn record(&self, effect: &Effect) {
+        let Some(r) = &self.running else { return };
+        let s = &r.session;
+        let all = || s.elements.iter().map(|e| e.name.as_str()).chain(s.menu.iter().map(|m| m.path.as_str()));
+        // Only if that name alone leads to it.
+        let clear = |index: usize| all().nth(index).filter(|n| !n.trim().is_empty() && pick(all(), n) == Pick::One(index));
+        match *effect {
+            Effect::Click(action, at) | Effect::OpenMenu(action, at) => {
+                match s.elements.iter().position(|e| e.rect.center() == at) {
+                    Some(index) => record_hook::clicked(action, clear(index), at),
+                    None => {
+                        self.overlay.hide(); // or our own window would be what is there
+                        record_hook::clicked_at(action, at);
+                    }
+                }
+                if s.come_back {
+                    record_hook::leave_out("coming back after a click");
+                }
+            }
+            Effect::RunMenu(id) => {
+                let index = s.menu.iter().position(|m| m.run == Run::Menu(id));
+                record_hook::clicked(Action::Click, index.and_then(|i| clear(s.elements.len() + i)), (0, 0));
+            }
+            Effect::ClickHere(action) => {
+                self.overlay.hide();
+                record_hook::clicked_at(action, desktop::mouse());
+            }
+            Effect::ClickHereAndEnd => record_hook::clicked_at(Action::Click, desktop::mouse()),
+            Effect::HandOver(key) => {
+                if let Some(vk) = keyboard::arrow(key) {
+                    record_hook::key(vk.0, record_hook::now());
+                }
+            }
+            Effect::End | Effect::Fail(_) | Effect::Record | Effect::OpenTutor => {}
+            ref other if other.is_final() => record_hook::leave_out("other wJump keys"),
+            _ => {}
+        }
     }
 
     fn save_letters(&mut self) {

@@ -127,6 +127,8 @@ pub enum Effect {
     /// Correct the selected text.
     FixLayout,
     OpenTutor,
+    /// Start to record a sequence, or stop.
+    Record,
     /// One of the user's own sequences, by its number.
     Play(usize),
     MoveMouse(i32, i32),
@@ -141,12 +143,12 @@ pub enum Effect {
 }
 
 impl Effect {
-    fn is_final(&self) -> bool {
+    pub fn is_final(&self) -> bool {
         use Effect::*;
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Play(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | HandOver(_)
         )
     }
 }
@@ -330,6 +332,7 @@ impl Session {
             Command::Adjust => Effect::StartAdjusting,
             Command::Grid => self.show_mode(Mode::Grid(Grid::new(self.window))),
             Command::FixLayout => Effect::FixLayout,
+            Command::Record => Effect::Record,
             Command::Tutor => Effect::OpenTutor,
             _ => Effect::Window(command),
         }
@@ -1932,6 +1935,13 @@ mod tests {
         let links = found(&["https://a.example/", "https://b.example/"], &[]);
         assert_eq!(s.scanned(1, Find::Links, Some(links), &mut labels, STEP), [PlaceHints]);
         assert_eq!(keys(&mut s, "s"), [Copy("https://b.example/".into())]);
+    }
+
+    #[test]
+    fn recording_starts_and_stops_with_its_key() {
+        let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+        assert_eq!(keys(&mut s, "Q"), [Record]);
+        assert!(Record.is_final());
     }
 
     #[test]

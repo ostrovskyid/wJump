@@ -1,5 +1,5 @@
 # Test window: appends every interaction it receives to $Out.
-param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$Page, [switch]$TwoAreas, [string]$Title = 'wJump test target', [string]$First = 'Alpha')
+param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$Page, [switch]$TwoAreas, [switch]$Secret, [string]$Title = 'wJump test target', [string]$First = 'Alpha')
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Windows.Forms;
@@ -24,6 +24,7 @@ $file.add_DropDownOpened({ Note 'menu:opened' })
 [void]$file.DropDownItems.Add($open)
 [void]$menu.Items.Add($file)
 $text = [Windows.Forms.TextBox]@{ Left = 20; Top = 40; Width = 200; AccessibleName = 'Editor' }
+$text.UseSystemPasswordChar = $Secret
 $text.add_TextChanged({ Note "text:$($text.Text)" })
 $button = [Windows.Forms.Button]@{ Text = $First; Left = 20; Top = 80; Width = 120; Height = 30 }
 $button.add_Click({ Note 'click:Alpha' })
