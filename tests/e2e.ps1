@@ -177,7 +177,7 @@ try {
     # Another window with the letter X.
     function OpenThird {
         Remove-Item -LiteralPath $more -ErrorAction Ignore
-        $script:third = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$here\target.ps1`"", '-Out', "`"$more`"", '-Title', '"Wombat window"'
+        $script:third = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$here\target.ps1`"", '-Out', "`"$more`"", '-Title', '"Wombat window"', '-First', 'Zebra'
         if (-not (WaitFor { (Lines $more) -like 'hwnd:*' } 15000)) { throw 'third window did not open' }
         $script:wombat = [IntPtr][long](@(Lines $more) -like 'hwnd:*')[0].Substring(5)
         $script:hwnd = $wombat; FocusTarget; Leader 'wmX'; Start-Sleep -Milliseconds 100
@@ -616,6 +616,30 @@ try {
     if (OverlayVisible) { Tap $ESC }
     Check 'Esc closes the list' (WaitFor { -not (OverlayVisible) } 1000)
     $hwnd = $first; FocusTarget
+    #endregion
+    #region parts
+    $n = ShownCount; Hints; $all = @(Lines $log | Where-Object { $_ -like 'shown*' })[-1]; Tap $ESC; Start-Sleep -Milliseconds 100
+    Leader 'F'; Start-Sleep -Milliseconds 80; $n = ShownCount; Guard; Tap ([byte][char]'Q'); WaitShown $n
+    $part = @(Lines $log | Where-Object { $_ -like 'shown*' })[-1]; Tap $ESC; Start-Sleep -Milliseconds 100
+    $count = { [int]($args[0] -replace '.*elements=(\d+).*', '$1') }
+    Check 'leader, F shows hints only in one part' ((& $count $part) -gt 0 -and (& $count $part) -lt (& $count $all))
+    $alpha = LabelOf 'Alpha'; $reports = [IO.Path]::ChangeExtension($config, 'reports')
+    LeaderHints 'R'; TypeLabel $alpha
+    Check 'leader, R notes a wrong hint, without its name' ((WaitFor { "$(Lines $reports)" -like '*wrong: 50000*named invokable*' } 2000) -and "$(Lines $reports)" -notlike '*Alpha*')
+    LeaderHints 'R'; Tap $SPACE; Start-Sleep -Milliseconds 80; Guard; Tap $SPACE
+    Check 'leader, R, Space notes a missing one' (WaitFor { "$(Lines $reports)" -match 'missing \| at (49|50)% (49|50)% ' } 2000)
+    OpenThird; Leader 'wvx'; [void](WaitFor { (Left $wombat) -gt 300 -and (Active) -eq $first } 2000); Start-Sleep -Milliseconds 300
+    LeaderHints 'i'; TypeText 'A'; Start-Sleep -Milliseconds 200
+    foreach ($case in @('Alpha', $events, 'in the same window'), @('Zebra', $more, 'in another window')) {
+        $before = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$before); $was = LastText
+        LeaderHints 'O'; Tap $SLASH; Start-Sleep -Milliseconds 60; Guard; TypeText $case[0]; Start-Sleep -Milliseconds 60; Tap $ENTER
+        $clicked = WaitFor { (Lines $case[1]) -contains 'click:Alpha' } 2000
+        [void](WaitFor { @(Lines $log)[-1] -eq 'came back' } 1500); Start-Sleep -Milliseconds 300
+        $now = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$now)
+        Guard; TypeText 'k'
+        Check "leader, O clicks $($case[2]) and comes back to the text" ($clicked -and $now -eq $before -and (WaitFor { (LastText) -ne $was -and (LastText) -like '*k*' } 1500))
+    }
+    $third.Kill(); $hwnd = $first; FocusTarget
     #endregion
     #region icons
     Leader 'j'; Start-Sleep -Milliseconds 100; Tap ([byte][char]'J'); Start-Sleep -Milliseconds 100; Tap ([byte][char]'K'); Start-Sleep -Milliseconds 100

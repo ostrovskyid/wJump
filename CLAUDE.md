@@ -13,7 +13,7 @@ cargo test -- --ignored           # moves a window of its own between two real v
 cargo clippy --all-targets        # keep it free of warnings
 cargo build --release             # target\release\wjump.exe
 node tests/settings.mjs           # real settings window, own config; no keyboard or mouse needed
-node tests/tutor.mjs              # real tutor window, the same way
+node tests/tutor.mjs              # real tutor window, the same way. Not both at once, nor with a tutor open
 pwsh tests/e2e.ps1 -Only mouse,words   # real hotkey, keys and clicks in a test window; only these parts
 pwsh tests/e2e.ps1 -Parts         # names of all parts
 target\release\wjump.exe --settings       # settings window (--config FILE for another file)
@@ -56,6 +56,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/opened.rs` | which items appeared after a click that opened a menu. No Windows code |
 | `src/commands.rs` | what can follow the leader key: one table for leader, palette and settings. No Windows code |
 | `src/usage.rs` | how often each command was used, for the order after the leader key and the tips in the tutor. No Windows code |
+| `src/report.rs` | what is noted about a hint that is missing or wrong. No Windows code |
 | `src/repeat.rs` | the last action, and finding its item again. No Windows code |
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
 | `src/history.rs`, `src/places.rs` | going back to the last window or text field: the order, and the thread that does it. The first has no Windows code |
@@ -140,7 +141,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Drawing:** the overlay has an opacity for each pixel, and `DrawTextW` and `TextOutW` leave see-through pixels. Text goes
   only on a filled box, between `Canvas::copy` and `Canvas::finish`.
 - **Empty text:** never pass an empty text to `DrawTextW`, it crashes.
-- **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others.
+- **Extra windows:** the active window's hints wait at most 60 ms (`GRACE`) for the others, 400 ms if the user wants to come
+  back from the click. Windows that are covered completely are not read (`shows`).
 - **Opened menus:** nothing is shown and no keys are captured until the menu is found, so a click
   that opens nothing never swallows typing.
 - **Settings page:** `Alt+F4` never reaches the page, so `settings.rs` catches it while a shortcut is being
@@ -227,6 +229,14 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   gets there, and it takes the button. So we wait until the place is quiet, and press again if it was taken. Only for text:
   a second press can open an item.
 - **Looking under the hints** (`peeking`): the hook tells us when `'` goes up (`MSG_PEEKED`). Every other key shows the hints again.
+- **Coming back** (`come_back`): the window and its text field are remembered before the scan (`Places::keep`), as the click
+  can change both. A right-click opens a menu, so nobody comes back from that one.
+- **Hints in one part** have letters of their own (`hints::labels`), never those of `Letters`, which can be long.
+- **Reports** (`config.reports`) never have the name of an item, a title or a class of a page: only kinds, sizes and places.
+- **Containers** (`without_containers`) get no hint. In a browser only if a click would reach an item inside anyway:
+  a card there can be clicked itself. After changing it, compare `--scan` of several apps.
+- **Hotkeys are counted apart** from the leader commands, or they would push all others out of the list.
+- **Free keys:** `x` and `z` after the leader key are left to the user's own sequences.
 - **Most used commands** change only the order of the list, never a key.
 - **Google in tests:** never let `e2e.ps1` select real text for it, that would be sent.
 - **Dependencies:** only `windows`, plus `webview2-com` for the settings window. Ask before adding

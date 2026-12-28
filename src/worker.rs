@@ -18,6 +18,8 @@ pub const MSG_SCANNED: u32 = WM_APP + 10;
 
 /// How long the active window's hints may wait for the taskbar and other windows.
 const GRACE: Duration = Duration::from_millis(60);
+/// The same if the item is likely to be in one of those.
+const LONG_GRACE: Duration = Duration::from_millis(400);
 const HELPERS: usize = 2;
 /// How long to look for a menu after a click, and the pause before each look.
 const MENU_WAIT: Duration = Duration::from_millis(900);
@@ -33,6 +35,8 @@ pub struct Request {
     pub other_windows: bool,
     pub menus: bool,
     pub ocr_when_empty: bool,
+    /// Other windows matter as much as the active one, so they get more time.
+    pub patient: bool,
     /// Names of the user's own sequences, for the palette.
     pub sequences: Vec<String>,
     /// For `Find::Opened`.
@@ -213,6 +217,7 @@ fn find(
             let text = Some(ocr::text(area)?).filter(|t| !t.trim().is_empty());
             return Ok(Found { elements: text.map(only_text).into_iter().collect(), menu: vec![] });
         }
+        Find::Place(x, y) => return Ok(Found { elements: vec![only_text(scanner.describe((x, y))?)], menu: vec![] }),
         Find::HiddenIcons => return Ok(Found { elements: scanner.hidden_icons()?, menu: vec![] }),
         Find::Code => {
             let texts = desktop::notifications().into_iter().filter_map(|h| scanner.texts(h).ok());
@@ -238,7 +243,7 @@ fn find(
     let active = scanner.scan(target);
     let menu = if req.menus { menus::read(target) } else { vec![] };
 
-    let deadline = Instant::now() + GRACE;
+    let deadline = Instant::now() + if req.patient { LONG_GRACE } else { GRACE };
     let mut parts = Vec::new();
     while parts.len() < others.len() {
         match extras.recv_timeout(deadline.saturating_duration_since(Instant::now())) {

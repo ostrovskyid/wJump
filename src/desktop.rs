@@ -2,7 +2,7 @@
 
 use crate::arrange::{self, Change, Side};
 use crate::commands::Command;
-use crate::model::Rect;
+use crate::model::{shows, Rect};
 use crate::scanner::{class_name, window_rect};
 use crate::scenes::{self, Open, Placed};
 use crate::virtual_desktop::{self, Locator, To};
@@ -143,13 +143,26 @@ pub fn taskbars() -> Vec<HWND> {
     on_screen().into_iter().filter(is_taskbar).collect()
 }
 
-/// The topmost application windows besides `target`, without invisible helpers and overlays.
+/// The topmost application windows besides `target`, without invisible helpers and overlays, and without those
+/// that others cover completely: reading them takes time, and nothing there can be clicked.
 pub fn app_windows(target: HWND) -> Vec<HWND> {
-    on_screen()
-        .into_iter()
-        .filter(|&h| h != target && is_app_window(h))
-        .take(MAX_OTHER_WINDOWS)
-        .collect()
+    let mut in_front = vec![];
+    let mut found = vec![];
+    for h in on_screen().into_iter().filter(|&h| is_app_window(h)) {
+        let Ok(area) = visible_rect(h) else { continue };
+        if h != target && shows(area, &in_front) {
+            found.push(h);
+            if found.len() == MAX_OTHER_WINDOWS {
+                break;
+            }
+        }
+        // Layered windows can be see-through.
+        let style = WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32);
+        if !style.contains(WS_EX_LAYERED) {
+            in_front.push(area);
+        }
+    }
+    found
 }
 
 /// An open application window.
@@ -283,15 +296,30 @@ pub fn is_minimized(hwnd: HWND) -> bool {
     unsafe { IsIconic(hwnd) }.as_bool()
 }
 
+/// Date and time, as "2026-12-28 09:55".
+pub fn now() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{}-{:02}-{:02} {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
+}
+
 /// Brings a window to the front. No keys may be captured any more.
 pub fn focus(hwnd: HWND) -> Result<()> {
     unsafe {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
-        // Windows gives focus only to the program behind the latest input.
-        crate::action::touch_keyboard()?;
-        SetForegroundWindow(hwnd).ok()
+        // Windows gives focus only to the program behind the latest input. On a busy PC it can still be handling
+        // that input when we ask, and refuse.
+        let mut result = Ok(());
+        for wait in [0, 5, 10, 20, 40] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            crate::action::touch_keyboard()?;
+            result = SetForegroundWindow(hwnd).ok();
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
     }
 }
 

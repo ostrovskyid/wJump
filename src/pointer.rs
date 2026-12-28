@@ -119,8 +119,8 @@ mod tests {
 
     #[test]
     fn every_help_line_can_be_left_with_the_mouse() {
-        use crate::{adjust, grid, mouse, scroll};
-        for help in [adjust::HELP, adjust::HELP_FIXED, grid::HELP, grid::HELP_AREA, grid::HELP_AREA_END, grid::HELP_DROP, mouse::HELP, scroll::HELP, scroll::HELP_MANY] {
+        use crate::{adjust, grid, hints, mouse, scroll};
+        for help in [adjust::HELP, adjust::HELP_FIXED, grid::HELP, grid::HELP_AREA, grid::HELP_AREA_END, grid::HELP_DROP, grid::HELP_MISSING, grid::HELP_PART, hints::HELP_REPORT, mouse::HELP, scroll::HELP, scroll::HELP_MANY] {
             assert_eq!(keys_in(help).last().map(|k| k.1), Some(Key::Escape), "{help}");
         }
     }

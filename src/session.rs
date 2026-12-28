@@ -13,6 +13,7 @@ use crate::model::{Action, Element, Find, Found, MenuItem, Rect, Run, LINK};
 use crate::mouse;
 use crate::pointer::Under;
 use crate::repeat::Done;
+use crate::report;
 use crate::search::{self, Search};
 use crate::scroll;
 use crate::select::{self, By, Purpose, Select};
@@ -44,6 +45,10 @@ pub enum Mode {
     Area(Area),
     /// Choosing where to drop what was at the place in the other window.
     Drop { grid: Grid, from: (i32, i32) },
+    /// Choosing the place where a hint is missing.
+    Missing(Grid),
+    /// Choosing the part of the window that gets hints.
+    Part,
     Switch(Switcher),
     /// The cheat sheet, and what was showing before.
     Help(Box<Mode>),
@@ -114,6 +119,8 @@ pub enum Effect {
     /// Give the element this key, or take it away.
     GiveKey(usize, Option<char>),
     Copy(String),
+    /// Note this line about a hint.
+    Report(String),
     SelectText((i32, i32), (i32, i32), Purpose),
     /// Select from here to there and look it up. The first and last word are to check what got selected.
     GoogleText((i32, i32), (i32, i32), [String; 2]),
@@ -139,7 +146,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Play(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Play(_) | HandOver(_)
         )
     }
 }
@@ -184,6 +191,12 @@ pub struct Session {
     pub layouts: Rc<[Layout]>,
     /// After a click, show hints again.
     pub several: bool,
+    /// After a click, go back to where the user is now. Items of other windows get hints too.
+    pub come_back: bool,
+    /// Only items in this part of the window get hints.
+    within: Option<Rect>,
+    /// The place that a report is about, and the item if its hint is wrong.
+    reported: Option<((i32, i32), Option<Element>)>,
     /// What `Command::Repeat` does, if this window has something to repeat.
     pub repeat: Option<Done>,
     /// The scan under way looks for the item to repeat.
@@ -224,6 +237,9 @@ impl Session {
             letters: String::new(),
             layouts: Rc::new([]),
             several: false,
+            come_back: false,
+            within: None,
+            reported: None,
             repeat: None,
             repeating: false,
             find: Find::Clickable,
@@ -267,6 +283,12 @@ impl Session {
             Command::CopyArea => self.show_mode(Mode::Area(Area::new(self.screen))),
             Command::SideBySide => Effect::ListWindows(Wanted::Beside),
             Command::HiddenIcons => scan(Action::Click, Find::HiddenIcons),
+            Command::Report => scan(Action::Report, Find::Clickable),
+            Command::ClickBack => {
+                self.come_back = true;
+                Effect::Scan(Find::Clickable)
+            }
+            Command::Part => self.show_mode(Mode::Part),
             Command::GiveKey => scan(Action::GiveKey, Find::Clickable),
             Command::Hover => scan(Action::Hover, Find::Clickable),
             Command::MiddleClick => scan(Action::MiddleClick, Find::Clickable),
@@ -524,12 +546,20 @@ impl Session {
         let found = match (found, find) {
             (Some(f), _) => f,
             // Not knowing the scroll areas is fine, the middle of the window usually works.
-            (None, Find::ScrollAreas) => Found::default(),
+            (None, Find::ScrollAreas | Find::Place(..)) => Found::default(),
+            // That is worth a report too.
+            (None, Find::Clickable) if self.action == Action::Report => Found::default(),
             (None, Find::Text | Find::Words | Find::Area(_)) => return Effect::Fail("Windows can't read text here"),
             (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
+        if let Some(part) = self.within {
+            // Entries of closed menus are in no part.
+            self.menu.clear();
+            let is_in = |(x, y): (i32, i32)| part.left <= x && x < part.right && part.top <= y && y < part.bottom;
+            self.elements.retain(|e| !e.outside && is_in(e.rect.center()));
+        }
         if find == Find::ScrollAreas {
             // They are numbered, so in the order of reading.
             self.elements.sort_by_key(|e| (e.rect.top, e.rect.left));
@@ -566,11 +596,20 @@ impl Session {
             Find::History if self.elements.is_empty() => Effect::Fail("There are no notifications"),
             Find::HiddenIcons if self.elements.is_empty() => Effect::Fail("No hidden icons here"),
             Find::Text | Find::Words if self.elements.is_empty() => Effect::Fail("No text found here"),
+            Find::Place(..) => {
+                let there = self.elements.first().map_or("", |e| &e.name);
+                match self.reported.take() {
+                    Some((at, item)) => Effect::Report(report::line(item.as_ref(), at, self.window, there)),
+                    None => Effect::End,
+                }
+            }
             Find::Words => {
                 let select = Select::new(&self.elements, self.select_by, self.purpose, &self.letters, self.layouts.clone());
                 self.mode = Mode::Select(select);
                 Effect::PlaceHints
             }
+            Find::Clickable if self.elements.is_empty() && self.action == Action::Report => self.choose_missing(),
+            Find::Clickable if self.elements.is_empty() && self.within.is_some() => Effect::Fail("Nothing to click in that part"),
             Find::Clickable if self.elements.is_empty() && self.menu.is_empty() => {
                 Effect::Fail("Nothing to click here")
             }
@@ -579,7 +618,12 @@ impl Session {
                 self.start_search(self.action)
             }
             _ => {
-                let mode = HintMode::new(labels(find, &self.elements)).start_with(self.action);
+                // The letters that items have in the whole window can be long.
+                let labels = match self.within {
+                    Some(_) => hints::labels(self.elements.len(), &self.letters),
+                    None => labels(find, &self.elements),
+                };
+                let mode = HintMode::new(labels).start_with(self.action);
                 let names = (self.type_names && find != Find::ScrollAreas).then(|| self.search(self.action));
                 self.mode = Mode::Hints { mode, purpose: find, names };
                 Effect::PlaceHints
@@ -600,6 +644,16 @@ impl Session {
         let names = self.elements.iter().map(|e| e.name.clone());
         let paths = self.menu.iter().map(|m| m.path.clone());
         Search::new(names.chain(paths), action).with_layouts(self.layouts.clone())
+    }
+
+    fn choose_missing(&mut self) -> Effect {
+        self.show_mode(Mode::Missing(Grid::new(self.window)))
+    }
+
+    /// Has the place looked at, to note it.
+    fn report(&mut self, at: (i32, i32), item: Option<Element>) -> Effect {
+        self.reported = Some((at, item));
+        Effect::Scan(Find::Place(at.0, at.1))
     }
 
     fn start_search(&mut self, action: Action) -> Effect {
@@ -750,6 +804,9 @@ impl Session {
             hints::Outcome::Search | hints::Outcome::ReadText => {
                 let Mode::Hints { mode, .. } = &self.mode else { return None };
                 let action = mode.action();
+                if outcome == hints::Outcome::ReadText && action == Action::Report {
+                    return Some(self.choose_missing());
+                }
                 if outcome == hints::Outcome::ReadText {
                     self.action = action;
                     return Some(Effect::ReadText);
@@ -910,6 +967,18 @@ impl Session {
                     Some(Effect::PutMouse(at))
                 }
             },
+            Mode::Missing(grid) => match grid.key(press) {
+                grid::Outcome::Redraw => Some(Effect::Redraw),
+                grid::Outcome::Cancel => Some(Effect::End),
+                grid::Outcome::Click(_, at) => Some(self.report(at, None)),
+                grid::Outcome::Ignore | grid::Outcome::Mouse(_) => None,
+            },
+            Mode::Part if press.key == Key::Escape => Some(Effect::End),
+            Mode::Part if press.repeat => None,
+            Mode::Part => grid::part(self.window, press.key).map(|part| {
+                self.within = Some(part);
+                Effect::Scan(Find::Clickable)
+            }),
             Mode::Area(area) => match area.key(press) {
                 grid::Chosen::Ignore => None,
                 grid::Chosen::Redraw => Some(Effect::Redraw),
@@ -939,6 +1008,11 @@ impl Session {
         }
     }
 
+    /// Where the window is.
+    pub fn window(&self) -> Rect {
+        self.window
+    }
+
     /// What the last scan looked for.
     pub fn find(&self) -> Find {
         self.find
@@ -962,6 +1036,12 @@ impl Session {
                 Some(_) => self.show_mode(Mode::GiveKey(index)),
             });
         }
+        if action == Action::Report {
+            return Some(match self.elements.get(index).cloned() {
+                Some(e) => self.report(e.rect.center(), Some(e)),
+                None => Effect::Fail("An entry of a closed menu has no hint"),
+            });
+        }
         if action == Action::Carry {
             return Some(match self.elements.get(index) {
                 Some(e) if !e.outside => Effect::ListWindows(Wanted::Drop(e.rect.center())),
@@ -980,7 +1060,7 @@ impl Session {
             // With several clicks the whole window gets hints again anyway.
             // Some things only show up while the mouse is on an item.
             let opens = matches!(action, Action::RightClick | Action::Hover) || (action == Action::Click && e.opens_menu);
-            let menu = opens && !self.several && !matches!(self.find, Find::Notifications | Find::History | Find::HiddenIcons);
+            let menu = opens && !self.several && !(self.come_back && action == Action::Click) && !matches!(self.find, Find::Notifications | Find::History | Find::HiddenIcons);
             let effect = if menu { Effect::OpenMenu } else { Effect::Click };
             return Some(effect(action, e.rect.center()));
         }
@@ -1069,6 +1149,62 @@ mod tests {
 
     fn keys(s: &mut Session, text: &str) -> Vec<Effect> {
         text.chars().filter_map(|c| s.key(press(c), STEP)).collect()
+    }
+
+    #[test]
+    fn one_part_of_the_window_gets_short_hints() {
+        let all = found(&["One", "Two", "Three", "Four", "Five", "Six", "Seven"], &[("File > Open", 1)]);
+        let mut long = |_: Find, e: &[Element]| vec!["XYZ".to_string(); e.len()];
+        let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+        s.letters = LETTERS.into();
+        assert_eq!(keys(&mut s, "Fmq"), [Redraw, Scan(Find::Clickable)], "M is no part");
+        s.wait_for(1);
+        assert_eq!(s.scanned(1, Find::Clickable, Some(all), &mut long, STEP), [PlaceHints]);
+        assert_eq!((s.elements.len(), s.menu.len()), (3, 0));
+        assert_eq!(keys(&mut s, "d"), [Click(Action::Click, (210, 10))]);
+        // Nothing is in the bottom half.
+        let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+        keys(&mut s, "F↓");
+        s.wait_for(1);
+        assert_eq!(s.scanned(1, Find::Clickable, Some(found(&["One"], &[])), &mut long, STEP), [Fail("Nothing to click in that part")]);
+    }
+
+    #[test]
+    fn a_click_to_come_back_from_waits_for_no_menu() {
+        for (key, effect) in [("s", Click(Action::Click, (10, 10))), ("S", OpenMenu(Action::RightClick, (10, 10)))] {
+            let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+            assert_eq!(keys(&mut s, "O"), [Scan(Find::Clickable)]);
+            s.wait_for(1);
+            s.scanned(1, Find::Clickable, Some(found(&["More...", "Two"], &[])), &mut |_, e| hints::labels(e.len(), "SA"), STEP);
+            assert_eq!((keys(&mut s, key), s.come_back), (vec![effect], true));
+        }
+    }
+
+    #[test]
+    fn hints_are_reported_without_names() {
+        let start = |names: &[&str]| {
+            let mut s = Session::leader(Rect::new(0, 0, 900, 900), Keys::default(), vec![]);
+            assert_eq!(keys(&mut s, "R"), [Scan(Find::Clickable)]);
+            s.wait_for(1);
+            let first = s.scanned(1, Find::Clickable, Some(found(names, &[])), &mut labels, STEP);
+            (s, first)
+        };
+        let answer = |s: &mut Session, at| {
+            s.wait_for(2);
+            let there = Found { elements: vec![Element { rect: at, name: "Win32".into(), kind: 0, invokable: false, opens_menu: false, outside: false }], menu: vec![] };
+            s.scanned(2, Find::Place(0, 0), Some(there), &mut labels, STEP)
+        };
+        let nowhere = Rect::new(0, 0, 0, 0);
+        let (mut s, _) = start(&["Secret", "Two"]);
+        assert_eq!(keys(&mut s, "a"), [Scan(Find::Place(10, 10))]);
+        assert_eq!(answer(&mut s, nowhere), [Report("wrong: 0 20x20 named invokable | at 1% 1% of 900x900 | Win32".into())]);
+        // One that is missing.
+        let (mut s, _) = start(&["Secret", "Two"]);
+        assert_eq!(keys(&mut s, " s "), [Redraw, Redraw, Scan(Find::Place(450, 450))]);
+        assert_eq!(answer(&mut s, nowhere), [Report("missing | at 50% 50% of 900x900 | Win32".into())]);
+        // Where nothing was found, all of them are.
+        let (s, first) = start(&[]);
+        assert!(first == [Redraw] && matches!(s.mode, Mode::Missing(_)));
     }
 
     #[test]

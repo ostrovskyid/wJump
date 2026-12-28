@@ -34,7 +34,7 @@ Known gaps:
 - [x] Retry once when the UI changes mid-scan (no automated test, hard to trigger on purpose)
 - [x] Show a short message when there is nothing to hint, or the window can't be read
 - [ ] Use it daily for a few days and list what is missing or wrongly labelled
-- [ ] Telegram, Warp, Superhuman, Raycast: check with their windows open
+- [x] Telegram, Warp, Raycast: checked with their windows open. Superhuman is not installed here
 - [ ] Two monitors with different scaling (only one monitor was available)
 - [ ] Elevated apps: Windows blocks clicks into them unless wJump is elevated too, and hides
       their keys from us. A message says so instead of showing hints (written; needs a try)
@@ -263,6 +263,18 @@ Decided 2026-12-28.
 - [x] A hint can be dragged with the mouse
 - [x] Hold `'` to look under the hints
 - [x] The tutor shows commands that are not used, and what they are good for
+
+## Stage 23: the apps used every day
+
+Decided 2026-12-28.
+
+- [x] Telegram, Raycast and Warp checked. What only holds other items gets no hint any more (Telegram: 48 -> 34)
+- [x] Note a hint that is missing or wrong: leader, `R`. Without names, in `config.reports`
+- [x] Tips in the tutor also about hints, scrolling and the list of windows: their hotkeys are counted
+- [x] Click something, also in another window, and come back: leader, `O`
+- [x] Hints in one part of the window: leader, `F`
+
+Warp shows nothing to other programs, so its text is read. Its buttons without text can't have hints; the grid reaches them.
 
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.

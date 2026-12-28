@@ -57,15 +57,15 @@ try {
 
   check('the list opens', await until(async () => (await text('due')).startsWith('0 of ')), await text('due'));
   check('it has every lesson, and the CapsLock layer when it is on', (await js(`document.querySelectorAll('[data-lesson]').length`)) === 10);
-  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
+  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Hints in one part,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
 
   const tips = () => js(`[...document.querySelectorAll('[data-tip]')].map(b => b.dataset.tip).join()`);
   check('tips wait until it is known what is used', (await text('tiplist')).includes('after 10 more') && await tips() === '', await text('tiplist'));
   // All but one are used, so the day does not matter.
-  const used = ['select', 'back', 'repeat', 'input', 'search', 'palette', 'grid', 'code', 'give', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
-  writeFileSync(join(dir, 'config.usage'), used.map(n => `key_${n} 1\n`).join(''));
+  const used = ['click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'grid', 'code', 'give', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
+  writeFileSync(join(dir, 'config.usage'), used.map(n => `key_${n} 1\n`).join('') + 'hotkey key_hints 1\n');
   await js(`home()`);
-  check('tips are about commands that are not used', await until(async () => await tips() === 'Windows,key_drag'), await tips());
+  check('tips are about commands that are not used', await until(async () => await tips() === 'scroll_hotkey,Windows,key_drag'), await tips());
   check('with their keys', (await text('tiplist')).includes('Ctrl+K Shift+D'), await text('tiplist'));
   await js(`document.querySelector('[data-tip=key_drag]').click()`);
   check('a tip can be trained at once', await shows('training') && (await steps()).join() === 'Ctrl+K,Shift+D', (await steps()).join());
@@ -142,6 +142,10 @@ try {
   await does('lesson: copy an item', pasteIt('Order 4711'));
   await does('lesson: copy a link', pasteIt('https://example.com/wjump'));
   await does('lesson: middle-click', `${button('News')}.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }))`);
+  await does('lesson: hints in one part', `${button('Room 90')}.click()`);
+  await js(`document.querySelector('#scene textarea').dispatchEvent(new Event('input', { bubbles: true }))`);
+  check('going on before the click is not enough', (await text('task')).includes('Pause the music'));
+  await does('lesson: click and come back', `${button('Pause')}.click(); document.querySelector('#scene textarea').dispatchEvent(new Event('input', { bubbles: true }))`);
   check('a button is hidden until the mouse is there', await js(`getComputedStyle(document.getElementById('shown')).visibility`) === 'hidden');
   await does('lesson: hints after hover', `${button('Edit')}.click()`);
   await does('lesson: read the screen', `{ const r = document.querySelector('canvas').getBoundingClientRect(); document.querySelector('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + 300, clientY: r.top + 155 })) }`);

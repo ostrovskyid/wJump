@@ -280,6 +280,15 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
 fn tips(s: &State) -> String {
     let usage = files::load_usage(&s.path);
     let line = |(info, why): (&crate::commands::Info, &str)| {
+        let hotkey = match info.setting {
+            "key_hints" => Some(("hotkey", s.config.hotkey)),
+            "key_switch" => s.config.switch_hotkey.map(|k| ("switch_hotkey", k)),
+            "key_scroll" => s.config.scroll_hotkey.map(|k| ("scroll_hotkey", k)),
+            _ => None,
+        };
+        if let Some((train, key)) = hotkey {
+            return Some(fields([train, info.label, why, &help::shown(key)]));
+        }
         let keys = way_to(&s.config, info.setting)?;
         // These open a list, which is a topic.
         let train = match info.setting {

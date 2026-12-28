@@ -15,11 +15,15 @@ pub const ENOUGH: u32 = 10;
 const TIPS_SHOWN: usize = 3;
 
 /// What a command is good for, for those who never use it. The most useful ones first.
-/// Without hints, scrolling and the list of windows: they have hotkeys, which are not counted.
 const TIPS: &[(&str, &str)] = &[
+    ("key_hints", "Click anything you see by typing its letters"),
+    ("key_switch", "Go to any open window with one letter"),
+    ("key_scroll", "Read a long page without the mouse"),
     ("key_select", "Copy any text on the screen without the mouse"),
     ("key_back", "Return to where you were typing before"),
     ("key_repeat", "Click the same item again without looking for its letters"),
+    ("key_click_back", "Pause a video in another window and go on typing"),
+    ("key_part", "Shorter hints where a window is full of them"),
     ("key_windows", "Put windows side by side, move or close them"),
     ("key_input", "Start typing in a field at once"),
     ("key_search", "Click something by its name when there are many hints"),
@@ -45,12 +49,19 @@ const TIPS: &[(&str, &str)] = &[
     ("key_drag", "Drop a file in another window"),
     ("key_layout", "For text typed with the wrong keyboard layout"),
     ("key_mouse", "Small moves, and holding the button"),
+    ("key_report", "Hints that are missing or wrong can then be fixed"),
 ];
+
+/// Before the lines in the file about hotkeys.
+const HOTKEY: &str = "hotkey ";
 
 #[derive(Default)]
 pub struct Usage {
     /// By the name of the setting for its key.
     counts: BTreeMap<&'static str, u32>,
+    /// The same for those that were started with a hotkey. They don't need a place in the list, and would push
+    /// all others out of `counts`.
+    hotkeys: BTreeMap<&'static str, u32>,
     /// Something was counted since it was last written to the file.
     pub changed: bool,
 }
@@ -66,6 +77,17 @@ impl Usage {
         self.changed = true;
     }
 
+    /// A command was started with its own hotkey.
+    pub fn add_hotkey(&mut self, command: Command) {
+        let Some(info) = COMMANDS.iter().find(|i| i.command == command) else { return };
+        let count = self.hotkeys.entry(info.setting).or_default();
+        // More would only write the file for nothing.
+        if *count < MOST {
+            *count += 1;
+            self.changed = true;
+        }
+    }
+
     /// The `most` that are used most. In the order of the whole list, or they would swap places all the time.
     pub fn top(&self, most: usize) -> Vec<Command> {
         let count = |setting| self.counts.get(setting).copied().unwrap_or(0);
@@ -78,7 +100,7 @@ impl Usage {
 
     /// How many more uses it takes until there are tips.
     pub fn until_tips(&self) -> u32 {
-        ENOUGH.saturating_sub(self.counts.values().sum())
+        ENOUGH.saturating_sub(self.counts.values().chain(self.hotkeys.values()).sum())
     }
 
     /// A few commands that are not in use, and what they are good for. Others every day.
@@ -86,25 +108,28 @@ impl Usage {
         if self.until_tips() > 0 {
             return vec![];
         }
-        let unused = |name| self.counts.get(name).is_none_or(|&n| n == 0);
+        let unused = |name| [&self.counts, &self.hotkeys].iter().all(|all| all.get(name).is_none_or(|&n| n == 0));
         let all: Vec<_> = TIPS.iter().filter(|t| unused(t.0)).filter_map(|t| Some((COMMANDS.iter().find(|i| i.setting == t.0)?, t.1))).collect();
         let days = all.len().div_ceil(TIPS_SHOWN).max(1);
         all.chunks(TIPS_SHOWN).nth(today as usize % days).unwrap_or_default().to_vec()
     }
 
     pub fn parse(text: &str) -> Self {
-        let line = |l: &str| {
+        let count = |l: &str| {
             let (name, count) = l.split_once(' ')?;
             let info = COMMANDS.iter().find(|i| i.setting == name && i.group == Group::Main)?;
             Some((info.setting, count.trim().parse::<u32>().ok()?.min(MOST)))
         };
-        Self { counts: text.lines().filter_map(line).collect(), changed: false }
+        let (hotkeys, counts): (Vec<_>, Vec<_>) = text.lines().partition(|l| l.starts_with(HOTKEY));
+        let hotkeys = hotkeys.iter().filter_map(|l| count(l.strip_prefix(HOTKEY)?)).collect();
+        Self { counts: counts.into_iter().filter_map(count).collect(), hotkeys, changed: false }
     }
 }
 
 impl fmt::Display for Usage {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        self.counts.iter().filter(|(_, &n)| n > 0).try_for_each(|(name, n)| writeln!(f, "{name} {n}"))
+        self.counts.iter().filter(|(_, &n)| n > 0).try_for_each(|(name, n)| writeln!(f, "{name} {n}"))?;
+        self.hotkeys.iter().try_for_each(|(name, n)| writeln!(f, "{HOTKEY}{name} {n}"))
     }
 }
 
@@ -127,8 +152,8 @@ mod tests {
     }
 
     #[test]
-    fn every_command_without_a_hotkey_has_a_tip() {
-        let main = COMMANDS.iter().filter(|i| i.group == Group::Main && !["key_hints", "key_scroll", "key_switch"].contains(&i.setting));
+    fn every_command_has_a_tip() {
+        let main = COMMANDS.iter().filter(|i| i.group == Group::Main);
         let mut names: Vec<_> = main.map(|i| i.setting).collect();
         let mut tips: Vec<_> = TIPS.iter().map(|t| t.0).collect();
         names.sort();
@@ -141,13 +166,27 @@ mod tests {
         assert!(used(&[(Command::SelectText, 9)]).tips(0).is_empty(), "too early to tell");
         let usage = used(&[(Command::SelectText, 9), (Command::Repeat, 1)]);
         let names = |day| usage.tips(day).iter().map(|t| t.0.setting).collect::<Vec<_>>();
-        assert_eq!(names(0), ["key_back", "key_windows", "key_input"]);
-        let mut all: Vec<_> = (0..9).flat_map(names).collect();
+        assert_eq!(names(0), ["key_hints", "key_switch", "key_scroll"]);
+        let mut all: Vec<_> = (0..20).flat_map(names).collect();
         all.sort();
         all.dedup();
         assert_eq!(all.len(), TIPS.len() - 2, "each has its day");
         let everything: Vec<_> = COMMANDS.iter().map(|i| (i.command, 1)).collect();
         assert!(used(&everything).tips(3).is_empty());
+    }
+
+    #[test]
+    fn hotkeys_count_for_tips_but_not_for_the_list() {
+        let mut usage = used(&[(Command::Grid, 5)]);
+        (0..400).for_each(|_| usage.add_hotkey(Command::Hints));
+        assert_eq!((usage.until_tips(), usage.top(9)), (0, vec![Command::Grid]));
+        let read = Usage::parse(&usage.to_string());
+        assert_eq!(read.to_string(), usage.to_string());
+        let all: Vec<_> = (0..20).flat_map(|day| read.tips(day)).map(|t| t.0.setting).collect();
+        assert!(all.contains(&"key_scroll") && !all.contains(&"key_hints") && !all.contains(&"key_grid"));
+        usage.changed = false;
+        usage.add_hotkey(Command::Hints);
+        assert!(!usage.changed, "often enough to know");
     }
 
     #[test]

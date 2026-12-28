@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::letters::Letters;
+use crate::report;
 use crate::scenes::Scenes;
 use crate::training::Progress;
 use crate::usage::Usage;
@@ -79,6 +80,21 @@ pub fn load_usage(config: &Path) -> Usage {
 pub fn save_usage(config: &Path, all: &mut Usage) -> io::Result<()> {
     all.changed = false;
     write(&usage(config), &all.to_string())
+}
+
+/// Hints that are missing or wrong, as the user noted them, also next to the settings.
+fn reports(config: &Path) -> PathBuf {
+    config.with_extension("reports")
+}
+
+pub fn add_report(config: &Path, line: &str) -> io::Result<()> {
+    let path = reports(config);
+    let before = match std::fs::read(&path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    write(&path, &report::add(&before, line))
 }
 
 /// What was learned in the tutor, also next to the settings.

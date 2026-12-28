@@ -33,6 +33,7 @@ mod picture;
 mod places;
 mod pointer;
 mod repeat;
+mod report;
 mod retype;
 mod scanner;
 mod scenes;

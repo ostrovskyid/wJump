@@ -155,6 +155,13 @@ const AREA: Fixed = &[
     ("start", "Start here, and choose where it ends", "space"),
     ("back", "Take the start back", "backspace"),
 ];
+/// Choosing the part of the window that gets hints.
+const PART: Fixed = &[
+    ("corner", "Hints only in the top left", "q"),
+    ("middle", "Hints only in the middle", "s"),
+    ("left", "Hints only in the left half", "left"),
+    ("bottom", "Hints only in the bottom half", "down"),
+];
 const TEXT: Fixed = &[
     ("line", "Take the rest of the line", "enter"),
     ("paragraph", "Take the rest of the paragraph", "shift+enter"),
@@ -256,6 +263,7 @@ pub fn cards(c: &Config) -> Vec<Card> {
         ("While scrolling", "scroll", SCROLL),
         ("Grid", "grid", GRID),
         ("Copying a part of the screen", "area", AREA),
+        ("Hints in one part", "part", PART),
         ("Mouse mode", "mouse", MOUSE),
         ("Moving a window in steps", "steps", STEPS),
     ];

@@ -2,7 +2,7 @@
 
 use crate::arrange::Change;
 use crate::clipboard::{Problem, MSG_PROBLEM};
-use crate::commands::Group;
+use crate::commands::{Command, Group};
 use crate::config::{Config, Hotkey};
 use crate::keyboard::{self, Keyboard};
 use crate::letters::Letters;
@@ -85,6 +85,9 @@ const SAVE_MS: u32 = 300;
 const PLAY_TIMER: usize = 6;
 const RETURN_TIMER: usize = 7;
 const RETURN_MS: u32 = 100;
+const COME_BACK_TIMER: usize = 8;
+/// Time for a window to take a click before the user goes back to the one before.
+const COME_BACK_MS: u32 = 200;
 /// How long to wait for a notification to close after its button was clicked.
 const RETURN_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a window may take to come to the front.
@@ -203,6 +206,8 @@ struct App {
     last: Option<(isize, Done)>,
     /// The window to go back to after a click in a notification, and since when.
     leaving: Option<(HWND, Instant)>,
+    /// Where the mouse was before a click that the user comes back from, and where it clicked.
+    coming_back: Option<((i32, i32), (i32, i32))>,
     /// What the keys type in each keyboard layout.
     layouts: retype::Installed,
     /// Windows tells us when the wheel is turned.
@@ -271,6 +276,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         letters: HashMap::new(),
         last: None,
         leaving: None,
+        coming_back: None,
         layouts: retype::Installed::default(),
         watching_mouse: false,
         left_at: (0, 0),
@@ -306,14 +312,15 @@ fn alert(text: &str) {
 impl App {
     fn handle(&mut self, msg: &MSG) {
         match msg.message {
-            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SCROLL => self.start(Find::ScrollAreas),
+            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SCROLL => self.start(Find::ScrollAreas, Command::Scroll),
             WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_LEADER => self.start_leader(),
             WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SWITCH => self.start_switcher(),
-            WM_HOTKEY => self.start(Find::Clickable),
+            WM_HOTKEY => self.start(Find::Clickable, Command::Hints),
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
             WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
             WM_TIMER if msg.wParam.0 == PLAY_TIMER => self.next_step(),
             WM_TIMER if msg.wParam.0 == RETURN_TIMER => self.go_back(),
+            WM_TIMER if msg.wParam.0 == COME_BACK_TIMER => self.come_back(),
             MSG_PROBLEM => {
                 self.log(if msg.wParam.0 == Problem::NowhereToGo as usize { "nowhere to go" } else { "selected text: nothing done" });
                 // It comes up to a second later, and must not replace hints that are showing by then.
@@ -572,8 +579,10 @@ impl App {
 
     // --- session ------------------------------------------------------------------------------
 
-    fn start(&mut self, find: Find) {
+    /// Its own hotkey started this command.
+    fn start(&mut self, find: Find, command: Command) {
         if self.begin(|window, _| Session::new(window)) {
+            self.usage.add_hotkey(command);
             self.request(find, false);
         }
     }
@@ -599,6 +608,7 @@ impl App {
 
     fn start_switcher(&mut self) {
         if self.begin(|window, _| Session::new(window)) {
+            self.usage.add_hotkey(Command::Switch);
             self.note_field();
             self.list_windows(Wanted::Go);
         }
@@ -756,7 +766,7 @@ impl App {
         r.session.wait_for(self.next_scan + 1);
         r.started = Instant::now();
         // Taking it needs as long as a frame, so it is done while the scan is under way.
-        let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_));
+        let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_) | Find::Place(..));
         r.panel = match find {
             Find::HiddenIcons => Some(Panel::Icons),
             _ if opens => Some(Panel::History),
@@ -768,6 +778,9 @@ impl App {
             take(desktop::whole_screen()).ok()
         }));
         let target = r.target;
+        if r.session.come_back && find == Find::Clickable {
+            self.places.keep(target);
+        }
         self.send(target, find, None);
     }
 
@@ -776,13 +789,15 @@ impl App {
         if find == Find::Palette {
             self.tabs.find(self.next_scan, target);
         }
+        let come_back = click.is_none() && self.running.as_ref().is_some_and(|r| r.session.come_back);
         let _ = self.requests.send(Request {
             session: self.next_scan,
             target: target.0 as isize,
             find,
             click,
             taskbar: self.config.taskbar,
-            other_windows: self.config.other_windows,
+            other_windows: self.config.other_windows || come_back,
+            patient: come_back,
             menus: self.config.menus_in_search,
             ocr_when_empty: self.config.ocr_when_empty,
             sequences: self.config.sequences.iter().map(|s| s.name.clone()).collect(),
@@ -927,9 +942,15 @@ impl App {
                     let s = &r.session;
                     s.find() == Find::Notifications && s.elements.iter().any(|e| e.kind == BUTTON && e.rect.center() == at)
                 });
+                let come_back = self.running.as_ref().is_some_and(|r| r.session.come_back);
                 self.end();
+                let mouse = desktop::mouse();
                 let result = action::click(action, at);
                 self.log(&format!("{action:?} {result:?}"));
+                if come_back && matches!(action, Action::Click | Action::DoubleClick) {
+                    self.coming_back = Some((mouse, at));
+                    unsafe { SetTimer(Some(self.overlay.hwnd), COME_BACK_TIMER, COME_BACK_MS, None) };
+                }
                 if button {
                     self.leaving = Some((target, Instant::now()));
                     unsafe { SetTimer(Some(self.overlay.hwnd), RETURN_TIMER, RETURN_MS, None) };
@@ -1125,6 +1146,14 @@ impl App {
                     (_, Some(key)) => format!("The hint of this item is always {key} now"),
                     _ => "This item has no key of its own any more".to_string(),
                 });
+            }
+            Effect::Report(line) => {
+                self.end();
+                let app = desktop::app_name(target);
+                let line = format!("{} | {app} {} | {line}", desktop::now(), crate::scanner::class_name(target));
+                let saved = files::add_report(&self.config_path, &line);
+                self.log(&format!("report {saved:?}"));
+                self.message(target, if saved.is_ok() { "Noted, without any names. The list is next to the settings file" } else { "The report could not be saved" });
             }
             Effect::Copy(text) => {
                 let old = self.running.as_ref().is_some_and(|r| r.session.find() == Find::OldCode);
@@ -1612,6 +1641,9 @@ impl App {
                     _ => c.drag_color,
                 };
                 let mut items = Vec::new();
+                if mode.action() == Action::Report {
+                    items.extend(self.overlay.line(target, hints::HELP_REPORT));
+                }
                 if let Some(from) = mode.drag_from() {
                     items.push(Item::Outline { rect: s.elements[from].rect, color: fill, thick: true });
                 }
@@ -1659,8 +1691,11 @@ impl App {
                 items.extend(open.map(|(i, (h, &spot))| Item::Badge { spot, text: h.label.clone(), typed: typed.len(), fill: c.click_color, pick: Under::Hint(i) }));
                 items
             }
-            Mode::Grid(_) | Mode::Area(_) | Mode::Drop { .. } => {
+            Mode::Grid(_) | Mode::Area(_) | Mode::Drop { .. } | Mode::Missing(_) | Mode::Part => {
+                let whole = grid::Grid::new(s.window());
                 let (grid, help) = match &s.mode {
+                    Mode::Part => (&whole, grid::HELP_PART),
+                    Mode::Missing(grid) => (grid, grid::HELP_MISSING),
                     Mode::Grid(grid) => (grid, grid::HELP),
                     Mode::Drop { grid, .. } => (grid, grid::HELP_DROP),
                     Mode::Area(area) => (&area.grid, if area.start.is_some() { grid::HELP_AREA_END } else { grid::HELP_AREA }),
@@ -1857,6 +1892,21 @@ impl App {
             let result = desktop::focus(window);
             self.log(&format!("back to the window {result:?}"));
         }
+    }
+
+    /// To the window, the text field and the place of the mouse from before the click.
+    fn come_back(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.overlay.hwnd), COME_BACK_TIMER) };
+        let Some((mouse, clicked)) = self.coming_back.take() else { return };
+        // Unless the user is doing something else already.
+        if self.running.is_some() {
+            return;
+        }
+        self.places.return_to_kept();
+        if !pointer::has_moved(clicked, desktop::mouse()) {
+            self.report("mouse", action::move_to(mouse));
+        }
+        self.log("came back");
     }
 
     fn stop_going_back(&mut self) {

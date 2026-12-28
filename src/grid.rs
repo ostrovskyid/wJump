@@ -17,8 +17,26 @@ pub const HELP_AREA: &str =
     "Copy text:  Q W E  A S D  Z X C  zoom in   Enter  copy this part   Space  start here, then choose where it ends   Esc";
 pub const HELP_AREA_END: &str =
     "Copy text up to:  Q W E  A S D  Z X C  zoom in   Space  copy   Backspace   Esc";
+/// To say where a hint is missing.
+pub const HELP_MISSING: &str =
+    "Where is a hint missing?  Q W E  A S D  Z X C  zoom in   Space  here, in the middle   Backspace   Esc";
+/// To have hints only there.
+pub const HELP_PART: &str = "Hints only in one part:  Q W E  A S D  Z X C  or an arrow for half of the window   Esc";
 pub const HELP_DROP: &str =
     "Drop:  Space  in the middle   Q W E  A S D  Z X C  zoom in first   Backspace   Esc";
+
+/// The part of an area that a key stands for: a ninth, or half of it.
+pub fn part(area: Rect, key: Key) -> Option<Rect> {
+    let (x, y) = area.center();
+    Some(match key {
+        Key::Left => Rect { right: x, ..area },
+        Key::Right => Rect { left: x, ..area },
+        Key::Up => Rect { bottom: y, ..area },
+        Key::Down => Rect { top: y, ..area },
+        Key::Letter(c) => Grid::new(area).cells()[KEYS.iter().position(|&k| k == c)?],
+        _ => return None,
+    })
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {

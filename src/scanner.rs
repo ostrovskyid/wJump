@@ -1,7 +1,7 @@
 //! Finds clickable elements through UI Automation, in one bulk cached query per window.
 
 use crate::desktop;
-use crate::model::{dedup, Element, Rect, BUTTON, LINK};
+use crate::model::{dedup, without_containers, Element, Rect, BUTTON, LINK};
 use crate::overlay::screen_dpi;
 use crate::opened::is_settled;
 use crate::strategy::{History, Method};
@@ -167,9 +167,46 @@ impl Scanner {
             found.truncate(popups);
             self.scan_window(target, &mut found)?;
         }
-        let mut found = dedup(found);
+        let mut found = without_containers(dedup(found), is_browser(target));
         found.truncate(MAX_ELEMENTS);
         Ok(found)
+    }
+
+    /// What is at a place, and what that is in, for reports about hints. Only what kind of thing it is and how it
+    /// behaves: names can be private.
+    pub fn describe(&self, (x, y): (i32, i32)) -> Result<String> {
+        const MOST: usize = 5;
+        let mut parts = vec![];
+        unsafe {
+            let cache = self.walk_cache.Clone()?;
+            cache.AddProperty(UIA_FrameworkIdPropertyId)?;
+            cache.AddProperty(UIA_IsKeyboardFocusablePropertyId)?;
+            let up = self.uia.ControlViewWalker()?;
+            let mut next = self.uia.ElementFromPointBuildCache(POINT { x, y }, &cache);
+            while let Ok(e) = next {
+                if parts.is_empty() {
+                    parts.push(e.GetCachedPropertyValue(UIA_FrameworkIdPropertyId).map(|v| text_of(&v)).unwrap_or_default());
+                }
+                let r = to_rect(e.CachedBoundingRectangle()?);
+                let mut part = format!("{} {}x{}", e.CachedControlType()?.0, r.width(), r.height());
+                let is = |property| cached_bool(&e, property);
+                let named = e.CachedName().is_ok_and(|n| !n.is_empty());
+                let notes = [
+                    (named, "named"),
+                    (is(UIA_IsInvokePatternAvailablePropertyId), "invokable"),
+                    (is(UIA_IsKeyboardFocusablePropertyId), "focusable"),
+                    (is(UIA_IsOffscreenPropertyId), "offscreen"),
+                    (!is(UIA_IsEnabledPropertyId), "disabled"),
+                ];
+                notes.iter().filter(|n| n.0).for_each(|n| part += &format!(" {}", n.1));
+                parts.push(part);
+                if parts.len() > MOST {
+                    break;
+                }
+                next = up.GetParentElementBuildCache(&e, &cache);
+            }
+        }
+        Ok(parts.join(" < "))
     }
 
     /// All texts of a window, in the order of reading.

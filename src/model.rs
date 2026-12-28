@@ -52,10 +52,39 @@ impl Rect {
     }
 }
 
+/// Whether anything of an area worth looking at shows, with others in front of it.
+pub fn shows(area: Rect, in_front: &[Rect]) -> bool {
+    const LEAST: i32 = 8;
+    let mut left = vec![area];
+    for front in in_front {
+        left = left
+            .into_iter()
+            .flat_map(|r| {
+                let Some(hidden) = r.intersect(front) else { return vec![r] };
+                vec![
+                    Rect { bottom: hidden.top, ..r },
+                    Rect { top: hidden.bottom, ..r },
+                    Rect { left: r.left, right: hidden.left, ..hidden },
+                    Rect { left: hidden.right, right: r.right, ..hidden },
+                ]
+            })
+            .filter(|r| r.width() >= LEAST && r.height() >= LEAST)
+            .collect();
+    }
+    !left.is_empty()
+}
+
 /// The kind of an element that is a button, as UI Automation numbers it.
 pub const BUTTON: i32 = 50000;
 /// The kind of an element that is a link.
 pub const LINK: i32 = 50005;
+
+/// Kinds of elements that mostly hold others, and a text field.
+const LIST: i32 = 50008;
+const CUSTOM: i32 = 50025;
+const GROUP: i32 = 50026;
+const PANE: i32 = 50033;
+const EDIT: i32 = 50004;
 
 /// Something clickable. `name` and `kind` are what a future search mode will match on.
 #[derive(Clone, Debug)]
@@ -149,6 +178,8 @@ pub enum Find {
     HiddenIcons,
     /// All text in this part of the screen, as the name of one element.
     Area(Rect),
+    /// What Windows knows about this place, as the name of one element. Without names of items.
+    Place(i32, i32),
 }
 
 /// Makes items shorter that have others in their middle, so that a click there reaches the item itself.
@@ -184,13 +215,15 @@ pub enum Action {
     GiveKey,
     /// Drag it to a place in another window, which is chosen next.
     Carry,
+    /// Note that its hint is wrong.
+    Report,
 }
 
 impl Action {
     /// Ctrl or Shift on the last key overrides the chosen action.
     pub fn with(self, mods: Mods) -> Action {
         match self {
-            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy | Action::GiveKey | Action::Carry => self,
+            Action::Drag | Action::MiddleClick | Action::Hover | Action::Copy | Action::GiveKey | Action::Carry | Action::Report => self,
             _ if mods.ctrl => Action::DoubleClick,
             _ if mods.shift => Action::RightClick,
             _ => self,
@@ -224,6 +257,32 @@ pub fn dedup(elements: Vec<Element>) -> Vec<Element> {
     out
 }
 
+/// Leaves out what only holds other items. Some apps say that all of these can be clicked. In a page such a part can be
+/// a card that opens something, so there it only goes if a click on it would reach an item inside anyway.
+pub fn without_containers(elements: Vec<Element>, page: bool) -> Vec<Element> {
+    /// So many items are inside of something that only holds them.
+    const HOLDS: usize = 3;
+    /// How many times longer than wide a line between two parts is, or the space for a scroll bar.
+    const LINE: i32 = 40;
+    let is_useless = |e: &Element| {
+        let unnamed = matches!(e.kind, GROUP | PANE | CUSTOM) && e.name.trim().is_empty();
+        if !unnamed && !matches!(e.kind, LIST | EDIT) {
+            return false;
+        }
+        let (x, y) = e.rect.center();
+        let on_middle = |r: &Rect| r.left <= x && x < r.right && r.top <= y && y < r.bottom;
+        let mut inside = elements.iter().filter(|o| o.rect != e.rect && o.rect.intersect(&e.rect) == Some(o.rect));
+        if e.kind == EDIT {
+            // A field in the frame of the same field.
+            return inside.any(|o| o.kind == EDIT && o.name == e.name && on_middle(&o.rect));
+        }
+        let (w, h) = (e.rect.width(), e.rect.height());
+        inside.clone().any(|o| on_middle(&o.rect)) || !page && (inside.nth(HOLDS - 1).is_some() || w.min(h) * LINE < w.max(h))
+    };
+    let useless: Vec<bool> = elements.iter().map(is_useless).collect();
+    elements.into_iter().zip(useless).filter(|(_, u)| !u).map(|(e, _)| e).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,10 +292,46 @@ mod tests {
     }
 
     #[test]
+    fn a_window_shows_unless_others_cover_all_of_it() {
+        let area = Rect::new(100, 100, 500, 400);
+        let shows = |front: &[Rect]| shows(area, front);
+        assert!(shows(&[]) && shows(&[Rect::new(600, 0, 900, 900)]));
+        assert!(!shows(&[Rect::new(0, 0, 900, 900)]));
+        // One side at a time stays free.
+        assert!(shows(&[Rect::new(150, 0, 900, 900)]) && shows(&[Rect::new(0, 0, 450, 900)]));
+        assert!(shows(&[Rect::new(0, 150, 900, 900)]) && shows(&[Rect::new(0, 0, 900, 350)]));
+        assert!(!shows(&[Rect::new(0, 0, 300, 900), Rect::new(300, 0, 900, 900)]), "two together");
+        assert!(shows(&[Rect::new(0, 0, 280, 900), Rect::new(300, 0, 900, 900)]), "a gap");
+        assert!(!shows(&[Rect::new(103, 0, 900, 900)]), "only its border");
+    }
+
+    #[test]
     fn dedup_merges_twins_and_keeps_the_name() {
         let out = dedup(vec![el(0, ""), el(2, "Save"), el(100, "Open")]);
         let names: Vec<_> = out.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Save", "Open"]);
+    }
+
+    #[test]
+    fn what_only_holds_items_gets_no_hint() {
+        let at = |kind, name: &str, l, t, r, b| Element { rect: Rect::new(l, t, r, b), kind, ..el(0, name) };
+        let left = |all: &[Element], page| without_containers(all.to_vec(), page).iter().map(|e| e.rect.left).collect::<Vec<_>>();
+        // A title bar with its buttons, a list with a row in its middle, a splitter, a frame around a field.
+        let window = [
+            at(GROUP, "", 0, 0, 900, 40), at(BUTTON, "a", 700, 0, 740, 40), at(BUTTON, "b", 750, 0, 790, 40), at(BUTTON, "c", 800, 0, 840, 40),
+            at(LIST, "Chats", 1, 50, 300, 800), at(GROUP, "", 2, 400, 300, 450), at(GROUP, "", 310, 50, 320, 800),
+            at(EDIT, "Search", 400, 50, 600, 90), at(EDIT, "Search", 410, 55, 590, 85),
+        ];
+        assert_eq!(left(&window, false), [700, 750, 800, 2, 410]);
+        // A card of a page with three buttons at its bottom, and one with a link on its middle.
+        let card = [
+            at(GROUP, "", 0, 0, 300, 300), at(BUTTON, "", 10, 260, 40, 290), at(BUTTON, "", 50, 260, 80, 290), at(BUTTON, "", 90, 260, 120, 290),
+            at(GROUP, "", 400, 0, 700, 300), at(LINK, "Read", 410, 100, 690, 200),
+        ];
+        assert_eq!(left(&card, true), [0, 10, 50, 90, 410]);
+        // A row that can be clicked, with one small button.
+        assert_eq!(left(&[at(GROUP, "", 0, 0, 1287, 67), at(BUTTON, "", 1200, 10, 1230, 40)], false), [0, 1200]);
+        assert_eq!(left(&[at(GROUP, "Card", 0, 0, 300, 300), at(BUTTON, "", 100, 100, 200, 200)], false), [0, 100]);
     }
 
     #[test]

@@ -229,6 +229,10 @@ const LESSONS = [
       scene: `<p><a href="${link}">Our web page</a></p><label>Paste it here<input></label>`, watch: paste(link) },
     { need: ['key_middle'], say: () => `Middle-click "News", which opens links in a new tab: press ${key('key_middle')}, then ${hint('it')}.`, more: 'Nothing opens here.',
       scene: buttons(['Home', 'News', 'About']), watch: (on, ok, note) => { on('auxclick', e => e.button === 1 && e.target.textContent === 'News' && ok()); on('click', () => note('That was a normal click. Try again.')); } },
+    { need: ['key_part'], say: () => `This is full of buttons. Get hints only in the bottom half: press ${key('key_part')}, then <kbd>↓</kbd>, and ${hint('"Room 90"')}.`, more: 'Q W E A S D Z X C stand for the nine parts of the window, and arrows for a half.',
+      scene: '<div class="many">' + Array.from({ length: 90 }, (_, i) => `<button>Room ${i + 1}</button>`).join('') + '</div>', watch: clicked('Room 90') },
+    { need: ['key_click_back'], say: () => `Pause the music without leaving your text. Click into the text, press ${key('key_click_back')}, then ${hint('Pause')}. The cursor is back in the text, so go on and type <kbd>x</kbd>.`, more: 'This also works for items in other windows that you can see.',
+      scene: '<div class="many"><button>Pause</button></div><br><textarea spellcheck="false">Dear friend, </textarea>', watch: (on, ok) => { let paused = false; on('click', e => { if (e.target.textContent === 'Pause') paused = true; }); on('input', () => paused && ok()); } },
     // The green one is not where the mouse still is after the step before.
     { need: ['key_hover'], say: () => `Some buttons only show up while the mouse is on something. Press ${key('key_hover')}, then ${hint('the green one')}. What shows up gets letters, too: type them.`, more: `If no letters come, press the key for hints.`,
       scene: '<div class="many"><button>Home</button><button>About</button><span class="hidden"><button class="go">Photo</button><button id="shown">Edit</button></span></div>', watch: clicked('Edit') },
@@ -333,7 +337,7 @@ chrome.webview.addEventListener('message', ({ data }) => {
   if (kind === 'tips') {
     const [wait, ...lines] = body.split('\n'), rows = lines.map(l => l.split('\t'));
     $('tips').hidden = !+wait && !rows.length;
-    $('tiplist').innerHTML = +wait ? `<div class="row"><span><small>Tips for commands you don't use come after ${wait} more after the leader key</small></span></div>`
+    $('tiplist').innerHTML = +wait ? `<div class="row"><span><small>Tips for commands you don't use come after ${wait} more</small></span></div>`
       : rows.map(([what, name, why, how]) => `<div class="row"><span><b>${esc(name)}</b><br><small>${esc(why)}</small></span><span>${keys(how)}</span><button data-tip="${esc(what)}" aria-label="Train: ${esc(name)}">Train</button></div>`).join('');
     for (const b of document.querySelectorAll('[data-tip]')) b.onclick = () => train(b.dataset.tip);
   }

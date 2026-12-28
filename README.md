@@ -61,7 +61,7 @@ Right-click the icon next to the clock and choose *Practise the keys*, or press 
 - **Training** asks for an action and you press its keys, as you have set them. wJump is paused meanwhile, so nothing
   happens. New keys are shown first. What was wrong or slow comes up more often, the rest after 1, 2, 4, 8 and 16 days.
 - **Not used lately** shows three commands you don't use, what they are good for and their keys, others every day. It starts once
-  you have used ten commands after the leader key. Hotkeys such as `Ctrl+;` are not counted.
+  you have used ten commands, after the leader key or with their own hotkey.
 - **Lessons** let you use wJump on a page made for it: hints, names, text, scrolling, items, windows,
   notifications and the CapsLock layer. Some open a small second window to practise with.
 
@@ -151,6 +151,9 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `g` | click anywhere with a grid, see below |
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
 | `k`, hint, key | give an item a key of its own, see below |
+| `O`, hint | click something, also in another window, and come back to the text you were typing |
+| `F`, then `Q W E` `A S D` `Z X C` or an arrow | short hints only in that ninth or half of the window |
+| `R`, hint | note that this hint is wrong. `Space` instead: a hint is missing, choose where. See below |
 | `t` | fix selected text that was typed in the wrong keyboard layout |
 | `w`, then `h` `j` `k` `l` | go to the window on that side |
 | `w`, then `H` `L` `K` `J` | left half, right half, maximize or restore, minimize |
@@ -196,6 +199,12 @@ number as it is, and a letter with `Shift` as usual.
 
 The item is recognised by its name and type. So items without a name can't have a key, and neither can those
 where another one shown has the same name. Items on the taskbar or in other windows can't have one either.
+
+### Hints that are missing or wrong
+
+`Ctrl+Space`, `R`, and the hint that is wrong. If one is missing, press `Space` and zoom in on the place with the grid,
+then `Space` again. This adds a line to `config.reports`, next to the settings: the app, the place, and what kind of item Windows
+sees there. No names, titles or texts, and nothing is sent anywhere. With that, it can be fixed.
 
 ### Window layouts
 

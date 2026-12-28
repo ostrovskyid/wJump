@@ -34,6 +34,9 @@ fn grow(n: usize, first: &str, alphabet: &str) -> Vec<String> {
     tree.split_off(start)
 }
 
+/// While the hint that is wrong is being chosen.
+pub const HELP_REPORT: &str = "Type the hint that is wrong   Space  a hint is missing   Esc";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Ignore,

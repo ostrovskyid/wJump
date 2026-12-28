@@ -18,6 +18,8 @@ enum Job {
     Arrived(isize),
     Note(isize),
     Back(isize),
+    Keep(isize),
+    Return,
 }
 
 pub struct Places(Sender<Job>);
@@ -40,6 +42,15 @@ impl Places {
         let _ = self.0.send(Job::Note(window.0 as isize));
     }
 
+    /// Remembers this window and its text field for `return_to_kept`.
+    pub fn keep(&self, window: HWND) {
+        let _ = self.0.send(Job::Keep(window.0 as isize));
+    }
+
+    pub fn return_to_kept(&self) {
+        let _ = self.0.send(Job::Return);
+    }
+
     pub fn back(&self, window: HWND) {
         let _ = self.0.send(Job::Back(window.0 as isize));
     }
@@ -48,21 +59,34 @@ impl Places {
 fn run(work: Receiver<Job>) {
     let mut history = History::default();
     let mut fields = None;
+    let mut kept = None;
     while let Ok(job) = work.recv() {
         if let Job::Arrived(window) = job {
             history.arrive(Place { window, field: None });
             continue;
         }
+        if let Job::Return = job {
+            if let Some(place) = kept.take() {
+                go_to_kept(place, fields.as_ref());
+            }
+            continue;
+        }
+        if let Job::Keep(_) = job {
+            kept = None; // never go back to one from an earlier time
+        }
         if fields.is_none() {
             fields = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().and_then(|_| Fields::new()).ok();
         }
-        let (Job::Note(window) | Job::Back(window) | Job::Arrived(window)) = job;
+        let (Job::Note(window) | Job::Back(window) | Job::Keep(window) | Job::Arrived(window)) = job else { continue };
         let field = fields.as_mut().and_then(|f| f.focused(window));
         // An app that hangs can take seconds to answer. By then the user may be elsewhere.
         if !desktop::is_active(HWND(window as _)) {
             continue;
         }
         let now = Place { window, field };
+        if matches!(job, Job::Keep(_)) {
+            kept = Some(now);
+        }
         history.arrive(now);
         if let Some(f) = &mut fields {
             f.known.retain(|k| history.has_field(k.number));
@@ -74,6 +98,15 @@ fn run(work: Receiver<Job>) {
             }
         }
     }
+}
+
+/// The window, and the text field in it unless the app puts the cursor there itself.
+fn go_to_kept(to: Place, fields: Option<&Fields>) {
+    let window = HWND(to.window as _);
+    if !desktop::is_active(window) && desktop::exists(window) {
+        let _ = desktop::focus(window);
+    }
+    go(to, to, fields);
 }
 
 fn go(to: Place, now: Place, fields: Option<&Fields>) -> bool {
