@@ -38,13 +38,15 @@ const TYPING: [(&str, &str); 10] = [
 ];
 
 /// Commands that share a line, or the sheet would not fit on a small screen.
-const TOGETHER: [(&[Command], &str); 11] = [
+const TOGETHER: [(&[Command], &str); 13] = [
     (&[Command::Hover, Command::MiddleClick], "Move the mouse to an item, middle-click"),
     (&[Command::Notifications, Command::History], "Click in a notification, in the last ones"),
     (&[Command::FocusLeft, Command::FocusDown, Command::FocusUp, Command::FocusRight], "Go to the window left, below, above, right"),
     (&[Command::SnapLeft, Command::SnapRight], "Left half, right half"),
     (&[Command::TopLeft, Command::TopRight, Command::BottomLeft, Command::BottomRight], "Quarter: top left, right, bottom left, right"),
     (&[Command::LeftThird, Command::MiddleThird, Command::RightThird], "Left, middle, right third"),
+    (&[Command::NextScreen, Command::FillNextScreen], "Move to the other screen, maximize there"),
+    (&[Command::SwapScreens, Command::FocusScreen], "Swap windows with the other screen, go there"),
     (&[Command::SaveScene, Command::Scene], "Save where all windows are, put them back"),
     (&[Command::DesktopLeft, Command::DesktopRight], "Go to the desktop on the left, right"),
     (&[Command::TakeLeft, Command::TakeRight], "Take this window to the left, right"),

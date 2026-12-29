@@ -2,9 +2,13 @@
 # Keep hands off the keyboard and mouse while it runs: a few minutes for all of it, seconds for a part.
 #   pwsh tests/e2e.ps1 -Only mouse,words    only these parts
 #   pwsh tests/e2e.ps1 -Parts               their names
+#   pwsh tests/e2e.ps1 -Only mouse -Other   with the test window on another screen; not for windows, together, desktops
+#   -Sharp                                  test windows that draw for each screen's scaling, as new apps do. Windows enlarges the
+#                                           others, and then sizes them wrongly at the edge between two screens and loses some turns
+#                                           of the wheel, also without wJump. So "areas" needs this with -Other
 # A part is what is between "#region" and "#endregion". It must not need anything from another one.
 [CmdletBinding()] # or a wrong parameter would be ignored
-param([string]$Exe = "$PSScriptRoot\..\target\release\wjump.exe", [string[]]$Only, [switch]$Parts)
+param([string]$Exe = "$PSScriptRoot\..\target\release\wjump.exe", [string[]]$Only, [switch]$Parts, [switch]$Other, [switch]$Sharp)
 $ErrorActionPreference = 'Stop'
 if ($PSScriptRoot) { $here = $PSScriptRoot } # empty in the chosen parts below
 if ($Only -or $Parts) {
@@ -21,7 +25,7 @@ if ($Only -or $Parts) {
         if ($part -and $part -notin $Only) { '' } else { $line }
         if ($line -match '^\s*#endregion') { $part = $null }
     }
-    . ([scriptblock]::Create($text -join "`n")) -Exe $Exe
+    . ([scriptblock]::Create($text -join "`n")) -Exe $Exe -Other:$Other -Sharp:$Sharp
     return
 }
 Add-Type -Namespace W -Name U -MemberDefinition @'
@@ -39,14 +43,17 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
 [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern long GetStyle(System.IntPtr h, int what);
 [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(System.IntPtr h, int what, out int value, int size);
-[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-[DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+[DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int GetFrame(System.IntPtr h, int what, int[] r, int size);
+[DllImport("user32.dll")] public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr c);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr after, int x, int y, int w, int t, uint flags);
+[DllImport("user32.dll")] public static extern System.IntPtr MonitorFromWindow(System.IntPtr h, uint flags);
+[DllImport("shcore.dll")] public static extern int GetDpiForMonitor(System.IntPtr m, int kind, out uint x, out uint y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, int data, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
-[void][W.U]::SetProcessDPIAware() # or places would be in other units than those of wJump
-$dpi = [W.U]::GetDpiForSystem()
+[void][W.U]::SetThreadDpiAwarenessContext(-4) # or places would be in other units than those of wJump
+$env:WJUMP_SHARP = if ($Sharp) { '1' } # for the test windows
 $dir = Join-Path ([IO.Path]::GetTempPath()) "wjump-e2e-$PID"
 [void](New-Item -ItemType Directory $dir)
 $events = "$dir\events.txt"; $log = "$dir\wjump.log"; $config = "$dir\config.ini"
@@ -112,6 +119,17 @@ function OpenTarget([string[]]$extra) {
     $script:target = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList (@('-NoProfile', '-File', "`"$here\target.ps1`"", '-Out', "`"$events`"") + $extra)
     if (-not (WaitFor { (Lines $events) -like 'hwnd:*' } 15000)) { throw 'test window did not open' }
     $script:hwnd = [IntPtr][long](@(Lines $events) -like 'hwnd:*')[0].Substring(5)
+    if ($Other) {
+        $to = [Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
+        if (-not $to) { throw 'There is only one screen' }
+        # Twice, as its size can change when it gets there.
+        foreach ($i in 1, 2) {
+            $r = [int[]]::new(4); [void][W.U]::GetWindowRect($hwnd, $r); $a = $to.WorkingArea
+            [void][W.U]::SetWindowPos($hwnd, 0, $a.X + ($a.Width - $r[2] + $r[0]) / 2, $a.Y + ($a.Height - $r[3] + $r[1]) / 2, 0, 0, 0x15)
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    $x = $y = [uint32]0; [void][W.U]::GetDpiForMonitor([W.U]::MonitorFromWindow($hwnd, 2), 0, [ref]$x, [ref]$y); $script:dpi = $x
 }
 function FocusTarget {
     # Windows gives focus only to the program behind the latest input; 0xE8 is a key no app uses.
@@ -164,6 +182,8 @@ $second = $third = $null; $tutor = [IntPtr]::Zero; $capsLock = [Console]::CapsLo
 $old = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$old)
 $target = $app = $null
 try {
+    # Windows open on the screen where the mouse is, and the parts expect the main one.
+    $main = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [void][W.U]::SetCursorPos($main.X + $main.Width / 2, $main.Y + $main.Height / 2)
     OpenTarget
     $app = Start-Process $Exe -PassThru -ArgumentList '--config', "`"$config`"", '--log', "`"$log`""
     if (-not (WaitFor { (Lines $log) -contains 'ready' })) { throw 'wJump did not start (already running?)' }
@@ -177,7 +197,7 @@ try {
     # Another window with the letter X.
     function OpenThird {
         Remove-Item -LiteralPath $more -ErrorAction Ignore
-        $script:third = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$here\target.ps1`"", '-Out', "`"$more`"", '-Title', '"Wombat window"', '-First', 'Zebra'
+        $script:third = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$here\target.ps1`"", '-Out', "`"$more`"", '-Title', '"Wombat window"', '-First', 'Zebrawombat'
         if (-not (WaitFor { (Lines $more) -like 'hwnd:*' } 15000)) { throw 'third window did not open' }
         $script:wombat = [IntPtr][long](@(Lines $more) -like 'hwnd:*')[0].Substring(5)
         $script:hwnd = $wombat; FocusTarget; Leader 'wmX'; Start-Sleep -Milliseconds 100
@@ -629,6 +649,93 @@ try {
     Check 'Esc closes the list' (WaitFor { -not (OverlayVisible) } 1000)
     $hwnd = $first; FocusTarget
     #endregion
+    #region screens
+    $screens = @([Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X }, { $_.Bounds.Y })
+    if ($screens.Count -lt 2) { 'SKIP  several screens (there is only one)' } else {
+        # The visible part of a window, without its border.
+        function Frame($h) { $r = [int[]]::new(4); [void][W.U]::GetFrame($h, 9, $r, 16); , $r }
+        function ScreenOf($h) { $r = Frame $h; $x = ($r[0] + $r[2]) / 2; $y = ($r[1] + $r[3]) / 2; $screens | Where-Object { $_.Bounds.Contains($x, $y) } }
+        function Near($r, $x, $y, $x2, $y2) { [Math]::Max([Math]::Max([Math]::Abs($r[0] - $x), [Math]::Abs($r[1] - $y)), [Math]::Max([Math]::Abs($r[2] - $x2), [Math]::Abs($r[3] - $y2))) -le 4 }
+        function Within($r, $screen) { $b = $screen.Bounds; $r[0] -ge $b.Left -and $r[1] -ge $b.Top -and $r[2] -le $b.Right -and $r[3] -le $b.Bottom }
+        function Overlay { $r = [int[]]::new(4); [void][W.U]::GetWindowRect([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), $r); , $r }
+        $plain = "taskbar = false`nother_windows = false`nocr_when_empty = false`nbar_shadow = false`nhint_shadow = false"
+        Reload $plain
+        foreach ($round in 1..$screens.Count) {
+            $from = ScreenOf $first; Leader 'wo'
+            $moved = WaitFor { $now = ScreenOf $first; $now -and $now.DeviceName -ne $from.DeviceName } 1500; Start-Sleep -Milliseconds 400
+            $on = ScreenOf $first; $a = $on.WorkingArea; $name = "screen $([array]::IndexOf($screens, $on) + 1)"
+            Check "leader, w, o moves the window to $name" $moved
+            $l = LabelOf 'Alpha'; $n = Count 'click:Alpha'; Hints; $in = Within (Overlay) $on; TypeLabel $l
+            Check "${name}: a hint clicks its button" ($in -and (WaitFor { (Count 'click:Alpha') -eq $n + 1 } 1500))
+            $n = Count 'double:One'; $l = LabelOf 'One'; Hints; TypeLabel $l $CTRL
+            Check "${name}: also a double-click on a small item" (WaitFor { (Count 'double:One') -eq $n + 1 } 1500)
+            foreach ($keys in '', 'w', 'b') { Leader $keys; Start-Sleep -Milliseconds 150; $o = Overlay; $ok = (OverlayVisible) -and (Within $o $on); Tap $ESC; [void](WaitFor { -not (OverlayVisible) } 1000)
+                Check "${name}: the list after leader $keys is there, on that screen" $ok }
+            Leader 'wH'
+            $fills = WaitFor { Near (Frame $first) $a.Left $a.Top ($a.Left + $a.Width / 2) $a.Bottom } 1500
+            if ($Sharp) { Check "${name}: the left half fills it exactly" $fills }
+            if ($Sharp -and -not $fills) { "      is $(Frame $first), screen $a" }
+            Leader 'wn'
+            $fills = WaitFor { Near (Frame $first) ($a.Left + $a.Width / 2) ($a.Top + $a.Height / 2) $a.Right $a.Bottom } 1500
+            if ($Sharp) { Check "${name}: so does the bottom right quarter" $fills }
+            if ($Sharp -and -not $fills) { "      is $(Frame $first), screen $a" }
+            Leader 'wc'; Start-Sleep -Milliseconds 400
+            Leader 'wK'; [void](WaitFor { [W.U]::IsZoomed($first) } 1500); Start-Sleep -Milliseconds 300; Leader 'wo'
+            $big = WaitFor { [W.U]::IsZoomed($first) -and (ScreenOf $first).DeviceName -ne $on.DeviceName } 2000; Start-Sleep -Milliseconds 400
+            $full = Near (Frame $first) (ScreenOf $first).WorkingArea.Left (ScreenOf $first).WorkingArea.Top (ScreenOf $first).WorkingArea.Right (ScreenOf $first).WorkingArea.Bottom
+            Check "${name}: a maximized window goes to the next one and fills it" ($big -and $full)
+            foreach ($i in 2..$screens.Count) { Leader 'wo'; Start-Sleep -Milliseconds 700 }
+            Leader 'wK'; [void](WaitFor { -not [W.U]::IsZoomed($first) } 1500); Leader 'wc'; Start-Sleep -Milliseconds 300
+        }
+        # One window on each of the first two screens.
+        while ((ScreenOf $first).DeviceName -ne $screens[0].DeviceName) { Leader 'wo'; Start-Sleep -Milliseconds 500 }
+        OpenThird; $hwnd = $wombat; FocusTarget
+        while ((ScreenOf $wombat).DeviceName -ne $screens[1].DeviceName) { Leader 'wo'; Start-Sleep -Milliseconds 500 }
+        Leader 'wh'
+        Check 'leader, w, h goes to a window on the screen to the left' (WaitFor { (Active) -eq $first } 1500)
+        FocusTarget; if ((Active) -ne $first) { $hwnd = $first; FocusTarget }; $hwnd = $first; FocusTarget; Leader 'wl'
+        Check 'leader, w, l goes to one on the screen to the right' (WaitFor { (Active) -eq $wombat } 1500)
+        $hwnd = $first; FocusTarget; $l = LabelOf 'Parcel'; LeaderHints 'D'; TypeLabel $l; Start-Sleep -Milliseconds 100; Tap ([byte][char]'X')
+        $came = WaitFor { (Active) -eq $wombat } 2000; Start-Sleep -Milliseconds 300; if ($came) { Tap $SPACE }
+        Check 'an item is dragged to a window on another screen' ($came -and (WaitFor { (Lines $more) -contains 'dropped:parcel' } 4000))
+        [void](WaitFor { (Lines $log) -like 'carried*' } 2000); Start-Sleep -Milliseconds 300; $hwnd = $first; FocusTarget
+        Reload "taskbar = false`nother_windows = true`nocr_when_empty = false"
+        $n = @(Lines $more) -eq 'click:Alpha'; Hints; Start-Sleep -Milliseconds 400; Tap $SLASH; TypeText 'zebrawombat'; Start-Sleep -Milliseconds 100; Tap $ENTER
+        Check 'hints reach a window on another screen' (WaitFor { @(@(Lines $more) -eq 'click:Alpha').Count -gt @($n).Count } 1500)
+        Reload $plain; $hwnd = $first; FocusTarget
+        $was = Place $first; Leader 'wS'; Start-Sleep -Milliseconds 60; Tap ([byte][char]'Q'); [void](WaitFor { Test-Path "$dir\config.windows" } 1500)
+        Leader 'wo'; Start-Sleep -Milliseconds 700; Leader 'ww'; Start-Sleep -Milliseconds 60; Tap ([byte][char]'Q')
+        Check 'a saved layout brings a window back from another screen, with its size' (WaitFor { (Place $first) -eq $was } 3000)
+        if ((Place $first) -ne $was) { "      was $was, is $(Place $first)" }
+        Start-Sleep -Milliseconds 300; FocusTarget; $size = Frame $first; Leader 'wr'; Start-Sleep -Milliseconds 100
+        foreach ($i in 1..150) { Tap ([byte][char]'L'); Start-Sleep -Milliseconds 12; if ((ScreenOf $first).DeviceName -eq $screens[1].DeviceName) { break } }
+        Tap $ESC; [void](WaitFor { -not (OverlayVisible) } 1000)
+        Check 'in steps, a window goes over to the next screen' ((ScreenOf $first).DeviceName -eq $screens[1].DeviceName)
+        Leader 'wc'; Start-Sleep -Milliseconds 500
+        while ((ScreenOf $first).DeviceName -ne $screens[0].DeviceName) { Leader 'wo'; Start-Sleep -Milliseconds 500 }
+        # Both are where they were left: one on each screen.
+        $hwnd = $first; FocusTarget; Leader 'we'
+        $went = WaitFor { (Active) -eq $wombat } 1500; $hwnd = $wombat; if ($went) { Leader 'we' }
+        Check 'leader, w, e goes to the other screen and back' ($went -and (WaitFor { (Active) -eq $first } 1500))
+        $hwnd = $first; FocusTarget; Leader 'wH'; Start-Sleep -Milliseconds 500; $mine = Frame $first; $theirs = Frame $wombat; Leader 'wi'
+        $ok = WaitFor { (Near (Frame $first) $theirs[0] $theirs[1] $theirs[2] $theirs[3]) -and (Near (Frame $wombat) $mine[0] $mine[1] $mine[2] $mine[3]) -and (Active) -eq $first } 2500
+        if ($Sharp) { Check 'leader, w, i swaps two windows, with their sizes' $ok; if (-not $ok) { "      $mine and $theirs became $(Frame $first) and $(Frame $wombat)" } }
+        else { Check 'leader, w, i swaps two windows' ((ScreenOf $first).DeviceName -eq $screens[1].DeviceName -and (ScreenOf $wombat).DeviceName -eq $screens[0].DeviceName) }
+        Start-Sleep -Milliseconds 300; Leader 'wO'
+        $ok = WaitFor { [W.U]::IsZoomed($first) -and (ScreenOf $first).DeviceName -eq $screens[0].DeviceName } 2000
+        Check 'leader, w, O maximizes it on the other screen' $ok; Start-Sleep -Milliseconds 400
+        $hwnd = $wombat; FocusTarget; Leader 'wo'; Start-Sleep -Milliseconds 700; $hwnd = $first; FocusTarget; Leader 'wi'
+        $ok = WaitFor { [W.U]::IsZoomed($wombat) -and -not [W.U]::IsZoomed($first) -and (ScreenOf $wombat).DeviceName -eq $screens[0].DeviceName -and (ScreenOf $first).DeviceName -eq $screens[1].DeviceName -and (Active) -eq $first } 2500
+        Check 'swapped with a maximized one, the other is maximized then' $ok; Start-Sleep -Milliseconds 400
+        $hwnd = $wombat; FocusTarget; Leader 'wK'; Start-Sleep -Milliseconds 400; Leader 'wo'; Start-Sleep -Milliseconds 600; $hwnd = $first; FocusTarget
+        while ((ScreenOf $first).DeviceName -ne $screens[0].DeviceName) { Leader 'wo'; Start-Sleep -Milliseconds 500 }
+        $a = $screens[0].WorkingArea; $half = $a.Left + $a.Width / 2; Leader 'wvx'
+        $ok = WaitFor { (Near (Frame $first) $a.Left $a.Top $half $a.Bottom) -and (Near (Frame $wombat) $half $a.Top $a.Right $a.Bottom) } 2500
+        Check 'side by side brings the other window over, both fill their half' $ok
+        if (-not $ok) { "      $(Frame $first) and $(Frame $wombat), screen $a" }
+        $third.Kill(); $hwnd = $first; FocusTarget
+    }
+    #endregion
     #region parts
     $n = ShownCount; Hints; $all = @(Lines $log | Where-Object { $_ -like 'shown*' })[-1]; Tap $ESC; Start-Sleep -Milliseconds 100
     Leader 'F'; Start-Sleep -Milliseconds 80; $n = ShownCount; Guard; Tap ([byte][char]'Q'); WaitShown $n
@@ -642,7 +749,7 @@ try {
     Check 'leader, R, Space notes a missing one' (WaitFor { "$(Lines $reports)" -match 'missing \| at (49|50)% (49|50)% ' } 2000)
     OpenThird; Leader 'wvx'; [void](WaitFor { (Left $wombat) -gt 300 -and (Active) -eq $first } 2000); Start-Sleep -Milliseconds 300
     LeaderHints 'i'; TypeText 'A'; Start-Sleep -Milliseconds 200
-    foreach ($case in @('Alpha', $events, 'in the same window'), @('Zebra', $more, 'in another window')) {
+    foreach ($case in @('Alpha', $events, 'in the same window'), @('Zebrawombat', $more, 'in another window')) {
         $before = [Drawing.Point]::Empty; [void][W.U]::GetCursorPos([ref]$before); $was = LastText
         LeaderHints 'O'; Tap $SLASH; Start-Sleep -Milliseconds 60; Guard; TypeText $case[0]; Start-Sleep -Milliseconds 60; Tap $ENTER
         $clicked = WaitFor { (Lines $case[1]) -contains 'click:Alpha' } 2000

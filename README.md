@@ -167,7 +167,10 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `w`, then `v`, window's letter | this window on the left half, that one on the right |
 | `w`, then `z` | the layouts of Windows (`Win+Z`): press the number on one, then that of a place |
 | `w`, then `t` | keep the window on top of all others, or no longer |
-| `w`, then `c` / `o` | center / move to the other screen |
+| `w`, then `c` | center |
+| `w`, then `o` / `O` | move to the other screen / and maximize it there |
+| `w`, then `i` | swap this window with the top one on the other screen. Each takes the other's place and size |
+| `w`, then `e` | go to the other screen, to its top window |
 | `w`, then `r` | move the window in steps with `H` `J` `K` `L`, with `Shift` make it narrower, taller, shorter or wider, with `Ctrl` in small steps, until `Esc` |
 | `w`, then `x` / `m` + letter | close the window / mark it |
 | `w`, then `S` + letter | save where all windows are, see below |

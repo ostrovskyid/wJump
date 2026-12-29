@@ -344,6 +344,14 @@ pub fn command(target: HWND, command: Command) -> Result<Option<&'static str>> {
     }
 }
 
+const ONE_SCREEN: &str = "There is only one screen";
+
+/// The topmost window on this screen that can be seen.
+fn top_window(screen: Rect, not: HWND) -> Option<HWND> {
+    let is_there = |h: HWND| screen_of(h).is_ok_and(|s| s == screen) && window_rect(h).is_ok_and(|r| can_be_seen(h, &r));
+    on_screen().into_iter().find(|&h| h != not && is_app_window(h) && !is_shell(h) && is_there(h))
+}
+
 /// False if other windows cover the middle and all four quarters.
 fn can_be_seen(hwnd: HWND, r: &Rect) -> bool {
     let (w, h) = (r.width() / 4, r.height() / 4);
@@ -357,7 +365,8 @@ fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
         if IsHungAppWindow(target).as_bool() {
             return Ok(Some("This window is not responding"));
         }
-        if is_shell(target) {
+        // With the desktop active one can still go to the other screen.
+        if is_shell(target) && command != Command::FocusScreen {
             return Ok(Some("No window is active"));
         }
         let style = WINDOW_STYLE(GetWindowLongPtrW(target, GWL_STYLE) as u32);
@@ -373,6 +382,18 @@ fn change(target: HWND, command: Command) -> Result<Option<&'static str>> {
             // It would not open, or do nothing.
             Command::SnapLayouts if !is_resizable(target) => return Ok(Some("This window has a fixed size")),
             Command::SnapLayouts => return crate::action::with_win(windows::Win32::UI::Input::KeyboardAndMouse::VK_Z).map(|_| None),
+            Command::FocusScreen | Command::SwapScreens => {
+                let Some(next) = arrange::next_screen(screen_of(target)?, &screens()) else {
+                    return Ok(Some(ONE_SCREEN));
+                };
+                let Some(other) = top_window(next, target) else {
+                    return Ok(Some("There is no window on the other screen"));
+                };
+                return if command == Command::SwapScreens { swap(target, other) } else { focus(other).map(|_| None) };
+            }
+            Command::FillNextScreen if !style.contains(WS_MAXIMIZEBOX) => {
+                return Ok(Some("This window can't be maximized"));
+            }
             _ => return arrange_window(target, command, is_resizable(target)),
         }
     }
@@ -443,7 +464,7 @@ pub fn work_area(screen: HMONITOR) -> Result<Rect> {
 }
 
 /// The usable parts of all screens.
-fn screens() -> Vec<Rect> {
+pub fn screens() -> Vec<Rect> {
     unsafe extern "system" fn visit(screen: HMONITOR, _: HDC, _: *mut RECT, param: LPARAM) -> BOOL {
         let found = &mut *(param.0 as *mut Vec<Rect>);
         found.extend(work_area(screen));
@@ -525,21 +546,49 @@ pub fn side_by_side(left: HWND, right: HWND) -> Result<Option<&'static str>> {
     let screen = screen_of(left)?;
     for (hwnd, command) in [(right, Command::SnapRight), (left, Command::SnapLeft)] {
         let Some(part) = arrange::part(command, screen) else { continue };
-        unsafe {
-            for _ in 0..2 {
-                // One that was maximized before it was minimized gets maximized first.
-                if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
-                    let _ = ShowWindow(hwnd, if hwnd == left { SW_RESTORE } else { SW_SHOWNOACTIVATE });
-                }
-            }
-            // An app may change its size when it arrives on a screen with another scaling, so say it twice.
-            for _ in 0..if screen_of(hwnd)? == screen { 1 } else { 2 } {
-                let to = arrange::with_border(part, window_rect(hwnd)?, visible_rect(hwnd)?);
-                SetWindowPos(hwnd, Some(HWND_TOP), to.left, to.top, to.width(), to.height(), SWP_NOACTIVATE)?;
-            }
-        }
+        unsafe { fill(hwnd, screen, hwnd == left, |_| part)? };
     }
     Ok(None)
+}
+
+/// Puts a window on top of the others at the place on `screen` that `to` gives for where it is once restored.
+unsafe fn fill(hwnd: HWND, screen: Rect, active: bool, to: impl Fn(Rect) -> Rect) -> Result<()> {
+    for _ in 0..2 {
+        // One that was maximized before it was minimized gets maximized first.
+        if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, if active { SW_RESTORE } else { SW_SHOWNOACTIVATE });
+        }
+    }
+    // An app may change its size when it arrives on a screen with another scaling, so say it twice.
+    for _ in 0..if screen_of(hwnd)? == screen { 1 } else { 2 } {
+        let visible = visible_rect(hwnd)?;
+        let to = arrange::with_border(to(visible), window_rect(hwnd)?, visible);
+        let size = if is_resizable(hwnd) { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOSIZE };
+        SetWindowPos(hwnd, Some(HWND_TOP), to.left, to.top, to.width(), to.height(), SWP_NOACTIVATE | size)?;
+    }
+    Ok(())
+}
+
+/// Two windows on different screens change places. `active` keeps the focus. Returns why they can't.
+unsafe fn swap(active: HWND, other: HWND) -> Result<Option<&'static str>> {
+    if is_out_of_reach(other) {
+        return Ok(Some("The other window runs as administrator. Start wJump the same way"));
+    }
+    if IsHungAppWindow(other).as_bool() {
+        return Ok(Some("The other window is not responding"));
+    }
+    // Both before anything moves.
+    let place = |h| Ok::<_, windows::core::Error>((screen_of(h)?, visible_rect(h)?, IsZoomed(h).as_bool()));
+    let (here, there) = (place(active)?, place(other)?);
+    for (hwnd, (screen, rect, maximized)) in [(other, here), (active, there)] {
+        // A maximized one gets a size of its own too, for when it is restored.
+        let keeps_size = maximized || !is_resizable(hwnd);
+        fill(hwnd, screen, hwnd == active, |now| if keeps_size { arrange::centered(now, screen) } else { rect })?;
+        if maximized && WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32).contains(WS_MAXIMIZEBOX) {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+        }
+    }
+    focus(active).map(|_| None)
 }
 
 /// Puts a window somewhere else on the screens.
@@ -549,19 +598,20 @@ unsafe fn arrange_window(hwnd: HWND, command: Command, resizable: bool) -> Resul
     if part.is_some() && !resizable {
         return Ok(Some("This window has a fixed size"));
     }
-    let next = arrange::next_screen(screen, &screens());
-    if command == Command::NextScreen && next.is_none() {
-        return Ok(Some("There is only one screen"));
+    let to_next = matches!(command, Command::NextScreen | Command::FillNextScreen);
+    let next = arrange::next_screen(screen, &screens()).filter(|_| to_next);
+    if to_next && next.is_none() {
+        return Ok(Some(ONE_SCREEN));
     }
     let maximized = IsZoomed(hwnd).as_bool();
     if maximized {
         let _ = ShowWindow(hwnd, SW_RESTORE);
     }
     let visible = visible_rect(hwnd)?;
-    let to = match (command, part, next) {
-        (_, Some(part), _) => part,
-        (Command::NextScreen, _, Some(next)) if resizable => arrange::transferred(visible, screen, next),
-        (Command::NextScreen, _, Some(next)) => arrange::centered(visible, next),
+    let to = match (part, next) {
+        (Some(part), _) => part,
+        (_, Some(next)) if resizable => arrange::transferred(visible, screen, next),
+        (_, Some(next)) => arrange::centered(visible, next),
         _ => arrange::centered(visible, screen),
     };
     let to = arrange::with_border(to, window_rect(hwnd)?, visible);
@@ -570,10 +620,10 @@ unsafe fn arrange_window(hwnd: HWND, command: Command, resizable: bool) -> Resul
         flags |= SWP_NOSIZE;
     }
     // An app may change its size when it arrives on a screen with another scaling, so say it twice.
-    for _ in 0..if command == Command::NextScreen { 2 } else { 1 } {
+    for _ in 0..if to_next { 2 } else { 1 } {
         SetWindowPos(hwnd, None, to.left, to.top, to.width(), to.height(), flags)?;
     }
-    if maximized && command == Command::NextScreen {
+    if command == Command::FillNextScreen || (maximized && to_next) {
         let _ = ShowWindowAsync(hwnd, SW_MAXIMIZE);
     }
     Ok(None)

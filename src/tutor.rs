@@ -371,6 +371,7 @@ fn setup(c: &Config, free: Option<char>) -> String {
     let desktops = Desktops::read();
     let other = (0..desktops.count().min(9)).find(|&n| n != desktops.current);
     all.extend(other.map(|n| ("other_desktop".into(), (n + 1).to_string())));
+    all.extend((desktop::screens().len() > 1).then(|| ("other_screen".into(), "1".into())));
     all.extend(c.alt_tab.then(|| ("alt_tab".into(), "Alt+Tab".into())));
     all.push(("names".into(), (c.type_names as u8).to_string()));
     let by = match c.select_by {

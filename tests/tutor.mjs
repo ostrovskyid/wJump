@@ -156,6 +156,7 @@ try {
   await does('lesson: quarter', move(0, 0, 500, 500, 0));
   await js(move(0, 0, 500, 500, 0)); // from here
   await does('lesson: steps', move(20, 0, 520, 500, 0));
+  if (await js('!!has.other_screen')) await does('lesson: other screen', move(0, 0, 1000, 1000, 1) + move(20, 0, 520, 500, 0));
   await does('lesson: mark', `dispatchEvent(new Event('blur')); dispatchEvent(new Event('focus'))`);
   await js(move(20, 0, 520, 500, 0));
   check('a layout goes to a free letter', /T/.test(await text('task')), await text('task'));

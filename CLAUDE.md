@@ -16,6 +16,7 @@ node tests/settings.mjs           # real settings window, own config; no keyboar
 node tests/tutor.mjs              # real tutor window, the same way. Not both at once, nor with a tutor open
 pwsh tests/e2e.ps1 -Only mouse,words   # real hotkey, keys and clicks in a test window; only these parts
 pwsh tests/e2e.ps1 -Parts         # names of all parts
+pwsh tests/e2e.ps1 -Only screens -Sharp   # needs two screens; -Other runs other parts on the second one
 target\release\wjump.exe --settings       # settings window (--config FILE for another file)
 target\release\wjump.exe --tutor         # lessons and training
 target\release\wjump.exe --log FILE       # run with a log (timings, actions)

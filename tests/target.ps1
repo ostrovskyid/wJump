@@ -1,6 +1,7 @@
 # Test window: appends every interaction it receives to $Out.
 param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$Page, [switch]$TwoAreas, [switch]$Secret, [string]$Title = 'wJump test target', [string]$First = 'Alpha')
 Add-Type -AssemblyName System.Windows.Forms
+if ($env:WJUMP_SHARP) { [void][Windows.Forms.Application]::SetHighDpiMode('PerMonitorV2') }
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Windows.Forms;
 public class CommandLog : IMessageFilter {
