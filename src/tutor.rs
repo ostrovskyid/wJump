@@ -351,7 +351,8 @@ fn name(p: &Pressed) -> String {
 /// What the lessons need to know: a name and its value per line. Keys that are off are left out.
 fn setup(c: &Config, free: Option<char>) -> String {
     let mut all: Vec<(String, String)> = vec![];
-    let hotkeys = [("hotkey", Some(c.hotkey)), ("switch", c.switch_hotkey), ("scroll", c.scroll_hotkey)];
+    // With Alt the list closes once that is up, so the lessons use the leader key then.
+    let hotkeys = [("hotkey", Some(c.hotkey)), ("switch", c.switch_hotkey.filter(|k| !k.alt)), ("scroll", c.scroll_hotkey)];
     all.extend(hotkeys.into_iter().filter_map(|(n, k)| Some((n.into(), help::shown(k?)))));
     for (info, _) in c.keys.iter() {
         let keys = way_to(c, info.setting);

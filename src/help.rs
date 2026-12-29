@@ -71,10 +71,11 @@ pub fn sections(c: &Config) -> Vec<Section> {
         title: title.into(),
         rows: rows.iter().map(|&(k, t)| (k.into(), t.into())).collect(),
     };
+    let with_alt = c.switch_hotkey.is_some_and(|k| k.alt);
     let hotkeys = [
         (Some(c.hotkey), "Show hints"),
         (c.leader, "Leader: all other commands"),
-        (c.switch_hotkey, "Switch windows, twice: go back"),
+        (c.switch_hotkey, if with_alt { "Switch windows, again: go on" } else { "Switch windows, twice: go back" }),
         (c.scroll_hotkey, "Scroll"),
     ];
     let hotkeys = hotkeys.into_iter().filter_map(|(k, text)| Some((shown(k?), text.to_string())));

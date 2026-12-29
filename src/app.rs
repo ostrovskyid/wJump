@@ -64,6 +64,7 @@ const HOTKEY_LEADER: i32 = 3;
 const HOTKEY_SWITCH: i32 = 4;
 /// Bits of a key message, see `keyboard::MSG_KEY`.
 const CTRL: isize = 1;
+const SHIFT: isize = 2;
 const REPEAT: isize = 4;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
 const WATCH_TIMER: usize = 1;
@@ -324,7 +325,10 @@ impl App {
         match msg.message {
             WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SCROLL => self.start(Find::ScrollAreas, Command::Scroll),
             WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_LEADER => self.start_leader(),
-            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SWITCH => self.start_switcher(),
+            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_SWITCH => match self.base.switch_hotkey {
+                Some(key) if key.alt => self.hold_alt(false),
+                _ => self.start_switcher(),
+            },
             WM_HOTKEY => self.start(Find::Clickable, Command::Hints),
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
             WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
@@ -372,7 +376,7 @@ impl App {
                     self.apply(effect);
                 }
             }
-            alt_tab::MSG_ALT_TAB => self.alt_tab(msg.wParam.0 == 1),
+            alt_tab::MSG_ALT_TAB => self.hold_alt(msg.wParam.0 == 1),
             MSG_NOTIFY => self.tray.notify("wJump", "Your practice code is 482913"),
             MSG_CARRIED => {
                 self.log(&format!("carried {}", msg.wParam.0));
@@ -627,8 +631,8 @@ impl App {
         }
     }
 
-    /// Our list instead of the one of Windows. It stays while Alt is held.
-    fn alt_tab(&mut self, back: bool) {
+    /// Our list as with Alt+Tab, also for a hotkey of its own with Alt. It stays while Alt is held.
+    fn hold_alt(&mut self, back: bool) {
         // Alt going up without another key in between would open a menu of the app.
         self.report("key", action::touch_keyboard());
         self.end();
@@ -671,19 +675,25 @@ impl App {
         self.log(&format!("shown Windows count={count} total_ms={:.1}", started.elapsed().as_secs_f64() * 1000.0));
     }
 
-    /// The switcher's own hotkey, pressed while its list is open, goes to the previous window.
-    /// Ctrl may still be held from the first time and is not needed.
+    /// The switcher's own hotkey, pressed while its list is open. With Alt it goes on in the list, with Shift back.
+    /// Others go to the previous window. Ctrl may still be held from the first time and is not needed.
     fn switch_again(&mut self, msg: &MSG) -> bool {
         let Some(key) = self.base.switch_hotkey else { return false };
         let is_letter = (0x41..=0x5A).contains(&key.vk);
-        if msg.wParam.0 as u16 != key.vk || (is_letter && msg.lParam.0 & CTRL == 0) {
+        if msg.wParam.0 as u16 != key.vk || (is_letter && !key.alt && msg.lParam.0 & CTRL == 0) {
             return false;
         }
         let Some(r) = &mut self.running else { return false };
         if !matches!(r.session.mode, Mode::Switch(_)) {
             return false;
         }
-        if msg.lParam.0 & REPEAT == 0 {
+        if key.alt {
+            let shift = (msg.lParam.0 & SHIFT != 0) != key.shift;
+            let press = Press { key: Key::Tab, text: None, mods: Mods { ctrl: false, shift }, repeat: msg.lParam.0 & REPEAT != 0 };
+            if let Some(effect) = r.session.key(press, self.config.scroll_step) {
+                self.apply(effect);
+            }
+        } else if msg.lParam.0 & REPEAT == 0 {
             if let Some(effect) = r.session.switch_now() {
                 self.apply(effect);
             }

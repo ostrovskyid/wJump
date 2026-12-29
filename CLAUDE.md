@@ -207,7 +207,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   open only while it has the focus: after `Esc` it stays visible for a moment.
 - **Win and a key** (`with_win`): Shift that is still held is not pressed again after it. If the user let go of it just then, it
   would stay down.
-- **Alt+Tab:** let go of Alt means "go there" only while our list is showing (`switch_now`). In tests never choose one of the
+- **Alt+Tab** and a switcher hotkey with Alt share `hold_alt`: let go of Alt means "go there" only while our list is showing (`switch_now`). In tests never choose one of the
   first layouts of `Win+Z`: they can have windows of the user in them.
 - **Dragging to another window** (`carry`): from the button going down until it goes up nothing may return early.
 - **A part of the screen that is read** can have anything private in it. Its text is never logged.

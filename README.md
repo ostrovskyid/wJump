@@ -99,6 +99,10 @@ The window you are in is not listed; the leader key, `w`, `x` closes it.
 A number and then a window's letter send that window to the virtual desktop with this number. You stay
 where you are, and the list stays open.
 
+**With Alt:** if you set a shortcut with `Alt`, such as ``Alt+` ``, it works like Alt+Tab. Hold `Alt` and press the key again to
+go on in the list, with `Shift` to go back, and let go of `Alt` to switch. Letters work too while you hold `Alt`. For a list that
+stays open, press the leader key, `b`.
+
 **Alt+Tab:** Windows' own list can't get letters. If you want this list there, turn on *Alt+Tab opens this list* in the
 settings under *Shortcuts*. Hold `Alt` and type a letter, or go on with `Tab` and let go of `Alt` to switch. While this is
 on, wJump sees every key you press, which it otherwise does only while hints are showing.

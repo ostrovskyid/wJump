@@ -603,6 +603,18 @@ try {
     Check 'Alt+Tab opens our list, and a letter goes to its window' ($list -and (WaitFor { (Active) -eq $wombat } 1500))
     Start-Sleep -Milliseconds 200; $hwnd = $wombat; Guard; Down $ALT; Tap $TAB; Start-Sleep -Milliseconds 200; Up $ALT
     Check 'letting go of Alt goes to the last window' (WaitFor { (Active) -eq $first } 1500)
+    Reload "taskbar = false`nother_windows = false`nswitch_hotkey = alt+``"
+    $BACKTICK = 0xC0
+    $hwnd = $wombat; FocusTarget; $hwnd = $first; FocusTarget; Start-Sleep -Milliseconds 200
+    Guard; Down $ALT; Tap $BACKTICK; Start-Sleep -Milliseconds 200; $list = OverlayVisible; Up $ALT
+    Check 'a switcher hotkey with Alt goes to the last window once Alt is up' ($list -and (WaitFor { (Active) -eq $wombat } 1500) -and -not (OverlayVisible))
+    $hwnd = $first; FocusTarget; Start-Sleep -Milliseconds 200
+    Guard; Down $ALT; foreach ($i in 1..3) { Tap $BACKTICK; Start-Sleep -Milliseconds 80 }
+    Down $SHIFT; foreach ($i in 1, 2) { Tap $BACKTICK; Start-Sleep -Milliseconds 80 }; Up $SHIFT; $list = OverlayVisible; Up $ALT
+    Check 'pressed again it goes on, and with Shift back' ($list -and (WaitFor { (Active) -eq $wombat } 1500))
+    $hwnd = $first; FocusTarget; Start-Sleep -Milliseconds 200
+    Guard; Down $ALT; foreach ($i in 1, 2) { Tap $BACKTICK; Start-Sleep -Milliseconds 80 }; Up $ALT; Start-Sleep -Milliseconds 400
+    Check 'twice goes to the window before the last one' ((Active) -notin $first, $wombat)
     Reload "taskbar = false`nother_windows = false"
     $hwnd = $first; FocusTarget; $was = Place $first
     Leader 'wz'; Start-Sleep -Milliseconds 900; Tap ([byte][char]'6'); Start-Sleep -Milliseconds 500; Tap ([byte][char]'2') # the first ones can have windows of the user in them
