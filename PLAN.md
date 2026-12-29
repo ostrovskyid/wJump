@@ -283,6 +283,94 @@ Decided 2026-12-28.
 - [x] Leader, `Q` records keys, text and clicks; the settings open with the steps
 - [x] Sequences can double-click and right-click
 
+## The bar (stages 25 to 32)
+
+Planned 2026-12-29. **Nothing of it is built until the user says so.** One slim bar that shows what wJump knows and is
+used with keys. It is off by default and stands next to the taskbar of Windows, which stays as it is.
+
+```
+1 Edge  2 Warp  3 Code  4 Telegram      ● ○ ○      REC  CAPS     x Mail  z Work   CPU 12  RAM 58   EN   14:32
+```
+
+Rules for all of its stages:
+
+- **Compact:** about 24 px high, at the top, in the colors of the theme. What has nothing to show takes no space. When
+  space runs out, names shrink to numbers and buttons to letters.
+- **Speed:** hints don't get slower. It is redrawn only when something changed, the clock once a minute.
+- **Memory:** 6.7 MB before (2026-12-29), below 10 MB with the bar itself. The control panel and the monitor are measured
+  on their own.
+- **Each part can be switched off,** and then costs nothing.
+- **Focus:** the bar never takes it, or open menus would close. Only a highlight moves; the app keeps the focus.
+- **Privacy:** names of apps, no window titles unless the user wants them. Nothing of it goes to the log.
+- **Main screen only** at first.
+
+Keys, not final:
+
+| Keys | |
+|---|---|
+| leader, `1`-`9` | go to that window. It keeps its number while it is open |
+| leader, `b`, letter | as today, also for windows after the ninth. Letters alone are taken by commands |
+| leader, `Tab` | walk along the bar: `h` `l` move, `Enter` opens, `Esc` leaves |
+| leader, `S` | control panel |
+
+## Stage 25: basic bar
+
+- [ ] A window of its own that reserves its strip of the screen; a setting shows it only after the leader key
+- [ ] Open windows with numbers, the active one highlighted
+- [ ] Virtual desktops, keyboard language, clock
+- [ ] Walk along it with keys; everything on it can be clicked too
+- [ ] It hides for full-screen apps
+- [ ] The strip is given back when wJump quits or crashes
+- [ ] Saved window layouts and snapping still fit with the strip taken
+
+**Done when** it can stay on all day, no window lies under it, and hints are as fast as without it.
+
+## Stage 26: status
+
+- [ ] Mode, keys typed so far, recording, CapsLock layer, paused
+
+## Stage 27: the palette in the bar
+
+- [ ] After the leader key the commands drop down from the bar; single letters work as before
+- [ ] Leader, `p` turns the bar into the search field for windows, tabs and actions
+- [ ] With the bar off, both look as they do today
+
+## Stage 28: own buttons
+
+- [ ] Sequences, window layouts and commands, chosen in the settings, each with its letter
+
+## Stage 29: control panel
+
+A letter selects a line, `h` `l` turn it down or up, a number sets it exactly.
+
+- [ ] Volume, also of each app; microphone; music; battery; dark mode
+- [ ] Brightness, Wi-Fi and Bluetooth, where the hardware allows it
+- [ ] Sound output and night light only open the page of Windows: there is no official way to change them
+
+## Stage 30: resource monitor and timer
+
+- [ ] Processor and memory on the bar, amber when high. Read every 2-3 seconds, not while the bar is hidden or the
+      screen is locked
+- [ ] Opened: also disk, network, battery and the five heaviest apps. Closing one asks first
+- [ ] `timer 10` in the palette, with the time left on the bar
+
+**Done when** the cost at rest is measured, with the monitor on and off.
+
+## Stage 31: daily use
+
+- [ ] One or two weeks next to the taskbar; fix what annoys
+
+## Stage 32: decide about the taskbar
+
+The user is not sure about replacing it, and surely not before stage 31. It would also need the tray icons, network, and a
+sure way to bring the taskbar back after a crash.
+
+**Later, maybe:** the next event of a calendar (needs the internet), the number of notifications and login codes all the
+time (needs a constant watch, so measure first), several screens.
+
+**Left out:** weather, clipboard history, Start menu, file search, to-dos, live previews of windows. Raycast covers
+several of them.
+
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 
