@@ -26,14 +26,17 @@ pub struct Tabs {
     jobs: Sender<Job>,
     /// The number of the scan they belong to, and the tabs of one window.
     pub found: Receiver<(u32, Vec<MenuItem>)>,
+    /// For others who find something for the same list.
+    pub more: Sender<(u32, Vec<MenuItem>)>,
 }
 
 impl Tabs {
     pub fn start(ui_thread: u32) -> Self {
         let (jobs, work) = channel();
         let (done, found) = channel();
+        let more = done.clone();
         std::thread::spawn(move || run(work, done, ui_thread));
-        Self { jobs, found }
+        Self { jobs, found, more }
     }
 
     /// Looks for the tabs of all browser windows.

@@ -38,7 +38,8 @@ const TYPING: [(&str, &str); 10] = [
 ];
 
 /// Commands that share a line, or the sheet would not fit on a small screen.
-const TOGETHER: [(&[Command], &str); 13] = [
+const TOGETHER: [(&[Command], &str); 14] = [
+    (&[Command::Palette, Command::Launcher], "Find a window or action, start an app"),
     (&[Command::Hover, Command::MiddleClick], "Move the mouse to an item, middle-click"),
     (&[Command::Notifications, Command::History], "Click in a notification, in the last ones"),
     (&[Command::FocusLeft, Command::FocusDown, Command::FocusUp, Command::FocusRight], "Go to the window left, below, above, right"),
@@ -68,6 +69,8 @@ fn commands(c: &Config, group: Group) -> Vec<(String, String)> {
     rows
 }
 
+const LAUNCH: &str = "Start an app";
+
 pub fn sections(c: &Config) -> Vec<Section> {
     let section = |title: &str, rows: &[(&str, &str)]| Section {
         title: title.into(),
@@ -78,9 +81,14 @@ pub fn sections(c: &Config) -> Vec<Section> {
         (Some(c.hotkey), "Show hints"),
         (c.leader, "Leader: all other commands"),
         (c.switch_hotkey, if with_alt { "Switch windows, again: go on" } else { "Switch windows, twice: go back" }),
+        (c.launch_hotkey, LAUNCH),
         (c.scroll_hotkey, "Scroll"),
     ];
-    let hotkeys = hotkeys.into_iter().filter_map(|(k, text)| Some((shown(k?), text.to_string())));
+    let hotkeys = hotkeys.into_iter().filter_map(|(k, text)| {
+        let win = (text == LAUNCH && c.launch_win).then(|| "Win".to_string());
+        let keys: Vec<_> = win.into_iter().chain(k.map(shown)).collect();
+        (!keys.is_empty()).then(|| (keys.join(" "), text.to_string()))
+    });
     let group = |title: String, group: Group| Section {
         title,
         rows: commands(c, group),
@@ -227,8 +235,12 @@ mod tests {
         assert!(rows.contains(&&("h j k l".to_string(), "Go to the window left, below, above, right".to_string())));
         assert!(rows.contains(&&("e".to_string(), "Click with a hint".to_string())));
         assert!(all.iter().any(|s| s.title == "Leader, q: windows"));
-        assert_eq!(all[0].rows.len(), 3, "a hotkey that is off is left out");
+        assert_eq!(all[0].rows.len(), 4, "a hotkey that is off is left out");
         assert_eq!(all[0].rows[1].0, "Ctrl+Space");
+        let launch = |file: &str| sections(&Config::parse(file).0)[0].rows.iter().find(|r| r.1 == LAUNCH).map(|r| r.0.clone());
+        assert_eq!(launch("launch_win = on").unwrap(), "Win Ctrl+Shift+Space");
+        assert_eq!(launch("launch_win = on\nlaunch_hotkey = none").unwrap(), "Win");
+        assert_eq!(launch("launch_hotkey = none"), None);
     }
 
     #[test]

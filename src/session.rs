@@ -5,11 +5,13 @@ use crate::adjust;
 use crate::arrange::Change;
 use crate::commands::{Command, Group, Keys};
 use crate::grid::{self, Area, Grid};
+use crate::habits::Known;
 use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Mods, Press};
+use crate::launcher;
 use crate::layouts::Layout;
-use crate::model::{Action, Element, Find, Found, MenuItem, Rect, Run, LINK};
+use crate::model::{Action, Element, Find, Found, How, MenuItem, Power, Rect, Run, LINK};
 use crate::mouse;
 use crate::pointer::Under;
 use crate::repeat::Done;
@@ -50,6 +52,8 @@ pub enum Mode {
     /// Choosing the part of the window that gets hints.
     Part,
     Switch(Switcher),
+    /// Making sure that the user wants this.
+    Ask(Power),
     /// The cheat sheet, and what was showing before.
     Help(Box<Mode>),
 }
@@ -138,6 +142,11 @@ pub enum Effect {
     ToggleHold,
     /// Hide the hints and scan again, this time for text.
     ReadText,
+    /// Start the app with this number.
+    Launch(usize, How),
+    /// Open this page of Windows' settings.
+    OpenPage(usize),
+    Power(Power),
     /// Close everything and let the app have this key.
     HandOver(Key),
 }
@@ -148,7 +157,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | HandOver(_)
         )
     }
 }
@@ -207,6 +216,12 @@ pub struct Session {
     find: Find,
     /// What was just done, to be remembered.
     pub done: Option<Done>,
+    /// What was just chosen by name, and what was typed for it, to be remembered.
+    pub picked: Option<(Run, String)>,
+    /// What the user did before with something in the launcher.
+    pub habits: Rc<dyn Fn(Run) -> Known>,
+    /// Why something is at the top of the launcher, in the order of `menu`.
+    reasons: Vec<&'static str>,
     /// The command that was just used, to be counted.
     pub used: Option<Command>,
     /// The hints are hidden as long as a key is held.
@@ -246,6 +261,9 @@ impl Session {
             repeating: false,
             find: Find::Clickable,
             done: None,
+            picked: None,
+            habits: Rc::new(|_| Known::default()),
+            reasons: vec![],
             used: None,
             peeking: false,
             early: vec![],
@@ -301,6 +319,7 @@ impl Session {
             Command::Scroll => Effect::Scan(Find::ScrollAreas),
             Command::Switch => Effect::ListWindows(Wanted::Go),
             Command::Palette => Effect::Scan(Find::Palette),
+            Command::Launcher => Effect::Scan(Find::Launcher),
             Command::Search => {
                 self.search_first = true;
                 Effect::Scan(Find::Clickable)
@@ -484,7 +503,7 @@ impl Session {
             }
     }
 
-    /// Adds tabs to the search they were looked up for. Nobody waits for them.
+    /// Adds tabs or new apps to the search they were looked up for. Nobody waits for them.
     pub fn add_tabs(&mut self, scan: u32, tabs: Vec<MenuItem>) -> Option<Effect> {
         if scan != self.scan {
             return None;
@@ -494,7 +513,7 @@ impl Session {
                 self.early.extend(tabs);
                 None
             }
-            Mode::Search(search) if self.find == Find::Palette => {
+            Mode::Search(search) if matches!(self.find, Find::Palette | Find::Launcher) => {
                 search.add(tabs.iter().map(|t| t.path.clone()));
                 self.menu.extend(tabs);
                 Some(Effect::Redraw)
@@ -553,7 +572,7 @@ impl Session {
             // That is worth a report too.
             (None, Find::Clickable) if self.action == Action::Report => Found::default(),
             (None, Find::Text | Find::Words | Find::Area(_)) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
+            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Launcher | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -572,13 +591,21 @@ impl Session {
         if std::mem::take(&mut self.repeating) {
             return self.do_again().unwrap_or(Effect::Fail("That item is no longer here"));
         }
+        self.reasons.clear();
         match find {
             Find::Inputs if self.elements.is_empty() => Effect::Fail("No text field here"),
             Find::Inputs if self.elements.len() == 1 => self.run(0, self.action).unwrap_or(Effect::End),
             Find::ScrollAreas if self.elements.len() <= 1 => self.start_scroll(0),
-            Find::Palette => {
+            Find::Palette | Find::Launcher => {
+                let mut known: Vec<_> = self.menu.iter().map(|m| (self.habits)(m.run)).collect();
+                if find == Find::Launcher {
+                    let order = launcher::arrange(&self.menu, &known);
+                    self.menu = order.iter().map(|&(i, _)| self.menu[i].clone()).collect();
+                    known = order.iter().map(|&(i, _)| std::mem::take(&mut known[i])).collect();
+                    self.reasons = order.into_iter().map(|(_, why)| why).collect();
+                }
                 let search = Search::new(self.menu.iter().map(|m| m.path.clone()), Action::Click);
-                let search = search.with_layouts(self.layouts.clone());
+                let search = search.with_layouts(self.layouts.clone()).with_habits(known);
                 self.show_mode(Mode::Search(search.list_all()))
             }
             Find::Links if self.elements.is_empty() => Effect::Fail("No link here"),
@@ -956,6 +983,12 @@ impl Session {
                 Key::Backspace => Some(Effect::GiveKey(index, None)),
                 key => key.label().map(|c| Effect::GiveKey(index, Some(c))),
             },
+            Mode::Ask(_) if press.repeat => None, // Enter may still be held from the list
+            &mut Mode::Ask(power) => match press.key {
+                Key::Enter => Some(Effect::Power(power)),
+                Key::Escape | Key::Backspace => Some(Effect::End),
+                _ => None,
+            },
             Mode::Switch(switcher) => {
                 let outcome = switcher.key(press);
                 self.switch(outcome)
@@ -1023,6 +1056,17 @@ impl Session {
 
     /// Ctrl double-clicks, which is no use on a link: there it opens a new tab.
     fn choose_item(&mut self, index: usize, action: Action, press: Press) -> Option<Effect> {
+        if let (Some(run), Mode::Search(search)) = (self.run_of(index), &self.mode) {
+            self.picked = Some((run, search.query().into()));
+            if let Run::App { index, window } = run {
+                return Some(match (press.mods.ctrl, press.mods.shift, window) {
+                    (true, true, _) => Effect::Launch(index, How::Admin),
+                    (true, false, _) => Effect::Launch(index, How::Folder),
+                    (false, false, Some(window)) => Effect::FocusWindow(window),
+                    _ => Effect::Launch(index, How::Usual),
+                });
+            }
+        }
         let link = self.browser && self.elements.get(index).is_some_and(|e| e.kind == LINK);
         let new_tab = link && press.mods.ctrl && action == Action::DoubleClick;
         self.run(index, if new_tab { Action::MiddleClick } else { action })
@@ -1077,15 +1121,27 @@ impl Session {
             Run::Tab { window, index } => Effect::GoToTab(window, index),
             Run::Command(command) => self.command(command),
             Run::Sequence(index) => Effect::Play(index),
+            Run::App { index, .. } => Effect::Launch(index, How::Usual),
+            Run::Page(index) => Effect::OpenPage(index),
+            Run::Power(power) if power.asks_first() => self.show_mode(Mode::Ask(power)),
+            Run::Power(power) => Effect::Power(power),
         })
     }
 
-    /// The name shown for an item in the search results.
+    /// What is shown at the end of the line of an item.
+    pub fn note(&self, index: usize) -> &'static str {
+        let Some(run) = self.run_of(index) else { return "" };
+        let typed = matches!(&self.mode, Mode::Search(search) if !search.query().is_empty());
+        let why = self.reasons.get(index - self.elements.len()).filter(|why| !typed && !why.is_empty());
+        why.copied().unwrap_or(launcher::kind(run))
+    }
+
     /// What an item does if it is not on the screen, but was found by name.
     pub fn run_of(&self, index: usize) -> Option<Run> {
         self.menu.get(index.checked_sub(self.elements.len())?).map(|m| m.run)
     }
 
+    /// The name shown for an item in the search results.
     pub fn item_name(&self, index: usize) -> &str {
         match self.elements.get(index) {
             Some(e) => &e.name,
@@ -1109,6 +1165,7 @@ fn go_to_desktop(number: usize, press: Press) -> Effect {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::Power;
     use super::*;
     use Effect::*;
 
@@ -1661,6 +1718,50 @@ mod tests {
     fn list(ids: &[(isize, char)], wanted: Wanted) -> Switcher {
         let window = |&(id, c): &(isize, char)| switcher::Window { id, letter: Some(c), name: String::new(), closing: false };
         Switcher::new(ids.iter().map(window).collect(), wanted, (2, 0))
+    }
+
+    #[test]
+    fn the_launcher_starts_apps_and_goes_to_open_ones() {
+        let app = |path: &str, index, window| MenuItem { path: path.into(), run: Run::App { index, window } };
+        let items = || Found {
+            elements: vec![],
+            menu: vec![app("Alpha", 0, None), app("Beta", 1, Some(7)), app("Gamma", 2, None),
+                MenuItem { path: "Restart the PC".into(), run: Run::Power(Power::Restart) },
+                MenuItem { path: "Sleep".into(), run: Run::Power(Power::Sleep) },
+                MenuItem { path: "Mouse".into(), run: Run::Page(4) }],
+        };
+        let open = || {
+            let mut s = Session::new(Rect::new(0, 0, 100, 100));
+            s.habits = Rc::new(|run| match run {
+                Run::App { index: 2, .. } => Known { score: 100, last: 9, ..Default::default() },
+                _ => Known::default(),
+            });
+            s.wait_for(1);
+            s.scanned(1, Find::Launcher, Some(items()), &mut |_, _| vec![], STEP);
+            s
+        };
+        let press = |key, ctrl, shift| Press { key, text: None, mods: Mods { ctrl, shift }, repeat: false };
+        let after = |text: &str, ctrl, shift| {
+            let mut s = open();
+            keys(&mut s, text);
+            let effect = s.key(press(Key::Enter, ctrl, shift), STEP);
+            (effect, s.picked.take())
+        };
+        let s = open();
+        assert_eq!((s.item_name(0), s.note(0), s.item_name(1), s.note(1), s.note(2)), ("Gamma", "last used", "Alpha", "", "open"));
+        assert_eq!(after("", false, false), (Some(Launch(2, How::Usual)), Some((Run::App { index: 2, window: None }, String::new()))));
+        assert_eq!(after("bet", false, false), (Some(FocusWindow(7)), Some((Run::App { index: 1, window: Some(7) }, "bet".into()))));
+        assert_eq!(after("bet", false, true).0, Some(Launch(1, How::Usual)));
+        assert_eq!(after("bet", true, false).0, Some(Launch(1, How::Folder)));
+        assert_eq!(after("alp", true, true).0, Some(Launch(0, How::Admin)));
+        assert_eq!(after("mouse", false, false).0, Some(OpenPage(4)));
+        assert_eq!(after("sleep", false, false).0, Some(Effect::Power(Power::Sleep)));
+        let mut s = open();
+        keys(&mut s, "restart");
+        assert_eq!(s.key(press(Key::Enter, false, false), STEP), Some(Redraw), "asks first");
+        assert_eq!(s.key(Press { repeat: true, ..press(Key::Enter, false, false) }, STEP), None);
+        assert_eq!(s.key(press(Key::Enter, false, false), STEP), Some(Effect::Power(Power::Restart)));
+        assert_eq!(leader_then("A", Find::Launcher, items(), "alpha\n").last(), Some(&Launch(0, How::Usual)));
     }
 
     #[test]

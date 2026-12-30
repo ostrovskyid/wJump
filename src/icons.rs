@@ -2,7 +2,7 @@
 //! until an icon is there, its place stays empty. The app itself is never asked, it could hang.
 
 use crate::canvas::Image;
-use crate::desktop;
+use crate::{apps, desktop};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -19,6 +19,8 @@ pub const MSG_ICONS: u32 = WM_APP + 13;
 /// More than anybody has windows open. Then all is forgotten, as closed windows are never taken out.
 const MOST: usize = 500;
 
+const SETTINGS: &str = "shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+
 /// Whose icon it is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Of {
@@ -26,6 +28,10 @@ pub enum Of {
     Window(isize, u32),
     /// wJump itself.
     Ours,
+    /// By its number in `apps`.
+    App(usize),
+    /// Windows' settings.
+    Settings,
 }
 
 impl Of {
@@ -103,6 +109,8 @@ fn sources(of: Of) -> Vec<HSTRING> {
             let ids = desktop::app_ids(hwnd).into_iter().map(|id| format!("shell:AppsFolder\\{id}"));
             return ids.chain(desktop::program(hwnd)).map(HSTRING::from).collect();
         }
+        Of::App(index) => return apps::get(index).map(|a| HSTRING::from(format!("shell:AppsFolder\\{}", a.id))).into_iter().collect(),
+        Of::Settings => return vec![HSTRING::from(SETTINGS)],
         Of::Ours => std::env::current_exe(),
     };
     program.iter().map(|p| HSTRING::from(p.as_path())).collect()

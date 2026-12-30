@@ -70,6 +70,8 @@ pub struct Row {
     pub key: String,
     pub icon: Icon,
     pub text: String,
+    /// Shown dim at the end of the line.
+    pub note: &'static str,
     pub selected: bool,
     pub dim: bool,
     /// A line below it, before other rows.
@@ -753,6 +755,13 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                     }
                     text.left += px(row.icon.room(look));
                     SetTextColor(dc, color(if row.dim { blend(look.bar_text_color, look.bar_color) } else { look.bar_text_color }));
+                    if !row.note.is_empty() {
+                        let (mut note, below) = (wide(row.note), if row.selected { look.bar_selected_color } else { look.bar_color });
+                        let named = SetTextColor(dc, color(blend(look.bar_text_color, below)));
+                        DrawTextW(dc, &mut note, &mut text, single | DT_RIGHT);
+                        SetTextColor(dc, named);
+                        text.right -= text_size(dc, &note).cx + px(2 * INDENT);
+                    }
                     // Windows crashes on a text without any characters.
                     if !row.text.is_empty() {
                         DrawTextW(dc, &mut wide(&row.text), &mut text, single | DT_END_ELLIPSIS);

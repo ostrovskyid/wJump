@@ -297,6 +297,11 @@ pub fn touch_keyboard() -> Result<()> {
     send(&[key(UNUSED, false), key(UNUSED, true)])
 }
 
+/// Lets this Win key go up without the Start menu opening.
+pub fn release_win(win: VIRTUAL_KEY) -> Result<()> {
+    send(&[key(UNUSED, false), key(UNUSED, true), key(win, true)])
+}
+
 /// Goes some desktops to the right, or to the left if negative.
 pub fn switch_desktop(steps: i32) -> Result<()> {
     let arrow = if steps < 0 { VK_LEFT } else { VK_RIGHT };

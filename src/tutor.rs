@@ -283,6 +283,7 @@ fn tips(s: &State) -> String {
         let hotkey = match info.setting {
             "key_hints" => Some(("hotkey", s.config.hotkey)),
             "key_switch" => s.config.switch_hotkey.map(|k| ("switch_hotkey", k)),
+            "key_launch" => s.config.launch_hotkey.map(|k| ("launch_hotkey", k)),
             "key_scroll" => s.config.scroll_hotkey.map(|k| ("scroll_hotkey", k)),
             _ => None,
         };
@@ -352,7 +353,7 @@ fn name(p: &Pressed) -> String {
 fn setup(c: &Config, free: Option<char>) -> String {
     let mut all: Vec<(String, String)> = vec![];
     // With Alt the list closes once that is up, so the lessons use the leader key then.
-    let hotkeys = [("hotkey", Some(c.hotkey)), ("switch", c.switch_hotkey.filter(|k| !k.alt)), ("scroll", c.scroll_hotkey)];
+    let hotkeys = [("hotkey", Some(c.hotkey)), ("switch", c.switch_hotkey.filter(|k| !k.alt)), ("scroll", c.scroll_hotkey), ("launch", c.launch_hotkey)];
     all.extend(hotkeys.into_iter().filter_map(|(n, k)| Some((n.into(), help::shown(k?)))));
     for (info, _) in c.keys.iter() {
         let keys = way_to(c, info.setting);
@@ -372,6 +373,7 @@ fn setup(c: &Config, free: Option<char>) -> String {
     let other = (0..desktops.count().min(9)).find(|&n| n != desktops.current);
     all.extend(other.map(|n| ("other_desktop".into(), (n + 1).to_string())));
     all.extend((desktop::screens().len() > 1).then(|| ("other_screen".into(), "1".into())));
+    all.extend((c.launch_win && c.launch_hotkey.is_none()).then(|| ("launch".into(), "Win".into())));
     all.extend(c.alt_tab.then(|| ("alt_tab".into(), "Alt+Tab".into())));
     all.push(("names".into(), (c.type_names as u8).to_string()));
     let by = match c.select_by {

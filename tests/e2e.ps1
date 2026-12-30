@@ -773,6 +773,39 @@ try {
     } else { Check 'without hidden icons, it says so' (@(Lines $log) -like 'no hints: No hidden icons*') }
     $hwnd = $first; FocusTarget
     #endregion
+    #region launcher
+    # Starts only the character map of Windows, and closes only the ones it started.
+    if (Get-Process charmap -ErrorAction Ignore) { 'SKIP  the launcher: the character map is open already' } else {
+        function Launch($text, $mod) {
+            Guard; $n = ShownCount
+            Down $CTRL; Down $SHIFT; Tap $SPACE; Up $SHIFT; Up $CTRL; WaitShown $n
+            TypeText $text; Start-Sleep -Milliseconds 60
+            if ($mod) { Down $mod }; Tap $ENTER; if ($mod) { Start-Sleep -Milliseconds 40; Up $mod }
+        }
+        function Maps { @(Get-Process charmap -ErrorAction Ignore) }
+        try {
+            Launch 'charac'
+            $started = WaitFor { (Maps).Count -eq 1 -and (Active) -eq (Maps)[0].MainWindowHandle } 5000
+            Check 'the launcher starts an app, which gets the focus' $started
+            if ($started) {
+                $map = Active; $hwnd = $first; FocusTarget
+                Launch ''
+                Check 'opened again, the last used is first, and an open app is switched to' ((WaitFor { (Active) -eq $map } 2000) -and (Maps).Count -eq 1)
+                FocusTarget; Launch 'ch' $SHIFT
+                Check 'the letters are learned, and Shift+Enter starts it once more' (WaitFor { (Maps).Count -eq 2 } 5000)
+            }
+            Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`nlaunch_win = on"
+            $WIN = 0x5B; $hwnd = $first; FocusTarget; Guard; $n = ShownCount
+            Tap $WIN; $opened = WaitFor { (ShownCount) -gt $n } 2000; Start-Sleep -Milliseconds 300
+            Check 'a tap on Win opens the launcher and not the Start menu' ($opened -and (OverlayVisible) -and (Active) -eq $first)
+            Tap $WIN; Check 'and closes it' ((WaitFor { -not (OverlayVisible) } 1000) -and (Active) -eq $first)
+            $n = ShownCount; Guard; Down $WIN; Tap 0x87; Up $WIN; Start-Sleep -Milliseconds 300 # F24, which means nothing
+            Check 'Win and another key is no tap, and no key stays down' ((ShownCount) -eq $n -and [W.U]::GetAsyncKeyState($WIN) -ge 0)
+            Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
+            Check 'what was started is remembered' (WaitFor { (Lines "$dir\config.launcher") -match '^typed\t\d+\tcharac\t' } 1500)
+        } finally { Maps | Stop-Process; $hwnd = $first; [void](WaitFor { (Maps).Count -eq 0 } 2000); FocusTarget }
+    }
+    #endregion
     #region desktops
     # Only between desktops that are there already, and back to the one it started on.
     if ($ids.Count -ge 32) {

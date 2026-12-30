@@ -372,7 +372,7 @@ several screens.
 
 ## The launcher and extensions (stages 33 to 38)
 
-Planned 2026-12-30. **Nothing of it is built until the user says so.** It replaces Raycast, which reserved about 890 MB
+Planned 2026-12-30. **Each stage is built when the user says so.** It replaces Raycast, which reserved about 890 MB
 here with all its processes (Node and WebView2 are most of it). wJump reserves 3 to 7 MB.
 
 One field for everything: apps, files, windows, tabs, commands, clipboard, extensions. It is the palette of today with more
@@ -394,12 +394,21 @@ Rules for all of its stages:
 
 ## Stage 33: apps
 
-- [ ] A shortcut of its own opens the field; leader, `p` finds the same
-- [ ] All apps, also from the Store. Reading the list took 0.8 s (186 apps), so it is read in the background and kept
-- [ ] An app that is open is switched to; `Shift+Enter` starts it once more
-- [ ] What is used often comes first, also by the letters typed for it before
-- [ ] Start as administrator, show in File Explorer
-- [ ] Settings pages of Windows; lock, sleep, restart, shut down (the last two ask first)
+Built 2026-12-30. `Ctrl+Shift+Space`, or leader, `Shift+A`.
+
+- [x] A shortcut of its own opens the field; leader, `p` finds the same
+- [x] All apps, also from the Store. Reading the list took 0.8 s (186 apps), so it is read in the background and kept
+- [x] `Shift+Enter` starts an open app once more
+- [ ] `Enter` switches to an app that is open. Built, but still to be tried with real keys (`e2e.ps1 -Only launcher`)
+- [x] It opens with the three last used and the favorites. The letters typed for something before bring it to the top
+- [x] The letters it learned count in every keyboard layout
+- [ ] A tap on the Win key opens it, off by default. Built, still to be tried with real keys
+- [x] Show in File Explorer
+- [ ] Start as administrator. Built, not tried: Windows asks on a screen that no test can reach
+- [x] Settings pages of Windows; lock, sleep, sign out, restart, shut down (the last three ask first). The power actions
+      themselves were not carried out in a test
+
+Measured: opens in 15-33 ms with 305 entries. Memory at rest 8.5 MB as before, 13-14 MB after use, and it stays there.
 
 **Done when** any app starts with 2-4 letters, and memory is measured before and after.
 

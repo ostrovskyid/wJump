@@ -4,7 +4,8 @@ use crate::commands::{Command, COMMANDS};
 use crate::model::{clear_middles, dedup, Element, Find, Found, MenuItem, Rect, Run};
 use crate::opened::{self, Change};
 use crate::scanner::{window_rect, Scanner};
-use crate::{codes, desktop, menus, ocr};
+use crate::launcher::{PAGES, POWER};
+use crate::{apps, codes, desktop, menus, ocr};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -159,23 +160,48 @@ fn helper(done: Sender<Extra>) -> Sender<(u32, usize, isize)> {
     jobs
 }
 
-/// Everything that can be found by name without looking at the screen.
-fn palette(target: HWND, menus: bool, sequences: &[String]) -> Vec<MenuItem> {
-    let windows = desktop::windows(target).into_iter();
+/// Everything the launcher can find by name: open apps, then all others, windows and the rest.
+fn launcher(target: HWND, sequences: &[String]) -> Vec<MenuItem> {
+    let (here, elsewhere) = (desktop::windows(target), desktop::windows_elsewhere());
+    let windows = here.iter().chain(elsewhere.iter().map(|w| &w.0)).map(|w| w.hwnd);
+    let windows: Vec<_> = windows.chain([target]).collect();
+    let all = apps::now();
+    let open = apps::of_windows(&all, &windows);
+    let find = |index| all.iter().find(|a| a.0 == index);
     let mut items: Vec<_> =
-        windows.map(|w| MenuItem { path: w.name(), run: Run::Window(w.hwnd.0 as isize) }).collect();
-    items.extend(desktop::windows_elsewhere().into_iter().map(|(w, place)| MenuItem {
-        path: format!("{}   on {place}", w.name()),
-        run: Run::Window(w.hwnd.0 as isize),
-    }));
-    let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Windows | Command::Desktops | Command::Sound));
-    items.extend(useful.map(|i| MenuItem { path: i.label.into(), run: Run::Command(i.command) }));
-    items.push(MenuItem { path: "Learn and practise the keys".into(), run: Run::Command(Command::Tutor) });
-    let own = sequences.iter().enumerate();
-    items.extend(own.map(|(i, name)| MenuItem { path: name.clone(), run: Run::Sequence(i) }));
+        open.iter().filter_map(|&(i, window)| Some(apps::item(i, &find(i)?.1, Some(window.0 as isize)))).collect();
+    let closed = all.iter().filter(|a| open.iter().all(|o| o.0 != a.0));
+    items.extend(closed.map(|(i, app)| apps::item(*i, app, None)));
+    items.extend(window_items(&here, &elsewhere));
+    items.extend(PAGES.iter().enumerate().map(|(i, page)| MenuItem { path: page.0.into(), run: Run::Page(i) }));
+    items.extend(POWER.iter().map(|&(name, power)| MenuItem { path: name.into(), run: Run::Power(power) }));
+    items.extend(commands(sequences));
+    items
+}
+
+fn window_items(here: &[desktop::Window], elsewhere: &[(desktop::Window, String)]) -> Vec<MenuItem> {
+    let item = |path, w: &desktop::Window| MenuItem { path, run: Run::Window(w.hwnd.0 as isize) };
+    let far = elsewhere.iter().map(|(w, place)| item(format!("{}   on {place}", w.name()), w));
+    here.iter().map(|w| item(w.name(), w)).chain(far).collect()
+}
+
+/// The same with windows and our own commands first, and closed menus.
+fn palette(target: HWND, menus: bool, sequences: &[String]) -> Vec<MenuItem> {
+    let is_first = |i: &MenuItem| matches!(i.run, Run::Window(_) | Run::Command(_) | Run::Sequence(_));
+    let (mut items, more): (Vec<_>, Vec<_>) = launcher(target, sequences).into_iter().partition(is_first);
     if menus {
         items.extend(menus::read(target));
     }
+    items.extend(more);
+    items
+}
+
+fn commands(sequences: &[String]) -> Vec<MenuItem> {
+    let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Launcher | Command::Windows | Command::Desktops | Command::Sound));
+    let mut items: Vec<_> = useful.map(|i| MenuItem { path: i.label.into(), run: Run::Command(i.command) }).collect();
+    items.push(MenuItem { path: "Learn and practise the keys".into(), run: Run::Command(Command::Tutor) });
+    let own = sequences.iter().enumerate();
+    items.extend(own.map(|(i, name)| MenuItem { path: name.clone(), run: Run::Sequence(i) }));
     items
 }
 
@@ -199,6 +225,7 @@ fn find(
         Find::Words => return Ok(Found { elements: ocr::read(window_rect(target)?, true)?, menu: vec![] }),
         Find::Menus => return Ok(Found { elements: vec![], menu: menus::read(target) }),
         Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus, &req.sequences) }),
+        Find::Launcher => return Ok(Found { elements: vec![], menu: launcher(target, &req.sequences) }),
         Find::Notifications => {
             // One that is just going away must not hide the others.
             let shown = desktop::notifications().into_iter().filter_map(|h| scanner.scan(h).ok());

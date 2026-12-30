@@ -108,6 +108,29 @@ settings under *Shortcuts*. Hold `Alt` and type a letter, or go on with `Tab` an
 on, wJump sees every key you press, which it otherwise does only while hints are showing.
 In windows of apps that run as administrator you still get the one of Windows.
 
+### Starting apps
+
+Press `Ctrl+Shift+Space` (or the leader key, `Shift+A`) and type a few letters of an app. The list also finds windows, browser
+tabs, pages of Windows' settings (`night light`, `bluetooth`), wJump's own commands, and lock, sleep, sign out, restart and
+shut down. The last three ask first.
+
+To open it with a tap on the **Win key**, turn on *Tapping the Win key starts an app, too* in the settings under *Shortcuts*. The
+Start menu still opens with `Ctrl+Esc`, or when you hold Win for a moment, and `Win+E` and all others work as always. While this
+is on, wJump sees every key you press, which it otherwise does only while something of it is showing. In windows of apps that run
+as administrator, Win opens the Start menu.
+
+It learns from you. As soon as it opens, the three things you used last are on top, then your favorites, the ones you use most.
+The letters you type for something bring it to the top next time. What you stop using fades away in some weeks.
+
+| Key | On an app |
+|---|---|
+| `Enter` | go to its window if it is open, or start it |
+| `Shift+Enter` | start it once more |
+| `Ctrl+Enter` | show it in File Explorer |
+| `Ctrl+Shift+Enter` | start it as administrator |
+
+What you use is kept in `config.launcher`, next to the settings, and never leaves your PC. Delete the file to start anew.
+
 ### With the mouse
 
 Everything wJump shows can be clicked as well: hints, the rows of every list, the parts of the grid, and the keys in a line of

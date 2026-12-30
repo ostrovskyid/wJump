@@ -26,6 +26,7 @@ target\release\wjump.exe --inputs HWND    # text fields, with timing
 target\release\wjump.exe --links HWND     # addresses of links, with timing
 target\release\wjump.exe --menus HWND     # entries of closed classic menus
 target\release\wjump.exe --tabs HWND      # tabs of a browser window, with timing
+target\release\wjump.exe --apps           # apps for the launcher, with timing
 target\release\wjump.exe --ocr HWND       # text read from a window, with timing
 target\release\wjump.exe --quit
 ```
@@ -61,6 +62,9 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/repeat.rs` | the last action, and finding its item again. No Windows code |
 | `src/help.rs` | the cheat sheet on `?`, built from the settings. No Windows code |
 | `src/history.rs`, `src/places.rs` | going back to the last window or text field: the order, and the thread that does it. The first has no Windows code |
+| `src/apps.rs` | list of installed apps, which of them are open, starting them, power |
+| `src/launcher.rs` | what the launcher has besides apps, and what comes first when it opens. No Windows code |
+| `src/habits.rs` | what was started: how often, when last, with which letters. No Windows code |
 | `src/scenes.rs` | saved window layouts, and which open window is which. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
 | `src/codes.rs` | finds a login code in the texts of a notification. No Windows code |
@@ -75,6 +79,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/clipboard.rs` | copies the selected text and puts the clipboard back |
 | `src/keyboard.rs` | keyboard hook, installed only while hints are showing |
 | `src/alt_tab.rs` | hook that takes Alt+Tab, on its own thread, only while the user wants that |
+| `src/win_tap.rs` | hook that takes a tap on the Win key, on its own thread, only while the user wants that |
 | `src/layer.rs` | the CapsLock layer: what keys do while it is held. No Windows code |
 | `src/layer_hook.rs` | its keyboard hook, on its own thread, only while the layer is on |
 | `src/google.rs` | looks up the selected text |
@@ -165,6 +170,12 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   element that was found, never by position.
 - **Icons:** a list never waits for one: `Icons::get` answers at once, and `MSG_ICONS` draws the list again. The app is never asked
   for its icon, only the shell, by the app's id first: apps from the Store share one program. The size belongs to the key.
+- **Launcher:** the list of apps takes 0.8 s to read, so it is kept (`apps::now`). An app keeps its number for as long as wJump
+  runs. New apps join an open list like tabs do. In tests never choose lock, sleep, sign out, restart or shut down.
+- **Win tap:** Win going up is taken and sent again after an unused key, in one go, or the Start menu would open. If sending fails,
+  the real one must pass, or Win stays down.
+- **Habits:** `Session::picked` says what was chosen, `habit_name` under which name it is kept. Only apps, pages and commands:
+  titles of windows and tabs are private. Never log what was typed or started.
 - **Repeat:** always finds the item again by name and type, menu entries by their path, not their number. Never click a remembered position: after
   the first click something else can be there.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.

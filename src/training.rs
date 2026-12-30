@@ -231,6 +231,7 @@ pub fn cards(c: &Config) -> Vec<Card> {
         ("hotkey", Some(c.hotkey), "Show hints"),
         ("leader", c.leader, "Leader key"),
         ("switch_hotkey", c.switch_hotkey, "Switch windows"),
+        ("launch_hotkey", c.launch_hotkey, "Start an app"),
         ("scroll_hotkey", c.scroll_hotkey, "Scroll"),
     ];
     for (id, key, ask) in hotkeys {

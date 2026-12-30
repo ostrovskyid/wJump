@@ -1,8 +1,10 @@
 //! Search mode: filters items by name while typing. Pure logic, no Windows calls.
 
+use crate::habits::Known;
 use crate::input::{Key, Press};
 use crate::layouts::{self, Layout};
 use crate::model::Action;
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -25,6 +27,8 @@ pub struct Search {
     list_all: bool,
     /// The keyboard layouts, to find what was typed in the wrong one.
     layouts: Rc<[Layout]>,
+    /// What the user did before with each item. May be shorter than `names`.
+    known: Vec<Known>,
 }
 
 /// How well a name matches. Lower is better: first the kind of match, then how scattered it is.
@@ -95,10 +99,15 @@ fn scattered(name: &[char], word: &str) -> Option<u32> {
 impl Search {
     pub fn new(names: impl Iterator<Item = String>, action: Action) -> Self {
         let names = names.map(|n| n.to_lowercase()).collect();
-        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action, list_all: false, layouts: Rc::new([]) }
+        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action, list_all: false, layouts: Rc::new([]), known: vec![] }
     }
     pub fn with_layouts(mut self, layouts: Rc<[Layout]>) -> Self {
         self.layouts = layouts;
+        self
+    }
+    /// What is used often comes first among those that match equally well.
+    pub fn with_habits(mut self, known: Vec<Known>) -> Self {
+        self.known = known;
         self
     }
     pub fn list_all(mut self) -> Self {
@@ -142,19 +151,38 @@ impl Search {
             let query = query.to_lowercase();
             let names = self.names.iter().enumerate();
             let ranked = names.filter_map(|(i, n)| {
-                rank(n, &query).map(|r| (r.0 == SCATTERED, reading, r, n.chars().count(), i))
+                rank(n, &query).map(|(kind, cost)| (kind == SCATTERED, reading, kind, Reverse(self.score(i)), cost, n.chars().count(), i))
             });
             ranked.collect::<Vec<_>>()
         };
         let mut ranked = find(query, 0);
+        let others = layouts::readings(query, &self.layouts);
         // Another layout only counts if the text means nothing as it is.
         if ranked.iter().all(|r| r.0) {
-            let others = layouts::readings(query, &self.layouts);
             ranked.extend(others.iter().enumerate().flat_map(|(i, (text, _))| find(text, i + 1)));
         }
         ranked.sort_unstable();
         let mut seen = HashSet::new();
-        self.matches.extend(ranked.into_iter().map(|r| r.4).filter(|&i| seen.insert(i)));
+        self.matches.extend(ranked.into_iter().map(|r| r.6).filter(|&i| seen.insert(i)));
+        // What was chosen with these letters before is most likely meant again.
+        let query = query.to_lowercase();
+        let mut matches = std::mem::take(&mut self.matches);
+        // The same keys count in another layout, too.
+        let others: Vec<_> = others.into_iter().map(|(text, _)| text.to_lowercase()).collect();
+        let in_others = |i| others.iter().map(|text| self.chosen_with(i, text)).sum::<u32>();
+        matches.sort_by_cached_key(|&i| Reverse((self.chosen_with(i, &query), in_others(i))));
+        self.matches = matches;
+    }
+
+    fn score(&self, item: usize) -> u32 {
+        self.known.get(item).map_or(0, |k| k.score)
+    }
+
+    /// How often this item was chosen by typing this, or by typing on from here. Whoever types more than then
+    /// is looking for something else.
+    fn chosen_with(&self, item: usize, query: &str) -> u32 {
+        let typed = self.known.get(item).into_iter().flat_map(|k| &k.typed);
+        typed.filter(|(text, _)| text.starts_with(query)).map(|(_, n)| n).sum()
     }
 
     /// Goes to one of the matches. False if there is none.
@@ -274,6 +302,25 @@ mod tests {
     }
 
     #[test]
+    fn habits_decide_between_names_that_match_alike() {
+        let used = |score, typed: &[(&str, u32)]| Known { score, typed: typed.iter().map(|t| (t.0.into(), t.1)).collect(), ..Default::default() };
+        let found = |query: &str, known: Vec<Known>| {
+            let names = ["Terminal", "Telegram", "Text editor", "Calculator"];
+            let mut s = Search::new(names.iter().map(|n| n.to_string()), Action::Click).with_habits(known);
+            query.chars().for_each(|c| _ = s.key(press(Key::Other, Some(c))));
+            s.matches().to_vec()
+        };
+        assert_eq!(found("te", vec![])[..3], [0, 1, 2]);
+        assert_eq!(found("te", vec![used(0, &[]), used(100, &[]), used(300, &[])])[..3], [2, 1, 0]);
+        // The letters typed before win over how often something is used.
+        let known = vec![used(900, &[]), used(100, &[("tel", 1)]), used(100, &[("t", 5)])];
+        assert_eq!(found("te", known.clone())[..2], [1, 0]);
+        assert_eq!(found("t", known.clone())[..2], [2, 1]);
+        assert_eq!(found("term", known)[0], 0, "typing on means another one");
+        assert_eq!(found("calc", vec![used(900, &[("c", 9)])]), [3]);
+    }
+
+    #[test]
     fn cyrillic_names_match_in_any_case() {
         assert_eq!(search(&["Файл", "Зберегти"], "зБе").matches(), [1]);
     }
@@ -318,5 +365,16 @@ mod tests {
         // As typed it means something, so nothing else is mixed in.
         assert_eq!(found(&["Ыфму", "Save"], "ыфму"), [0]);
         assert_eq!(found(&["Open"], "ыфму"), [0; 0]);
+        // Letters that were learned in one layout count in the others.
+        let learned = |typed: &str, query: &str| {
+            let known = vec![Known::default(), Known { score: 100, typed: vec![(typed.into(), 1)], ..Default::default() }];
+            let known = [known, vec![Known { score: 900, ..Default::default() }]].concat();
+            let names = ["Terminal", "Telegram", "Text editor"].iter().map(|n| n.to_string());
+            let mut s = Search::new(names, Action::Click).with_layouts(layouts.clone()).with_habits(known);
+            query.chars().for_each(|c| _ = s.key(Press { key: Key::Other, text: Some(c), mods: Mods::default(), repeat: false }));
+            s.matches()[0]
+        };
+        assert_eq!((learned("te", "te"), learned("te", "еу"), learned("еу", "te"), learned("еу", "еу")), (1, 1, 1, 1));
+        assert_eq!(learned("x", "еу"), 2);
     }
 }

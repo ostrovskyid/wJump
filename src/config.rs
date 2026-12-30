@@ -26,7 +26,10 @@ pub struct Config {
     /// So many of the most used commands come first in its list.
     pub leader_first: i32,
     pub switch_hotkey: Option<Hotkey>,
+    pub launch_hotkey: Option<Hotkey>,
     /// Alt+Tab opens our list of windows instead of Windows' own.
+    /// A tap on the Win key opens the launcher, too.
+    pub launch_win: bool,
     pub alt_tab: bool,
     pub keys: Keys,
     pub sequences: Vec<Sequence>,
@@ -97,7 +100,7 @@ pub struct AppRules {
 
 /// These work outside of any app.
 const NOT_PER_APP: &[&str] = &[
-    "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "alt_tab", "start_with_windows", "off_in", "layer", "layer_keys",
+    "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "launch_hotkey", "launch_win", "alt_tab", "start_with_windows", "off_in", "layer", "layer_keys",
 ];
 
 /// "Chrome.exe" -> "chrome"
@@ -124,6 +127,8 @@ impl Default for Config {
             leader: Some(Hotkey { vk: VK_SPACE, ..key(false) }),
             leader_first: 5,
             switch_hotkey: Some(Hotkey { vk: VK_QUOTE, ..key(false) }),
+            launch_hotkey: Some(Hotkey { vk: VK_SPACE, ..key(true) }),
+            launch_win: false,
             alt_tab: false,
             keys: Keys::default(),
             sequences: vec![],
@@ -380,7 +385,15 @@ impl Config {
             problems.push("switch_hotkey: is the same as another hotkey".into());
             c.switch_hotkey = None;
         }
-        let hotkeys = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey];
+        let others = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey];
+        if c.launch_hotkey.is_some() && others.contains(&c.launch_hotkey) {
+            // Those of before the launcher keep theirs.
+            if named.contains(&"launch_hotkey") {
+                problems.push("launch_hotkey: is the same as another hotkey".into());
+            }
+            c.launch_hotkey = None;
+        }
+        let hotkeys = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey, c.launch_hotkey];
         if let Some(k) = hotkeys.into_iter().flatten().find(|k| c.layer && k.vk == VK_CAPSLOCK) {
             problems.push(format!("layer: CapsLock is already part of the hotkey {k}"));
             c.layer = false;
@@ -462,6 +475,8 @@ impl Config {
             "leader_first" => self.leader_first = parse_number(v, 0, 10)?,
             "switch_hotkey" if v.is_empty() || v == "none" => self.switch_hotkey = None,
             "switch_hotkey" => self.switch_hotkey = Some(Hotkey::parse(v)?),
+            "launch_hotkey" if v.is_empty() || v == "none" => self.launch_hotkey = None,
+            "launch_hotkey" => self.launch_hotkey = Some(Hotkey::parse(v)?),
             "sequence" => {
                 let new = Sequence::parse(v)?;
                 match self.sequences.iter_mut().find(|s| s.key == new.key) {
@@ -517,6 +532,7 @@ impl Config {
             "menu_hints" => self.menu_hints = parse_bool(v)?,
             "select_by" => self.select_by = parse_choice(v, SELECT_BY)?,
             "scroll_step" => self.scroll_step = parse_number(v, 1, 20)?,
+            "launch_win" => self.launch_win = parse_bool(v)?,
             "alt_tab" => self.alt_tab = parse_bool(v)?,
             "layer" => self.layer = parse_bool(v)?,
             "layer_keys" => self.layer_keys = layer::Map::parse(v)?,
@@ -534,7 +550,8 @@ impl std::fmt::Display for Config {
         let leader = self.leader.map_or("none".into(), |k| k.to_string());
         writeln!(f, "hotkey = {}\nscroll_hotkey = {scroll}\nleader = {leader}\nleader_first = {}", self.hotkey, self.leader_first)?;
         let switch = self.switch_hotkey.map_or("none".into(), |k| k.to_string());
-        writeln!(f, "switch_hotkey = {switch}\nalt_tab = {}\n", self.alt_tab)?;
+        let launch = self.launch_hotkey.map_or("none".into(), |k| k.to_string());
+        writeln!(f, "switch_hotkey = {switch}\nlaunch_hotkey = {launch}\nlaunch_win = {}\nalt_tab = {}\n", self.launch_win, self.alt_tab)?;
         for (info, key) in self.keys.iter() {
             writeln!(f, "{} = {key}", info.setting)?;
         }
@@ -748,5 +765,8 @@ mod tests {
     fn both_hotkeys_must_differ() {
         let (c, problems) = Config::parse("hotkey = alt+j\nscroll_hotkey = alt+j");
         assert_eq!((c.scroll_hotkey, problems.len()), (None, 1));
+        let (c, problems) = Config::parse("hotkey = ctrl+shift+space");
+        assert_eq!((c.launch_hotkey, problems.len()), (None, 0), "it is newer than the choice of the user");
+        assert_eq!(Config::parse("launch_hotkey = ctrl+space").1.len(), 1);
     }
 }

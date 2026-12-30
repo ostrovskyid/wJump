@@ -118,6 +118,36 @@ pub enum Run {
     Command(Command),
     /// One of the user's own sequences.
     Sequence(usize),
+    /// An app by its number in `apps`, and a window of it that is open.
+    App { index: usize, window: Option<isize> },
+    /// A page of Windows' settings, by its number in `launcher::PAGES`.
+    Page(usize),
+    Power(Power),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    Lock,
+    Sleep,
+    SignOut,
+    Restart,
+    ShutDown,
+}
+
+impl Power {
+    /// These close all apps.
+    pub fn asks_first(self) -> bool {
+        matches!(self, Power::SignOut | Power::Restart | Power::ShutDown)
+    }
+}
+
+/// How an app is started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Usual,
+    Admin,
+    /// Not at all: its folder is shown.
+    Folder,
 }
 
 /// Where a hint sits on its item.
@@ -160,8 +190,10 @@ pub enum Find {
     Inputs,
     /// Links, with their address as the name.
     Links,
-    /// Open windows, wJump's own commands and closed menus, by name.
+    /// Open windows, wJump's own commands and closed menus, by name. Also all that the launcher has.
     Palette,
+    /// Apps, windows, pages of Windows' settings and wJump's own commands, by name.
+    Launcher,
     /// The entries of closed classic menus, to repeat one.
     Menus,
     /// The items of a menu that a click just opened.

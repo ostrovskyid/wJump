@@ -2,9 +2,10 @@
 
 use crate::arrange::Change;
 use crate::clipboard::{Problem, MSG_PROBLEM};
-use crate::commands::{Command, Group};
+use crate::commands::{Command, Group, COMMANDS};
 use crate::config::{Config, Hotkey};
 use crate::keyboard::{self, Keyboard};
+use crate::habits::{Habits, Known};
 use crate::letters::Letters;
 use crate::model::{Action, BarPlace, Element, Find, Found, Place, Rect, Run, BUTTON};
 use crate::picture::Picture;
@@ -29,11 +30,12 @@ use crate::usage::Usage;
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
 use crate::record::Recorded;
-use crate::{action, adjust, alt_tab, arrange, desktop, files, google, grid, help, hints, layer_hook, menus, mouse, record_hook, scroll, settings, tutor};
+use crate::{action, adjust, alt_tab, apps, arrange, desktop, files, google, grid, help, hints, launcher, layer_hook, menus, mouse, record_hook, scroll, settings, tutor, win_tap};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -63,6 +65,7 @@ const HOTKEY_HINTS: i32 = 1;
 const HOTKEY_SCROLL: i32 = 2;
 const HOTKEY_LEADER: i32 = 3;
 const HOTKEY_SWITCH: i32 = 4;
+const HOTKEY_LAUNCH: i32 = 5;
 /// Bits of a key message, see `keyboard::MSG_KEY`.
 const CTRL: isize = 1;
 const SHIFT: isize = 2;
@@ -196,6 +199,8 @@ struct App {
     hint_letters: Letters,
     /// How often commands were used.
     usage: Usage,
+    /// What was started in the launcher.
+    habits: Rc<Habits>,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
     /// The active app is one where wJump is off, so our hotkeys are off too.
@@ -207,6 +212,7 @@ struct App {
     scenes: Scenes,
     layer: Option<layer_hook::Running>,
     alt_tab: Option<alt_tab::Running>,
+    win_tap: Option<win_tap::Running>,
     /// Mouse mode keeps the button down.
     holding: bool,
     /// Windows marked with a letter. Forgotten when wJump quits.
@@ -264,6 +270,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         hint_letters: files::load_letters(&config_path),
         scenes: files::load_scenes(&config_path),
         usage: files::load_usage(&config_path),
+        habits: Rc::new(files::load_habits(&config_path)),
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -285,6 +292,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         places: Places::start(),
         layer: None,
         alt_tab: None,
+        win_tap: None,
         holding: false,
         marks: HashMap::new(),
         letters: HashMap::new(),
@@ -302,6 +310,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     app.reload();
     app.layouts.get(); // so the first search does not wait for it
     app.read_icons();
+    apps::prepare();
     app.log("ready");
     unsafe {
         let mut msg = MSG::default();
@@ -313,6 +322,20 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     app.end();
     app.save_letters();
     Ok(())
+}
+
+fn seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Under which name the launcher remembers something. None if it does not.
+fn habit_name(run: Run) -> Option<String> {
+    match run {
+        Run::App { index, .. } => apps::get(index).map(|a| format!("app:{}", a.id)),
+        Run::Page(index) => launcher::PAGES.get(index).map(|p| format!("page:{}", p.1)),
+        Run::Command(command) => COMMANDS.iter().find(|i| i.command == command).map(|i| format!("do:{}", i.setting)),
+        Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Sequence(_) | Run::Power(_) => None,
+    }
 }
 
 /// On a thread of its own: while a box is open, its thread drops the messages meant for us, such as
@@ -333,6 +356,13 @@ impl App {
                 Some(key) if key.alt => self.hold_alt(false),
                 _ => self.start_switcher(),
             },
+            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_LAUNCH => {
+                if self.base.launch_hotkey.is_some_and(|k| k.alt) {
+                    // Alt going up without another key in between would open a menu of the app.
+                    self.report("key", action::touch_keyboard());
+                }
+                self.start(Find::Launcher, Command::Launcher);
+            }
             WM_HOTKEY => self.start(Find::Clickable, Command::Hints),
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
             WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
@@ -381,6 +411,7 @@ impl App {
                     self.apply(effect);
                 }
             }
+            win_tap::MSG_WIN_TAP => self.start(Find::Launcher, Command::Launcher),
             alt_tab::MSG_ALT_TAB => self.hold_alt(msg.wParam.0 == 1),
             MSG_NOTIFY => self.tray.notify("wJump", "Your practice code is 482913"),
             MSG_CARRIED => {
@@ -468,8 +499,16 @@ impl App {
         }
     }
 
-    /// The CapsLock layer is on wherever our hotkeys are.
+    /// The CapsLock layer and the other hooks are on wherever our hotkeys are.
     fn switch_layer(&mut self) {
+        if !self.base.launch_win || self.off || self.paused {
+            self.win_tap = None;
+        } else if self.win_tap.is_none() {
+            match win_tap::start() {
+                Ok(running) => self.win_tap = Some(running),
+                Err(e) => self.log(&format!("Win key: {e}")),
+            }
+        }
         if !self.base.alt_tab || self.off || self.paused {
             self.alt_tab = None;
         } else if self.alt_tab.is_none() {
@@ -501,7 +540,7 @@ impl App {
         let c = &self.base;
         // Combinations with Alt or Win end the capture by themselves.
         let same = |k: Hotkey| k.vk == vk && k.ctrl && ctrl && k.shift == shift && !k.alt && !k.win;
-        [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey].into_iter().flatten().any(same)
+        [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey, c.launch_hotkey].into_iter().flatten().any(same)
     }
 
     /// Returns the ones another program already has.
@@ -516,6 +555,7 @@ impl App {
             (HOTKEY_SCROLL, c.scroll_hotkey),
             (HOTKEY_LEADER, c.leader),
             (HOTKEY_SWITCH, c.switch_hotkey),
+            (HOTKEY_LAUNCH, c.launch_hotkey),
         ];
         let wanted = wanted.into_iter().filter_map(|(id, key)| Some((id, key?)));
         wanted.filter(|&(id, key)| register(id, key).is_err()).map(|(_, key)| key.to_string()).collect()
@@ -564,7 +604,7 @@ impl App {
     }
 
     fn release_hotkeys(&self) {
-        for id in [HOTKEY_HINTS, HOTKEY_SCROLL, HOTKEY_LEADER, HOTKEY_SWITCH] {
+        for id in [HOTKEY_HINTS, HOTKEY_SCROLL, HOTKEY_LEADER, HOTKEY_SWITCH, HOTKEY_LAUNCH] {
             let _ = unsafe { UnregisterHotKey(None, id) };
         }
     }
@@ -724,7 +764,7 @@ impl App {
             return false;
         }
         let c = &self.base;
-        let held: Vec<_> = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey]
+        let held: Vec<_> = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey, c.launch_hotkey]
             .into_iter()
             .flatten()
             .map(|k| k.vk)
@@ -760,6 +800,11 @@ impl App {
         session.select_by = self.config.select_by;
         session.letters = self.config.letters.clone();
         session.layouts = self.layouts.get();
+        let (habits, now, active) = (self.habits.clone(), seconds(), target.0 as isize);
+        session.habits = Rc::new(move |run| {
+            let known = habit_name(run).map(|id| habits.known(&id, now)).unwrap_or_default();
+            Known { is_active: matches!(run, Run::App { window: Some(w), .. } if w == active), ..known }
+        });
     }
 
     fn existing_marks(&self) -> Vec<(char, HWND)> {
@@ -794,7 +839,7 @@ impl App {
         r.session.wait_for(self.next_scan + 1);
         r.started = Instant::now();
         // Taking it needs as long as a frame, so it is done while the scan is under way.
-        let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_) | Find::Place(..));
+        let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Launcher | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_) | Find::Place(..));
         r.panel = match find {
             Find::HiddenIcons => Some(Panel::Icons),
             _ if opens => Some(Panel::History),
@@ -814,8 +859,9 @@ impl App {
 
     fn send(&mut self, target: HWND, find: Find, click: Option<MenuClick>) {
         self.next_scan += 1;
-        if find == Find::Palette {
+        if matches!(find, Find::Palette | Find::Launcher) {
             self.tabs.find(self.next_scan, target);
+            apps::look_for_new(self.next_scan, self.tabs.more.clone(), unsafe { GetCurrentThreadId() }, MSG_TABS);
         }
         let come_back = click.is_none() && self.running.as_ref().is_some_and(|r| r.session.come_back);
         let _ = self.requests.send(Request {
@@ -946,6 +992,10 @@ impl App {
         let Some(target) = self.running.as_ref().map(|r| r.target) else { return };
         if let Some(done) = self.running.as_mut().and_then(|r| r.session.done.take()) {
             self.last = Some((target.0 as isize, done));
+        }
+        let picked = self.running.as_mut().and_then(|r| r.session.picked.take());
+        if let Some((id, text)) = picked.and_then(|(run, text)| Some((habit_name(run)?, text))) {
+            Rc::make_mut(&mut self.habits).add(&id, &text, seconds());
         }
         if let Some(command) = self.running.as_mut().and_then(|r| r.session.used.take()) {
             self.usage.add(command);
@@ -1085,6 +1135,21 @@ impl App {
                     let done = matches!(done, Ok(true)) as usize;
                     let _ = unsafe { PostThreadMessageW(ui_thread, MSG_CARRIED, WPARAM(done), LPARAM(0)) };
                 });
+            }
+            Effect::Launch(index, how) => {
+                self.end();
+                apps::start(index, how);
+                self.log("start an app");
+            }
+            Effect::OpenPage(index) => {
+                self.end();
+                apps::open_page(index);
+                self.log("open a page of the settings");
+            }
+            Effect::Power(power) => {
+                self.end();
+                self.log(&format!("{power:?}"));
+                apps::power(power);
             }
             Effect::OpenTutor => {
                 self.end();
@@ -1379,7 +1444,7 @@ impl App {
         }
         let c = &self.base;
         let alt_tab = |shift| Hotkey { ctrl: false, alt: true, shift, win: false, vk: VK_TAB.0 };
-        let mut ours: Vec<_> = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey].into_iter().flatten().collect();
+        let mut ours: Vec<_> = [Some(c.hotkey), c.scroll_hotkey, c.leader, c.switch_hotkey, c.launch_hotkey].into_iter().flatten().collect();
         if c.alt_tab {
             ours.extend([alt_tab(false), alt_tab(true)]);
         }
@@ -1469,6 +1534,11 @@ impl App {
         if self.running.is_none() && self.usage.changed {
             if let Err(e) = files::save_usage(&self.config_path, &mut self.usage) {
                 self.log(&format!("usage: {e}"));
+            }
+        }
+        if self.running.is_none() && self.habits.changed {
+            if let Err(e) = files::save_habits(&self.config_path, Rc::make_mut(&mut self.habits)) {
+                self.log(&format!("launcher: {e}"));
             }
         }
         if self.running.is_none() && self.hint_letters.changed {
@@ -1701,7 +1771,10 @@ impl App {
                     Some(Run::Window(id) | Run::Tab { window: id, .. }) => self.icon(Of::window(id), target),
                     Some(Run::Menu(_)) => self.icon(Of::window(target.0 as isize), target),
                     Some(Run::Command(_) | Run::Sequence(_)) => self.icon(Of::Ours, target),
+                    Some(Run::App { index, .. }) => self.icon(Of::App(index), target),
+                    Some(Run::Page(_) | Run::Power(_)) => self.icon(Of::Settings, target),
                 },
+                note: s.note(m),
                 text: s.item_name(m).to_string(),
                 pick: Some(Under::Match(i)),
                 selected: i == selected,
@@ -1709,6 +1782,7 @@ impl App {
             })
             .collect();
         let prompt = match (search.query(), matches.len()) {
+            ("", _) if s.find() == Find::Launcher => "/  start an app, or find a window or action".to_string(),
             ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
             ("", _) => "/  type a name, Enter to click".to_string(),
             (q, 0) => format!("/{q}   (no match)"),
@@ -1717,6 +1791,11 @@ impl App {
         // What is typed stays at the edge that doesn't move, and the list grows away from it.
         let at = if c.bar_place == BarPlace::Bottom { rows.len() } else { 0 };
         rows.insert(at, Row { text: prompt, dim: search.query().is_empty(), ..Default::default() });
+        let on_app = matches.get(selected).is_some_and(|&m| matches!(s.run_of(m), Some(Run::App { .. })));
+        if on_app && s.find() == Find::Launcher {
+            let at = if c.bar_place == BarPlace::Bottom { 0 } else { rows.len() };
+            rows.insert(at, Row { text: launcher::HELP.into(), dim: true, ..Default::default() });
+        }
         items.extend(self.overlay.bar(target, rows));
         items
     }
@@ -1984,7 +2063,7 @@ impl App {
                 };
                 let free = ('A'..='Z').find(|l| set && known.iter().all(|k| k.0 != *l));
                 let blank = known.iter().any(|k| !matches!(k.1, Icon::None));
-                rows.extend(known.into_iter().map(|(letter, icon, text)| Row { line: false,
+                rows.extend(known.into_iter().map(|(letter, icon, text)| Row { line: false, note: "",
                     key: letter.to_string(),
                     icon,
                     pick: Some(Under::Key(Key::Letter(letter), false)),
@@ -2002,12 +2081,16 @@ impl App {
                 }));
                 self.overlay.list(target, rows).into_iter().collect()
             }
+            Mode::Ask(power) => {
+                let name = launcher::POWER.iter().find(|p| p.1 == *power).map_or("", |p| p.0);
+                self.overlay.line(target, &format!("{name}?  All apps will close    Enter  yes    Esc")).into_iter().collect()
+            }
             Mode::Switch(switcher) => {
                 const SHOWN: usize = 20;
                 let first = switcher.selected.saturating_sub(SHOWN - 1);
                 let windows = switcher.windows.iter().enumerate().skip(first).take(SHOWN);
                 let help = Row { text: switcher.help(), dim: true, ..Default::default() };
-                let rows = windows.map(|(i, w)| Row { line: false,
+                let rows = windows.map(|(i, w)| Row { line: false, note: "",
                     key: w.letter.unwrap_or('-').to_string(),
                     icon: self.icon(Of::window(w.id), target),
                     pick: Some(Under::Window(i)),
@@ -2165,7 +2248,7 @@ impl App {
         }
         self.overlay.hide();
         self.keyboard.release();
-        if self.hint_letters.changed || self.usage.changed {
+        if self.hint_letters.changed || self.usage.changed || self.habits.changed {
             unsafe { SetTimer(Some(self.overlay.hwnd), SAVE_TIMER, SAVE_MS, None) };
         }
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), WATCH_TIMER) };

@@ -4,6 +4,7 @@ mod action;
 mod adjust;
 mod alt_tab;
 mod app;
+mod apps;
 mod arrange;
 mod canvas;
 mod clipboard;
@@ -15,11 +16,13 @@ mod files;
 mod google;
 mod grid;
 mod help;
+mod habits;
 mod hints;
 mod history;
 mod icons;
 mod input;
 mod keyboard;
+mod launcher;
 mod layer;
 mod layer_hook;
 mod layouts;
@@ -55,6 +58,7 @@ mod tutor;
 mod usage;
 mod virtual_desktop;
 mod webview;
+mod win_tap;
 mod worker;
 
 use std::path::PathBuf;
@@ -84,6 +88,7 @@ const USAGE: &str = "wJump - click anything with the keyboard
   wjump --links HWND       list the addresses of links, with timing
   wjump --menus HWND       list the entries of closed classic menus
   wjump --tabs HWND        list the tabs of a browser window, with timing
+  wjump --apps             list the apps for the launcher, with timing
   wjump --ocr HWND         list the text read from a window";
 
 fn main() -> Result<()> {
@@ -150,6 +155,18 @@ fn main() -> Result<()> {
             let found = tabs::Reader::new()?.tabs(window(hwnd))?;
             println!("ms={:.1} tabs={}", start.elapsed().as_secs_f64() * 1000.0, found.len());
             found.iter().for_each(|(name, _)| println!("{name}"));
+            Ok(())
+        }
+        ["--apps"] => {
+            init_com()?;
+            let start = Instant::now();
+            let all = apps::now();
+            println!("ms={:.1} apps={}", start.elapsed().as_secs_f64() * 1000.0, all.len());
+            let start = Instant::now();
+            let windows: Vec<_> = desktop::windows(HWND::default()).into_iter().map(|w| w.hwnd).collect();
+            let open = apps::of_windows(&all, &windows);
+            println!("ms={:.1} windows={} open={}", start.elapsed().as_secs_f64() * 1000.0, windows.len(), open.len());
+            all.iter().for_each(|(i, a)| println!("{}\t{}\t{}", if open.iter().any(|o| o.0 == *i) { "open" } else { "" }, a.name, a.program.is_some()));
             Ok(())
         }
         ["--ocr", hwnd] => {

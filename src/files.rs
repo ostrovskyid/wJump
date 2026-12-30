@@ -1,6 +1,7 @@
 //! Where settings live, and the "start with Windows" entry.
 
 use crate::config::Config;
+use crate::habits::Habits;
 use crate::letters::Letters;
 use crate::report;
 use crate::scenes::Scenes;
@@ -80,6 +81,20 @@ pub fn load_usage(config: &Path) -> Usage {
 pub fn save_usage(config: &Path, all: &mut Usage) -> io::Result<()> {
     all.changed = false;
     write(&usage(config), &all.to_string())
+}
+
+/// What was started in the launcher, also next to the settings.
+fn habits(config: &Path) -> PathBuf {
+    config.with_extension("launcher")
+}
+
+pub fn load_habits(config: &Path) -> Habits {
+    Habits::parse(&std::fs::read_to_string(habits(config)).unwrap_or_default())
+}
+
+pub fn save_habits(config: &Path, all: &mut Habits) -> io::Result<()> {
+    all.changed = false;
+    write(&habits(config), &all.to_string())
 }
 
 /// Hints that are missing or wrong, as the user noted them, also next to the settings.

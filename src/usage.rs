@@ -18,6 +18,7 @@ const TIPS_SHOWN: usize = 3;
 const TIPS: &[(&str, &str)] = &[
     ("key_hints", "Click anything you see by typing its letters"),
     ("key_switch", "Go to any open window with one letter"),
+    ("key_launch", "Start any app with two or three letters. It learns which ones you use"),
     ("key_scroll", "Read a long page without the mouse"),
     ("key_select", "Copy any text on the screen without the mouse"),
     ("key_back", "Return to where you were typing before"),
@@ -167,7 +168,7 @@ mod tests {
         assert!(used(&[(Command::SelectText, 9)]).tips(0).is_empty(), "too early to tell");
         let usage = used(&[(Command::SelectText, 9), (Command::Repeat, 1)]);
         let names = |day| usage.tips(day).iter().map(|t| t.0.setting).collect::<Vec<_>>();
-        assert_eq!(names(0), ["key_hints", "key_switch", "key_scroll"]);
+        assert_eq!(names(0), ["key_hints", "key_switch", "key_launch"]);
         let mut all: Vec<_> = (0..20).flat_map(names).collect();
         all.sort();
         all.dedup();

@@ -20,16 +20,20 @@ pub enum Problem {
     NoReading,
     CantBeSelected,
     NowhereToGo,
+    NotStarted,
+    NoFolder,
 }
 
 impl Problem {
     /// In the order of the enum.
-    const TEXTS: [&str; 5] = [
+    const TEXTS: [&str; 7] = [
         "Select the text first",
         "Select text on one line",
         "No other keyboard layout can type this",
         "This text can't be selected",
         "Nowhere to go back to",
+        "Windows could not start that",
+        "Apps from the Store have no folder to show",
     ];
 
     pub fn text(number: usize) -> Option<&'static str> {
