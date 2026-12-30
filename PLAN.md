@@ -175,7 +175,7 @@ Replaces an AutoHotkey script. Off by default.
 
 ## 16. Better search
 
-Replaces Fluent Search. Raycast stays for apps, files and the clipboard.
+Replaces Fluent Search. Raycast stays for apps, files and the clipboard until stages 33 to 38.
 
 - [x] Fuzzy in every search: parts of words in any order, or letters left out (about 1 ms for 1500 names)
 - [x] Browser tabs in the window search, also of minimized windows. Tried in Chrome (about 60 ms a window)
@@ -283,7 +283,7 @@ Decided 2026-12-28.
 - [x] Leader, `Q` records keys, text and clicks; the settings open with the steps
 - [x] Sequences can double-click and right-click
 
-## The bar (stages 25 to 32)
+## The bar, or dock (stages 25 to 32)
 
 Planned 2026-12-29. **Nothing of it is built until the user says so.** One slim bar that shows what wJump knows and is
 used with keys. It is off by default and stands next to the taskbar of Windows, which stays as it is.
@@ -365,19 +365,112 @@ A letter selects a line, `h` `l` turn it down or up, a number sets it exactly.
 The user is not sure about replacing it, and surely not before stage 31. It would also need the tray icons, network, and a
 sure way to bring the taskbar back after a crash.
 
-**Later, maybe:** the next event of a calendar (needs the internet), the number of notifications and login codes all the
-time (needs a constant watch, so measure first), several screens.
+**Later, maybe:** the number of notifications and login codes all the time (needs a constant watch, so measure first),
+several screens.
 
-**Left out:** weather, clipboard history, Start menu, file search, to-dos, live previews of windows. Raycast covers
-several of them.
+**Left out:** weather, Start menu, to-dos, live previews of windows. An extension (stage 37) can show some of them.
+
+## The launcher and extensions (stages 33 to 38)
+
+Planned 2026-12-30. **Nothing of it is built until the user says so.** It replaces Raycast, which reserved about 890 MB
+here with all its processes (Node and WebView2 are most of it). wJump reserves 3 to 7 MB.
+
+One field for everything: apps, files, windows, tabs, commands, clipboard, extensions. It is the palette of today with more
+to find, so it looks and works the same, and stage 27 can put it into the bar.
+
+The launcher needs nothing from the bar. **Order, decided 2026-12-30: 33 to 36 first,** as they save the memory, then the bar
+(25 to 32), then 37 and 38. Small icons of the apps come before all of it, as every list uses them.
+
+Rules for all of its stages:
+
+- **Speed:** the field is there within 50 ms, and each key shows its results within 10 ms. What takes longer (files,
+  extensions) is added below when found and never moves the line that is chosen.
+- **Memory:** below 15 MB at rest with launcher and bar. No browser engine, no Node, no index of our own.
+- **Focus:** as with the palette, the app keeps it, so a chosen text can be pasted right there.
+- **Privacy:** nothing that is typed, found or copied goes to the log. wJump itself never uses the internet; an extension may.
+- **Raycast stays installed** until stage 38 is done.
+
+## Stage 33: apps
+
+- [ ] A shortcut of its own opens the field; leader, `p` finds the same
+- [ ] All apps, also from the Store. Reading the list took 0.8 s (186 apps), so it is read in the background and kept
+- [ ] An app that is open is switched to; `Shift+Enter` starts it once more
+- [ ] What is used often comes first, also by the letters typed for it before
+- [ ] Start as administrator, show in File Explorer
+- [ ] Settings pages of Windows; lock, sleep, restart, shut down (the last two ask first)
+
+**Done when** any app starts with 2-4 letters, and memory is measured before and after.
+
+## Stage 34: files, links and sums
+
+- [ ] Files and folders through the index of Windows, which runs anyway (30-100 ms a search, tried 2026-12-30). It knows
+      only the folders Windows was told to index
+- [ ] Open, show in File Explorer, copy the path, open the folder in a terminal; newest downloads
+- [ ] Links with a gap, such as `g rust` for a web search. The user adds their own in the settings
+- [ ] Sums and units; `Enter` copies the result. No currencies, they need the internet
+
+## Stage 35: clipboard history
+
+- [ ] Texts, links and files, searchable; `Enter` pastes into the app that is active
+- [ ] Pictures, kept on the disk and not in memory
+- [ ] Never kept: what an app marks as private (password managers do), what wJump copies for its own work, and apps the
+      user excludes
+- [ ] Off until switched on. Has a limit in number and days, is encrypted on the disk, and is cleared with one command
+- [ ] Snippets: texts the user saved under a name
+
+**Done when** a test shows that a text marked as private is never kept.
+
+## Stage 36: extensions for the launcher
+
+An extension is a folder with a small settings file and any program or script: PowerShell, Python, an exe. wJump starts
+it when needed, reads lines from it and shows them. Afterwards it is gone, so it costs no memory at rest.
+
+```
+name    = Processes
+command = pwsh -File list.ps1
+word    = kill
+shows   = list
+```
+
+- [ ] Kinds: do something and close; a list to choose from; a text to read. A line has a title, a detail and its actions
+- [ ] What is typed or selected can be handed over, as text on its input and never as part of a command line
+- [ ] One that is slow or hangs never blocks the field; it is stopped when the field closes
+- [ ] Runs with all rights of the user, so a new or changed one starts only after the user agreed to it in the settings
+- [ ] Keys for a service are kept in the Credential Manager of Windows, never in the settings file or an export
+- [ ] Its commands can get a letter after the leader key and be steps of a sequence
+- [ ] First ones, as examples: keep the PC awake, close a process, GitHub through `gh`, sessions of Claude Code
+
+Raycast's own extensions can't run: they are written for Node and React, which is where the memory goes. There is no store;
+an extension is copied into the folder.
+
+**Done when** a new one can be written in ten lines and `tests/` has one that hangs, one that fails and one with 10,000 lines.
+
+## Stage 37: extensions for the dock
+
+Needs stages 25 and 36. The same folder and file, with `shows = bar` and `every = 60s`.
+
+- [ ] The program prints one line for the bar: text, and a color if something is wrong. A click or its letter runs an action
+      or opens its list
+- [ ] No more often than every 5 seconds; not while the bar is hidden or the screen is locked. One that fails three times
+      is paused and says so
+- [ ] The settings show what each one costs: time per run, and how often
+- [ ] First ones: next event of the calendar, unread GitHub notifications, PC kept awake
+
+**Done when** the cost at rest is measured with none and with three of them.
+
+## Stage 38: without Raycast
+
+- [ ] One or two weeks with Raycast closed; write down each time it is missed
+- [ ] The user decides about removing it. wJump doesn't touch it
+
+**Left out:** a store, AI chat of our own, notes, sync, themes for extensions, running Raycast's extensions.
 
 **For every new stage:** compare scan time and idle memory before and after. The keyboard hook stays
 installed only while wJump is waiting for keys.
 
 ## Not planned
 
-Only if a real need shows up: scripting, launching apps, searching
-files, zoom, animations, statistics, clipboard history, Vim editing in every app.
+Only if a real need shows up: zoom, animations, statistics, Vim editing in every app.
 
 **Windows only for now** (decided 2026-12-23). No cross-platform layer until a second system is wanted.
 
