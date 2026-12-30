@@ -93,6 +93,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/desktop.rs` | which windows exist, what covers what, focus and snap, elevated apps |
 | `src/virtual_desktop.rs` | Windows' virtual desktops: list, go, move a window |
 | `src/menus.rs`, `src/ocr.rs` | closed classic menus, text on the screen |
+| `src/icons.rs` | small icons of apps for the lists, on a thread of its own |
 | `src/tabs.rs` | tabs of all browser windows, on a thread of its own |
 | `src/tray.rs` | tray icon and its menu |
 | `src/action.rs` | mouse input, selecting text, clipboard |
@@ -162,6 +163,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Browser tabs:** they join the palette when found (`add_tabs`); the list never waits for them. The walk
   must not enter a page (`Document`): pages are huge and have tabs of their own. Tabs are selected by the
   element that was found, never by position.
+- **Icons:** a list never waits for one: `Icons::get` answers at once, and `MSG_ICONS` draws the list again. The app is never asked
+  for its icon, only the shell, by the app's id first: apps from the Store share one program. The size belongs to the key.
 - **Repeat:** always finds the item again by name and type, menu entries by their path, not their number. Never click a remembered position: after
   the first click something else can be there.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.

@@ -381,6 +381,8 @@ to find, so it looks and works the same, and stage 27 can put it into the bar.
 The launcher needs nothing from the bar. **Order, decided 2026-12-30: 33 to 36 first,** as they save the memory, then the bar
 (25 to 32), then 37 and 38. Small icons of the apps come before all of it, as every list uses them.
 
+- [x] Small icons of the apps in the window switcher, the palette and the list of marked windows (2026-12-30)
+
 Rules for all of its stages:
 
 - **Speed:** the field is there within 50 ms, and each key shows its results within 10 ms. What takes longer (files,

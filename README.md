@@ -271,7 +271,7 @@ in that one, or `Tab` and `Shift+Tab` for the next and the one before.
 
 Click the wJump icon next to the clock, or start wJump a second time. You can change the hotkeys,
 hint letters, your own sequences, the look of the hints and the search bar (13 themes, colors, fonts, position, corners,
-borders, shadows, spacing, opacity) and where to look, and export or import everything as a file.
+borders, shadows, spacing, opacity, app icons in the lists) and where to look, and export or import everything as a file.
 
 The window works without a mouse: press the letter shown next to a page to open it, `/` to find a
 setting and `Ctrl+S` to save.

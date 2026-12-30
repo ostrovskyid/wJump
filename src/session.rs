@@ -1081,6 +1081,11 @@ impl Session {
     }
 
     /// The name shown for an item in the search results.
+    /// What an item does if it is not on the screen, but was found by name.
+    pub fn run_of(&self, index: usize) -> Option<Run> {
+        self.menu.get(index.checked_sub(self.elements.len())?).map(|m| m.run)
+    }
+
     pub fn item_name(&self, index: usize) -> &str {
         match self.elements.get(index) {
             Some(e) => &e.name,

@@ -84,6 +84,9 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 #bar-preview{overflow:hidden;padding:4px;border:1px solid;justify-self:center}
 #bar-preview p{margin:0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #bar-preview kbd{all:unset;display:inline-block;margin-right:8px;min-width:1.4em;line-height:1.4;text-align:center}
+#bar-preview i{display:inline-block;box-sizing:border-box;width:1.2em;height:1.2em;margin-right:8px;vertical-align:-.25em;border-radius:25%;background:#5b8def}
+#bar-preview p:nth-of-type(2) i{background:#c2508f}
+#bar-preview p:nth-of-type(3) i{background:#3fae6b}
 #themes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 #themes button{height:auto;padding:10px;display:grid;gap:8px;text-align:left}
 #themes i{display:flex;gap:4px;padding:8px;border:1px solid var(--line)}
@@ -148,7 +151,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 </div></section>
 </article>
 <article class="page" id="page-look" data-title="Look" hidden><h1>Look</h1><p class="lead">Start from a theme, then change what you like. The preview shows it right away.</p>
-<div class="stage" aria-hidden="true"><div id="hint-preview"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div><div id="bar-stage"><div id="bar-preview"><p><kbd>s</kbd>Settings</p><p class="selected"><kbd>a</kbd>Save as</p><p><kbd>d</kbd>Send</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div></div>
+<div class="stage" aria-hidden="true"><div id="hint-preview"><span><b data-c="click_color"></b>Click</span><span><b data-c="double_color"></b>Double</span><span><b data-c="right_color"></b>Right</span><span><b data-c="drag_color"></b>Drag</span></div><div id="bar-stage"><div id="bar-preview"><p><kbd>s</kbd><i></i>Settings</p><p class="selected"><kbd>a</kbd><i></i>Slack</p><p><kbd>d</kbd><i></i>Spotify</p><p class="query">/s&nbsp;&nbsp;&nbsp;(3)</p></div></div></div>
 <section class="group"><h2>Theme</h2><div id="themes" class="row bare" data-words="theme color scheme modern"></div></section>
 <section class="group"><h2>Hints</h2><div class="card">
   <div class="row"><label for="hint_place">Position<small>Above and beside keep the text of an item readable. In crowded places hints move and get smaller</small></label><select id="hint_place"><option value="top-left">Top left</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="center">Center</option><option value="above">Above</option><option value="beside">Beside, where there is room</option></select></div>
@@ -174,6 +177,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><label for="bar_border">Border</label><input type="range" id="bar_border" min="0" max="3"><output data-for="bar_border" data-unit=""></output></div>
   <div class="row"><label for="bar_shadow">Shadow</label><input type="checkbox" id="bar_shadow"></div>
   <div class="row"><label for="bar_key_caps">Keys as key caps<small>In the lists that show which key does what</small></label><input type="checkbox" id="bar_key_caps"></div>
+  <div class="row"><label for="bar_icons">Icons of apps<small>In the lists of windows, tabs and actions</small></label><input type="checkbox" id="bar_icons"></div>
   <div class="row"><label for="bar_opacity">Opacity<small>Only of the background, the text stays solid</small></label><input type="range" id="bar_opacity" min="30" max="100"><output data-for="bar_opacity" data-unit="%"></output></div>
   <div class="row"><div class="label">Colors</div><div class="colors"><label><input type="color" id="bar_color">Background</label><label><input type="color" id="bar_text_color">Text</label><label><input type="color" id="bar_selected_color">Selected</label><label><input type="color" id="bar_border_color">Border</label></div></div>
 </div></section>
@@ -233,7 +237,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 const $ = id => document.getElementById(id), all = (what, from = document) => [...from.querySelectorAll(what)];
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','leader_first','switch_hotkey','alt_tab','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_padding','hint_border','hint_shadow','hint_lowercase','hint_place','outline_color','outline_width','outline_corners','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','bar_border','bar_border_color','bar_spacing','bar_shadow','bar_key_caps','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
+const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','leader_first','switch_hotkey','alt_tab','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_padding','hint_border','hint_shadow','hint_lowercase','hint_place','outline_color','outline_width','outline_corners','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','bar_border','bar_border_color','bar_spacing','bar_shadow','bar_key_caps','bar_icons','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
 const keys = {};
 // The same list as in commands.rs. A capital means with Shift.
 const commands = {
@@ -324,6 +328,7 @@ function preview() {
   Object.assign(bar.querySelector('.selected').style, { background: v('bar_selected_color'), borderRadius: Math.max(0, corners - 4) + 'px' });
   for (const b of $('themes').children) b.setAttribute('aria-pressed', b.isChosen());
   const caps = $('bar_key_caps').checked;
+  for (const i of all('i', bar)) i.hidden = !$('bar_icons').checked;
   for (const k of all('kbd', bar)) Object.assign(k.style, { color: v('outline_color'), background: caps ? `color-mix(in srgb, ${v('bar_text_color')} 13%, transparent)` : 'none', borderRadius: Math.min(5, corners) + 'px' });
   if (v('bar_place') === 'bottom') bar.append(query); else bar.prepend(query);
   bar.style.alignSelf = { top: 'start', bottom: 'end' }[v('bar_place')] ?? 'center';
@@ -505,7 +510,7 @@ const alsoCalled = {
   leader_first: 'favourites favorites frequent often usage order sort',
   start_with_windows: 'autostart startup boot login launch', off_in: 'disable exclude ignore blacklist block games', apps: 'per app rules override',
   hint_opacity: 'transparent transparency', bar_opacity: 'transparent transparency', font_size: 'font bigger smaller text zoom', bar_font_size: 'font bigger smaller text zoom',
-  hint_padding: 'size margin padding', bar_spacing: 'line height margin padding compact', hint_lowercase: 'lowercase uppercase capital case', hint_shadow: 'depth', bar_shadow: 'depth', bar_key_caps: 'kbd keyboard button', hint_border: 'frame edge line none', bar_border: 'frame edge line none', outline_width: 'frame border match highlight', outline_corners: 'radius rounded',
+  hint_padding: 'size margin padding', bar_spacing: 'line height margin padding compact', hint_lowercase: 'lowercase uppercase capital case', hint_shadow: 'depth', bar_shadow: 'depth', bar_key_caps: 'kbd keyboard button', bar_icons: 'logo picture image symbol switcher', hint_border: 'frame edge line none', bar_border: 'frame edge line none', outline_width: 'frame border match highlight', outline_corners: 'radius rounded',
   hint_corners: 'radius rounded', bar_corners: 'radius rounded', bar_rows: 'number of lines', click_color: 'colour theme', bar_color: 'colour theme',
   letters: 'alphabet characters labels home row', type_names: 'homerow type names immediately instant filter', ocr_when_empty: 'ocr recognize image', menu_hints: 'popup dropdown submenu context',
   other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', alt_tab: 'switcher replace task view', key_history: 'action center win n', key_area: 'ocr recognize image screenshot region snip', key_drag: 'drop move file', key_beside: 'split side by side tile', key_layouts: 'snap layouts win z zones', key_on_top: 'pin always on top topmost', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',

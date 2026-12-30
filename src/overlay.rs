@@ -2,7 +2,7 @@
 //! Its see-through parts let the mouse through to what is behind.
 //! Created once and reused.
 
-use crate::canvas::{shadow_reach, Canvas};
+use crate::canvas::{shadow_reach, Canvas, Image};
 use crate::config::Config;
 use crate::hints::{place_badges, Sizes, Spot};
 use crate::model::{BarPlace, Place, Rect};
@@ -12,6 +12,7 @@ use crate::desktop;
 use crate::scanner::window_rect;
 use crate::tray;
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -42,10 +43,32 @@ pub enum Item {
     Panel { rect: Rect, rows: Vec<Row>, keys: i32 },
 }
 
+/// The icon before a text.
+#[derive(Default)]
+pub enum Icon {
+    #[default]
+    None,
+    /// Its place is kept free: it is still to come, or other lines have one.
+    Blank,
+    Shown(Arc<Image>),
+}
+
+impl Icon {
+    pub fn or_blank(image: Option<Arc<Image>>) -> Self {
+        image.map_or(Self::Blank, Self::Shown)
+    }
+
+    /// The room it takes, at 100%.
+    fn room(&self, look: &Config) -> i32 {
+        if matches!(self, Self::None) { 0 } else { icon_size(look) + INDENT }
+    }
+}
+
 #[derive(Default)]
 pub struct Row {
     /// Shown in a column of its own before the text.
     pub key: String,
+    pub icon: Icon,
     pub text: String,
     pub selected: bool,
     pub dim: bool,
@@ -270,6 +293,11 @@ impl Overlay {
         })
     }
 
+    /// The size in pixels of an icon in a list for this window.
+    pub fn icon_size(&self, target: HWND) -> i32 {
+        SCENE.with_borrow(|s| scale(target, icon_size(&s.look)))
+    }
+
     /// The search bar: one line per row.
     pub fn bar(&self, target: HWND, rows: Vec<Row>) -> Result<Item> {
         let width = SCENE.with_borrow(|s| s.look.bar_width);
@@ -293,7 +321,7 @@ impl Overlay {
             let keys = rows.iter().filter(|r| !r.key.is_empty()).map(|r| text_size(dc, &wide(&r.key)).cx + gap);
             let keys = keys.max().unwrap_or(0).max(scale(target, s.look.bar_font_size * 2));
             let widths = rows.iter().map(|r| {
-                text_size(dc, &wide(&r.text)).cx + if r.key.is_empty() { 0 } else { keys }
+                text_size(dc, &wide(&r.text)).cx + scale(target, r.icon.room(&s.look)) + if r.key.is_empty() { 0 } else { keys }
             });
             let width = widths.max().unwrap_or(0);
             SelectObject(dc, old);
@@ -381,6 +409,11 @@ const CAP: i32 = 5;
 
 fn row_height(look: &Config) -> i32 {
     look.bar_font_size + look.bar_spacing
+}
+
+/// A little larger than the letters, at 100%.
+fn icon_size(look: &Config) -> i32 {
+    (look.bar_font_size + 4).min(row_height(look) - 2)
 }
 
 fn prepare_fonts(target: HWND) {
@@ -703,6 +736,7 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                 }
                 let before = canvas().copy(&r);
                 let single = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+                let mut icons = vec![];
                 for ((row, line), cap) in rows.iter().zip(&lines).zip(&caps) {
                     let mut text = to_windows(line);
                     text.left += px(INDENT);
@@ -713,6 +747,11 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                         DrawTextW(dc, &mut wide(&row.key), &mut place, format);
                         text.left += keys;
                     }
+                    if let Icon::Shown(image) = &row.icon {
+                        let place = Rect::new(text.left, line.top, text.left + px(icon_size(look)), line.bottom);
+                        icons.push((place, image, if row.dim { 50 } else { 100 }));
+                    }
+                    text.left += px(row.icon.room(look));
                     SetTextColor(dc, color(if row.dim { blend(look.bar_text_color, look.bar_color) } else { look.bar_text_color }));
                     // Windows crashes on a text without any characters.
                     if !row.text.is_empty() {
@@ -720,6 +759,8 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                     }
                 }
                 canvas().finish(&r, &before, look.bar_opacity as u32);
+                // Last, so they stay solid like the text.
+                icons.into_iter().for_each(|(place, image, opacity)| canvas().image(&place, image, opacity));
             }
         }
     }

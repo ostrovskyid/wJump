@@ -9,8 +9,8 @@ use crate::virtual_desktop::{self, Locator, To};
 use std::ffi::c_void;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-use windows::core::{w, Result, BOOL, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::core::{w, Result, BOOL, GUID, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, POINT, PROPERTYKEY, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWM_CLOAKED_SHELL,
 };
@@ -18,14 +18,19 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::*;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const MAX_OTHER_WINDOWS: usize = 6;
+/// Under this, Windows keeps the id of the app of a window.
+const APP_ID: PROPERTYKEY =
+    PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
 
 /// Windows that are not hidden, topmost first. Minimized ones are included.
 fn open_windows() -> Vec<HWND> {
@@ -256,16 +261,49 @@ fn with_process<T>(hwnd: HWND, ask: impl FnOnce(HANDLE) -> T) -> Option<T> {
     }
 }
 
+/// The program a window belongs to, with its folder.
+pub fn program(hwnd: HWND) -> Option<String> {
+    with_process(hwnd, path_of).filter(|p| !p.is_empty())
+}
+
+pub fn process_id(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+/// The ids under which Windows may know the app of a window: that of the window, then that of its program.
+/// COM must be initialised.
+pub fn app_ids(hwnd: HWND) -> Vec<String> {
+    let of_window = || unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
+        Some(store.GetValue(&APP_ID).ok()?.to_string())
+    };
+    let of_program = |process: HANDLE| {
+        let mut id = [0u16; 256];
+        let mut n = id.len() as u32;
+        let found = unsafe { GetApplicationUserModelId(process, &mut n, Some(PWSTR(id.as_mut_ptr()))) };
+        // The length has the zero at the end.
+        (found == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&id[..(n as usize).saturating_sub(1)]))
+    };
+    let ids = [of_window(), with_process(hwnd, of_program).flatten()];
+    ids.into_iter().flatten().filter(|id| !id.is_empty()).collect()
+}
+
 fn name_of(process: HANDLE) -> String {
+    let path = path_of(process).to_lowercase();
+    let file = path.rsplit('\\').next().unwrap_or_default();
+    file.strip_suffix(".exe").unwrap_or(file).to_string()
+}
+
+fn path_of(process: HANDLE) -> String {
     let mut path = [0u16; 520];
     let mut n = path.len() as u32;
     let read = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n) };
     if read.is_err() {
         return String::new();
     }
-    let path = String::from_utf16_lossy(&path[..n as usize]).to_lowercase();
-    let file = path.rsplit('\\').next().unwrap_or_default();
-    file.strip_suffix(".exe").unwrap_or(file).to_string()
+    String::from_utf16_lossy(&path[..n as usize])
 }
 
 /// True for a window of the user's that is still there, also on another desktop. Not for the UI thread,

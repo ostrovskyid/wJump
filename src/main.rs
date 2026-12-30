@@ -17,6 +17,7 @@ mod grid;
 mod help;
 mod hints;
 mod history;
+mod icons;
 mod input;
 mod keyboard;
 mod layer;

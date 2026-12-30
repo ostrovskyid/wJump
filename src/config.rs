@@ -68,6 +68,8 @@ pub struct Config {
     pub bar_shadow: bool,
     /// Keys in lists look like keys of a keyboard.
     pub bar_key_caps: bool,
+    /// Icons of apps in lists of windows.
+    pub bar_icons: bool,
     pub taskbar: bool,
     pub other_windows: bool,
     pub menus_in_search: bool,
@@ -160,6 +162,7 @@ impl Default for Config {
             bar_spacing: 12,
             bar_shadow: false,
             bar_key_caps: false,
+            bar_icons: true,
             taskbar: true,
             other_windows: false,
             menus_in_search: true,
@@ -505,6 +508,7 @@ impl Config {
             "bar_spacing" => self.bar_spacing = parse_number(v, 4, 24)?,
             "bar_shadow" => self.bar_shadow = parse_bool(v)?,
             "bar_key_caps" => self.bar_key_caps = parse_bool(v)?,
+            "bar_icons" => self.bar_icons = parse_bool(v)?,
             "taskbar" => self.taskbar = parse_bool(v)?,
             "other_windows" => self.other_windows = parse_bool(v)?,
             "menus_in_search" => self.menus_in_search = parse_bool(v)?,
@@ -555,7 +559,7 @@ impl std::fmt::Display for Config {
         writeln!(f, "bar_corners = {}\nbar_opacity = {}", self.bar_corners, self.bar_opacity)?;
         writeln!(f, "bar_border = {}\nbar_border_color = #{:06X}", self.bar_border, self.bar_border_color)?;
         writeln!(f, "bar_spacing = {}\nbar_shadow = {}", self.bar_spacing, self.bar_shadow)?;
-        writeln!(f, "bar_key_caps = {}\n", self.bar_key_caps)?;
+        writeln!(f, "bar_key_caps = {}\nbar_icons = {}\n", self.bar_key_caps, self.bar_icons)?;
         writeln!(f, "taskbar = {}\nother_windows = {}", self.taskbar, self.other_windows)?;
         writeln!(f, "menus_in_search = {}\nocr_when_empty = {}", self.menus_in_search, self.ocr_when_empty)?;
         writeln!(f, "type_names = {}", self.type_names)?;
@@ -596,14 +600,14 @@ mod tests {
 
     #[test]
     fn the_look_survives_a_round_trip() {
-        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nbar_corners = 9\nhint_padding = 5\nhint_border = 0\nhint_shadow = on\nhint_lowercase = yes\noutline_width = 2\noutline_corners = 4\nbar_border = 2\nbar_border_color = #123456\nbar_spacing = 20\nbar_shadow = on\nbar_key_caps = on";
+        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nbar_corners = 9\nhint_padding = 5\nhint_border = 0\nhint_shadow = on\nhint_lowercase = yes\noutline_width = 2\noutline_corners = 4\nbar_border = 2\nbar_border_color = #123456\nbar_spacing = 20\nbar_shadow = on\nbar_key_caps = on\nbar_icons = off";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!((c.hint_font.as_str(), c.hint_bold, c.hint_corners), ("Segoe UI Black", false, 6));
         assert_eq!((c.hint_place, c.bar_place), (Place::BottomRight, BarPlace::Top));
         assert_eq!((c.hint_padding, c.hint_border, c.hint_shadow, c.hint_lowercase), (5, 0, true, true));
         assert_eq!((c.outline_width, c.outline_corners, c.bar_border, c.bar_border_color), (2, 4, 2, 0x123456));
-        assert_eq!((c.bar_spacing, c.bar_shadow, c.bar_key_caps), (20, true, true));
+        assert_eq!((c.bar_spacing, c.bar_shadow, c.bar_key_caps, c.bar_icons), (20, true, true, false));
         let (old, _) = Config::parse("bar_selected_color = #654321");
         assert_eq!(old.bar_border_color, 0x654321, "older files must look as before");
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));

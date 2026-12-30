@@ -10,6 +10,31 @@ pub struct Canvas<'a> {
     height: i32,
 }
 
+/// A small picture, in the same kind of pixels.
+#[derive(Debug, PartialEq)]
+pub struct Image {
+    pixels: Vec<u32>,
+    width: i32,
+}
+
+impl Image {
+    /// Icons come in three kinds: as we need them, with colours not yet multiplied, and without any opacity.
+    pub fn new(mut pixels: Vec<u32>, width: i32) -> Self {
+        assert!(width > 0 && pixels.len().is_multiple_of(width as usize));
+        let brightest = |p: u32| [16, 8, 0].map(|s| p >> s & 0xFF).into_iter().max().unwrap_or(0);
+        if pixels.iter().all(|p| p >> 24 == 0) {
+            pixels.iter_mut().for_each(|p| *p |= 0xFF00_0000);
+        } else if pixels.iter().any(|&p| brightest(p) > p >> 24) {
+            pixels.iter_mut().for_each(|p| *p = premultiplied(*p, *p >> 24));
+        }
+        Self { pixels, width }
+    }
+
+    fn height(&self) -> i32 {
+        self.pixels.len() as i32 / self.width
+    }
+}
+
 /// How far a pixel is from the edge of a round box. Negative inside.
 fn distance(r: &Rect, corners: f32, x: i32, y: i32) -> f32 {
     let (half_w, half_h) = (r.width() as f32 / 2.0, r.height() as f32 / 2.0);
@@ -139,6 +164,19 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Puts a picture in the middle of a box. `opacity` is in percent.
+    pub fn image(&mut self, r: &Rect, image: &Image, opacity: u32) {
+        let (left, top) = (r.left + (r.width() - image.width) / 2, r.top + (r.height() - image.height()) / 2);
+        for (y, line) in (top..).zip(image.pixels.chunks(image.width as usize)) {
+            for (x, &new) in (left..).zip(line) {
+                if let [pixel] = self.row(y, x, x + 1) {
+                    let new = faded(new, opacity * 255 / 100);
+                    *pixel = new + faded(*pixel, 255 - (new >> 24));
+                }
+            }
+        }
+    }
+
     /// What is in a box now, to compare with after drawing text on it.
     pub fn copy(&mut self, r: &Rect) -> Vec<u32> {
         (r.top..r.bottom).flat_map(|y| self.row(y, r.left, r.right).to_vec()).collect()
@@ -252,6 +290,28 @@ mod tests {
             assert_eq!((at(20, 15), at(10, 15) >> 24, at(5, 5), at(4, 15)), (0xFFFFFFFF, alpha, 0, 0));
             assert!((alpha..=255).contains(&(at(21, 15) >> 24)));
         }
+    }
+
+    #[test]
+    fn a_picture_lies_over_what_is_there() {
+        // See-through, solid and half see-through white.
+        let image = Image::new(vec![0, 0xFFFF0000, 0x80808080, 0], 2);
+        let at = drawn(|c| {
+            c.fill(&Rect::new(0, 0, 20, 20), 0, 0x000040);
+            c.image(&Rect::new(4, 4, 8, 8), &image, 100);
+            c.image(&Rect::new(24, 24, 26, 26), &image, 50);
+            c.image(&Rect::new(-1, 39, 1, 41), &image, 100);
+        });
+        assert_eq!((at(5, 5), at(6, 5), at(5, 6), at(6, 6)), (0xFF000040, 0xFFFF0000, 0xFF8080A0, 0xFF000040));
+        assert_eq!((at(25, 24), at(24, 24)), (0x7F7F0000, 0));
+        assert_eq!(at(0, 39), 0xFFFF0000, "only what is on the canvas");
+    }
+
+    #[test]
+    fn all_kinds_of_icons_become_the_same_pixels() {
+        assert_eq!(Image::new(vec![0x80FFFFFF, 0], 1).pixels, [0x80808080, 0]);
+        assert_eq!(Image::new(vec![0x80808080, 0], 1).pixels, [0x80808080, 0]);
+        assert_eq!(Image::new(vec![0x00123456, 0], 1).pixels, [0xFF123456, 0xFF000000]);
     }
 
     #[test]

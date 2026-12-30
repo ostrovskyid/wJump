@@ -8,7 +8,7 @@ use crate::keyboard::{self, Keyboard};
 use crate::letters::Letters;
 use crate::model::{Action, BarPlace, Element, Find, Found, Place, Rect, Run, BUTTON};
 use crate::picture::Picture;
-use crate::overlay::{scale, Item, Overlay, Row, MSG_CLICKED, MSG_TURNED};
+use crate::overlay::{scale, Icon, Item, Overlay, Row, MSG_CLICKED, MSG_TURNED};
 use crate::pointer::{self, Under};
 use crate::desktop::MouseInput;
 use crate::input::{Key, Mods, Press};
@@ -23,6 +23,7 @@ use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session, Slot};
 use crate::switcher::{self, Switcher, Wanted};
 use crate::virtual_desktop::{self, Desktops};
+use crate::icons::{Icons, Of, MSG_ICONS};
 use crate::tabs::{Tabs, MSG_TABS};
 use crate::usage::Usage;
 use crate::tray::{self, Choice, Tray};
@@ -183,6 +184,7 @@ struct App {
     requests: Sender<Request>,
     replies: Receiver<Reply>,
     tabs: Tabs,
+    icons: Icons,
     running: Option<Running>,
     opening: Option<Opening>,
     playing: Option<Playing>,
@@ -271,6 +273,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         requests,
         replies,
         tabs: Tabs::start(unsafe { GetCurrentThreadId() }),
+        icons: Icons::start(unsafe { GetCurrentThreadId() }),
         running: None,
         opening: None,
         playing: None,
@@ -298,6 +301,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     };
     app.reload();
     app.layouts.get(); // so the first search does not wait for it
+    app.read_icons();
     app.log("ready");
     unsafe {
         let mut msg = MSG::default();
@@ -353,6 +357,7 @@ impl App {
             }
             MSG_SCANNED => self.scanned(),
             MSG_TABS => self.tabs_found(),
+            MSG_ICONS => self.icons_found(),
             // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
             keyboard::MSG_KEY if self.switch_again(msg) => {}
             keyboard::MSG_KEY if self.is_hotkey(msg) && !self.is_grid_click(msg) => self.end(),
@@ -860,6 +865,29 @@ impl App {
         self.running =
             Some(Running::new(session, o.target, o.started, o.before));
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
+    }
+
+    /// The icon of a window for a list, if the user wants icons.
+    fn icon(&self, of: Of, target: HWND) -> Icon {
+        if !self.config.bar_icons {
+            return Icon::None;
+        }
+        Icon::or_blank(self.icons.get(of, self.overlay.icon_size(target)))
+    }
+
+    /// Reads the icons of all open windows, so the first list has them already.
+    fn read_icons(&self) {
+        let active = desktop::active();
+        self.icon(Of::Ours, active);
+        desktop::windows(HWND::default()).iter().for_each(|w| _ = self.icon(Of::window(w.hwnd.0 as isize), active));
+    }
+
+    fn icons_found(&mut self) {
+        let found = self.icons.take_found();
+        let with_icons = |r: &Running| matches!(r.session.mode, Mode::Switch(_) | Mode::Search(_) | Mode::Letter { .. });
+        if found && self.running.as_ref().is_some_and(with_icons) {
+            self.redraw();
+        }
     }
 
     fn tabs_found(&mut self) {
@@ -1668,6 +1696,12 @@ impl App {
             .skip(first)
             .take(shown)
             .map(|(i, &m)| Row {
+                icon: match s.run_of(m) {
+                    None => Icon::None,
+                    Some(Run::Window(id) | Run::Tab { window: id, .. }) => self.icon(Of::window(id), target),
+                    Some(Run::Menu(_)) => self.icon(Of::window(target.0 as isize), target),
+                    Some(Run::Command(_) | Run::Sequence(_)) => self.icon(Of::Ours, target),
+                },
                 text: s.item_name(m).to_string(),
                 pick: Some(Under::Match(i)),
                 selected: i == selected,
@@ -1944,13 +1978,15 @@ impl App {
                     (Slot::Scene, false) => "Type the letter of a window layout",
                 };
                 let mut rows = vec![Row { text: ask.into(), dim: true, ..Default::default() }];
-                let known: Vec<(char, String)> = match of {
-                    Slot::Mark => self.existing_marks().into_iter().map(|(l, w)| (l, desktop::title(w))).collect(),
-                    Slot::Scene => s.scenes.iter().map(|&l| (l, self.scenes.describe(l))).collect(),
+                let known: Vec<(char, Icon, String)> = match of {
+                    Slot::Mark => self.existing_marks().into_iter().map(|(l, w)| (l, self.icon(Of::window(w.0 as isize), target), desktop::title(w))).collect(),
+                    Slot::Scene => s.scenes.iter().map(|&l| (l, Icon::None, self.scenes.describe(l))).collect(),
                 };
                 let free = ('A'..='Z').find(|l| set && known.iter().all(|k| k.0 != *l));
-                rows.extend(known.into_iter().map(|(letter, text)| Row { line: false,
+                let blank = known.iter().any(|k| !matches!(k.1, Icon::None));
+                rows.extend(known.into_iter().map(|(letter, icon, text)| Row { line: false,
                     key: letter.to_string(),
+                    icon,
                     pick: Some(Under::Key(Key::Letter(letter), false)),
                     text: text.chars().take(60).collect(),
                     selected: s.row.is_some_and(|r| s.saved(of).get(r) == Some(&letter)),
@@ -1959,6 +1995,7 @@ impl App {
                 // For the mouse, as any letter can be typed.
                 rows.extend(free.map(|letter| Row {
                     key: letter.to_string(),
+                    icon: if blank { Icon::Blank } else { Icon::None },
                     text: "is free".into(),
                     pick: Some(Under::Key(Key::Letter(letter), false)),
                     ..Default::default()
@@ -1972,6 +2009,7 @@ impl App {
                 let help = Row { text: switcher.help(), dim: true, ..Default::default() };
                 let rows = windows.map(|(i, w)| Row { line: false,
                     key: w.letter.unwrap_or('-').to_string(),
+                    icon: self.icon(Of::window(w.id), target),
                     pick: Some(Under::Window(i)),
                     text: w.name.clone(),
                     selected: i == switcher.selected,
