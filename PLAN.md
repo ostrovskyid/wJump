@@ -283,14 +283,37 @@ Decided 2026-12-28.
 - [x] Leader, `Q` records keys, text and clicks; the settings open with the steps
 - [x] Sequences can double-click and right-click
 
-## The bar, or dock (stages 25 to 32)
+## The bar, or dock (stages 25 to 32, and 39)
 
 Planned 2026-12-29. **Nothing of it is built until the user says so.** One slim bar that shows what wJump knows and is
 used with keys. It is off by default and stands next to the taskbar of Windows, which stays as it is.
 
+Extended 2026-12-30: the user wants it to do what the taskbar is used for (apps, open windows, tray icons, clock,
+extensions), but tiny and for the keyboard. The taskbar can then hide itself; whether it goes for good is stage 32.
+
 ```
 1 Edge  2 Warp  3 Code  4 Telegram      ● ○ ○      REC  CAPS     x Mail  z Work   CPU 12  RAM 58   EN   14:32
 ```
+
+It is made of parts. The settings say which ones, in what order, and on which side:
+
+```
+bar_left  = apps, windows
+bar_mid   = desktops
+bar_right = status, buttons, extensions, tray, language, clock
+```
+
+| Part | Shows | Stage |
+|---|---|---|
+| `apps` | pinned apps as icons; one that is open is only shown once, with its window | 28 |
+| `windows` | open windows: icon and number, the name if there is room | 25 |
+| `desktops`, `language`, `clock` | the clock opens the calendar and notifications of Windows | 25 |
+| `tray` | one sign with the number of icons; opened, a list with letters | 39 |
+| `status`, `buttons`, `monitor` | | 26, 28, 30 |
+| `extensions` | one line from each | 37 |
+
+**Order, decided 2026-12-30: the bar comes before files (34) and clipboard history (35).** 25, 28 and 39 give a bar that can be used all day. Then 36 and 37 for extensions, then
+26, 27, 29 and 30, and the two weeks of daily use (31) with the decision (32). After that 34, 35 and 38.
 
 Rules for all of its stages:
 
@@ -318,6 +341,7 @@ Keys, not final:
 - [ ] A window of its own that reserves its strip of the screen; a setting shows it only after the leader key
 - [ ] Open windows with numbers, the active one highlighted
 - [ ] Virtual desktops, keyboard language, clock
+- [ ] Parts and their order come from the settings
 - [ ] Walk along it with keys; everything on it can be clicked too
 - [ ] It hides for full-screen apps
 - [ ] The strip is given back when wJump quits or crashes
@@ -335,8 +359,9 @@ Keys, not final:
 - [ ] Leader, `p` turns the bar into the search field for windows, tabs and actions
 - [ ] With the bar off, both look as they do today
 
-## Stage 28: own buttons
+## Stage 28: pinned apps and own buttons
 
+- [ ] Pinned apps with their icons, from the list of the launcher. The same key goes to the app or starts it
 - [ ] Sequences, window layouts and commands, chosen in the settings, each with its letter
 
 ## Stage 29: control panel
@@ -362,13 +387,36 @@ A letter selects a line, `h` `l` turn it down or up, a number sets it exactly.
 
 ## Stage 32: decide about the taskbar
 
-The user is not sure about replacing it, and surely not before stage 31. It would also need the tray icons, network, and a
-sure way to bring the taskbar back after a crash.
+The user is not sure about replacing it, and surely not before stage 31. In three steps, each can be undone:
+
+1. The taskbar stays, the bar is above it
+2. The taskbar hides itself, with the setting Windows has for it. Probably enough
+3. wJump hides it completely. Needs way B for the tray icons, and a sure way to bring the taskbar back after a crash
 
 **Later, maybe:** the number of notifications and login codes all the time (needs a constant watch, so measure first),
 several screens.
 
 **Left out:** weather, Start menu, to-dos, live previews of windows. An extension (stage 37) can show some of them.
+
+## Stage 39: tray icons
+
+Built after stage 28. **First a trial of a day, as this is the uncertain part:** Windows has no official way to list the
+tray icons of other apps.
+
+| Way | Good | Bad |
+|---|---|---|
+| A. Ask the taskbar through UI Automation, as the hints for hidden icons do now | mostly built, no risk for the taskbar | opens the list of Windows for hidden icons; needs the taskbar; may not work while that is hidden |
+| B. Receive what apps tell the taskbar, and pass it on | real icons, always current, works without the taskbar | undocumented, an update of Windows can break it; a mistake can lose icons until Explorer restarts |
+
+A comes first. B is only tried if A is too slow or shows too much, and only as a setting of its own.
+
+- [ ] Trial: does A find, click and right-click every icon, also hidden ones, also while the taskbar hides itself?
+- [ ] A list with a letter for each icon: `Enter` clicks, `Shift+Enter` opens its menu, and the menu gets hints
+- [ ] Icons the user picks are always on the bar
+- [ ] Read when the list is opened, never all the time. Names of icons can be private: not in the log
+- [ ] Network, volume and battery open the quick settings of Windows
+
+**Done when** a week goes by without reaching for the tray icons of Windows.
 
 ## The launcher and extensions (stages 33 to 38)
 
@@ -378,8 +426,8 @@ here with all its processes (Node and WebView2 are most of it). wJump reserves 3
 One field for everything: apps, files, windows, tabs, commands, clipboard, extensions. It is the palette of today with more
 to find, so it looks and works the same, and stage 27 can put it into the bar.
 
-The launcher needs nothing from the bar. **Order, decided 2026-12-30: 33 to 36 first,** as they save the memory, then the bar
-(25 to 32), then 37 and 38. Small icons of the apps come before all of it, as every list uses them.
+The launcher needs nothing from the bar. Stage 33 is built; the bar comes next, and the order of all stages is written there.
+Small icons of the apps come before all of it, as every list uses them.
 
 - [x] Small icons of the apps in the window switcher, the palette and the list of marked windows (2026-12-30)
 
