@@ -7,7 +7,7 @@ use crate::config::{Config, DesktopKeys, Hotkey};
 use crate::keyboard::{self, Keyboard};
 use crate::habits::{Habits, Known};
 use crate::letters::Letters;
-use crate::model::{Action, BarPlace, Element, Find, Found, ListPlace, Place, Rect, Run, BUTTON};
+use crate::model::{Action, BarPlace, Element, FileHow, Find, Found, ListPlace, Place, Rect, Run, BUTTON};
 use crate::picture::Picture;
 use crate::now::Now;
 use crate::now_host::{self, Watch};
@@ -28,6 +28,8 @@ use crate::dock::{self, Edge, Does, Go, Part, Shown};
 use crate::controls::{self, Panel as Controls, Value, What};
 use crate::controls_host::{self, Host, MSG_CONTROLS};
 use crate::dock_menu::{self, About, Menu};
+use crate::find_files::{self, Finder, MSG_FILES};
+use crate::load_host::{self, MSG_LOAD};
 use crate::dock_window::{self, Dock, MSG_DOCK_CLICKED, MSG_DOCK_DRAGGED, MSG_DOCK_NAMES, MSG_DOCK_TOUCHED};
 use crate::switcher::{self, Switcher, Wanted};
 use crate::taskbar::{self, Hidden};
@@ -40,7 +42,7 @@ use crate::usage::Usage;
 use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
 use crate::record::Recorded;
-use crate::{action, adjust, alt_tab, apps, arrange, desktop, files, google, grid, help, hints, launcher, layer_hook, menus, mouse, record_hook, scroll, settings, tutor, win_tap};
+use crate::{action, adjust, alt_tab, apps, arrange, desktop, files, google, grid, help, hints, launcher, layer_hook, menus, mouse, record_hook, scroll, settings, tutor, win_tap, load, timer};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -89,6 +91,9 @@ const WATCH_TIMER: usize = 1;
 const WATCH_MS: u32 = 100;
 const MESSAGE_TIMER: usize = 2;
 const MESSAGE_MS: u32 = 1500;
+/// The timer of the user is done.
+const RING_TIMER: usize = 23;
+const RING_MS: u32 = 15_000;
 /// How long clicks and the wheel that we send may take to get to the window behind us.
 const ASIDE: Duration = Duration::from_millis(80);
 const PAUSE_TIMER: usize = 3;
@@ -226,6 +231,8 @@ struct App {
     sorted: bool,
     taskbar: Option<Hidden>,
     /// When one of its icons was clicked while it is hidden otherwise.
+    /// The timer made its sound, but its text has to wait.
+    rang: bool,
     lent: Cell<Option<Instant>>,
     /// How many desktops have a shortcut.
     desktop_hotkeys: Cell<usize>,
@@ -235,6 +242,10 @@ struct App {
     extension: Option<Arc<Extension>>,
     /// While the control panel is showing.
     controls: Option<Host>,
+    /// While the launcher is open and files are wanted.
+    finder: Option<Finder>,
+    /// While that list is showing.
+    load: Option<load_host::Host>,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
     /// The active app is one where wJump is off, so our hotkeys are off too.
@@ -304,6 +315,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         hint_letters: files::load_letters(&config_path),
         sorted: false,
         taskbar: None,
+        rang: false,
         lent: Cell::new(None),
         desktop_hotkeys: Cell::new(0),
         scenes: files::load_scenes(&config_path),
@@ -311,6 +323,8 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         habits: Rc::new(files::load_habits(&config_path)),
         extension: None,
         controls: None,
+        load: None,
+        finder: None,
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -382,7 +396,7 @@ fn habit_name(run: Run) -> Option<String> {
         Run::Page(index) => launcher::PAGES.get(index).map(|p| format!("page:{}", p.1)),
         Run::Command(command) => COMMANDS.iter().find(|i| i.command == command).map(|i| format!("do:{}", i.setting)),
         Run::Extension(index) => extension_host::get(index).map(|e| format!("extension:{}", e.id)),
-        Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Sequence(_) | Run::Power(_) | Run::Line(_) => None,
+        Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Sequence(_) | Run::Power(_) | Run::Line(_) | Run::Timer | Run::Sum | Run::Link(_) | Run::File(_) => None,
     }
 }
 
@@ -447,6 +461,8 @@ impl App {
             }
             MSG_SCANNED => self.scanned(),
             MSG_TABS => self.tabs_found(),
+            MSG_LOAD => self.load_found(),
+            MSG_FILES => self.files_found(),
             MSG_CONTROLS => self.controls_found(),
             MSG_ICONS => self.icons_found(),
             MSG_EXTENSION => self.extension_told(),
@@ -486,6 +502,7 @@ impl App {
             record_hook::MSG_FULL => self.stop_recording(),
             WM_TIMER if msg.wParam.0 == RECORD_TIMER => self.stop_recording(),
             keyboard::MSG_UNHOOK => self.keyboard.unhook_if_idle(),
+            WM_TIMER if msg.wParam.0 == RING_TIMER => self.ring(),
             WM_TIMER if msg.wParam.0 == MESSAGE_TIMER => self.hide_message(),
             WM_TIMER if msg.wParam.0 == WATCH_TIMER => self.watch(),
             WM_INPUT => match desktop::mouse_input(msg.lParam) {
@@ -612,6 +629,88 @@ impl App {
         }
     }
 
+    /// Asks for files with what is typed in the launcher now. The answer comes later.
+    fn look_for_files(&mut self) {
+        let Some(Mode::Search(search)) = self.running.as_ref().filter(|r| r.session.find() == Find::Launcher).map(|r| &r.session.mode) else { return };
+        if !self.config.find_files || self.finder.is_none() && search.query().is_empty() {
+            return;
+        }
+        let ui_thread = unsafe { GetCurrentThreadId() };
+        self.finder.get_or_insert_with(|| Finder::new(ui_thread)).look_for(search.readings());
+    }
+
+    fn files_found(&mut self) {
+        let Some(files) = self.finder.as_ref().and_then(Finder::found) else { return };
+        let Some(r) = &mut self.running else { return };
+        let Mode::Search(search) = &r.session.mode else { return };
+        // Those are found by that word, not by their names.
+        let before = if find_files::wants_downloads(&search.readings()) { "downloads " } else { "" };
+        let count = files.len();
+        let files = files.into_iter().map(|f| {
+            let name = f.file_name().unwrap_or(f.as_os_str()).to_string_lossy();
+            (format!("{before}{name}"), find_files::shown(&f), f.to_string_lossy().into_owned())
+        });
+        if let Some(effect) = r.session.set_files(files.collect()) {
+            self.apply(effect);
+        }
+        self.log(&format!("files={count}"));
+    }
+
+    fn load_found(&mut self) {
+        let Some((lines, apps)) = self.load.as_ref().and_then(load_host::Host::found) else { return };
+        let Some(Mode::Load(panel)) = self.running.as_mut().map(|r| &mut r.session.mode) else { return };
+        if panel.update(lines, apps) {
+            self.redraw();
+        }
+    }
+
+    /// Starts the timer, or stops the one that runs if no time was typed.
+    fn set_timer(&mut self, target: HWND, text: &str) {
+        let hwnd = Some(self.overlay.hwnd);
+        match timer::parse(text) {
+            Some((time, label)) => {
+                now_host::set_timer(Some((Instant::now() + time, label)));
+                unsafe { SetTimer(hwnd, RING_TIMER, time.as_millis() as u32, None) };
+                self.log("timer");
+                self.message(target, &format!("Timer: {}", timer::left(time)));
+            }
+            None if text.trim().is_empty() && now_host::set_timer(None) => {
+                let _ = unsafe { KillTimer(hwnd, RING_TIMER) };
+                self.log("timer stopped");
+                self.message(target, "The timer is stopped");
+            }
+            None => self.message(target, timer::HELP),
+        }
+        self.look_at_dock(true);
+    }
+
+    fn ring(&mut self) {
+        let hwnd = Some(self.overlay.hwnd);
+        let Some((left, label)) = now_host::timer_left() else {
+            let _ = unsafe { KillTimer(hwnd, RING_TIMER) };
+            return;
+        };
+        // It can come a little early.
+        if !left.is_zero() {
+            unsafe { SetTimer(hwnd, RING_TIMER, left.as_millis() as u32 + 1, None) };
+            return;
+        }
+        if !std::mem::replace(&mut self.rang, true) {
+            let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
+            self.log("time is up");
+        }
+        // The text waits until hints are done, as it would take their place.
+        if self.running.is_some() {
+            unsafe { SetTimer(hwnd, RING_TIMER, 500, None) };
+            return;
+        }
+        let _ = unsafe { KillTimer(hwnd, RING_TIMER) };
+        self.rang = false;
+        self.message(desktop::active(), &if label.is_empty() { "Time is up".into() } else { format!("Time is up:  {label}") });
+        unsafe { SetTimer(hwnd, MESSAGE_TIMER, RING_MS, None) };
+        self.look_at_dock(true);
+    }
+
     fn controls_found(&mut self) {
         let found = self.controls.as_ref().map(Host::found).unwrap_or_default();
         let Some(Mode::Controls(panel)) = self.running.as_mut().map(|r| &mut r.session.mode) else { return };
@@ -685,6 +784,7 @@ impl App {
                 self.log(&format!("dock window {result:?}"));
             }
             Go::More => self.start_switcher(),
+            Go::Load => self.after_leader(|s| s.command(Command::Load)),
             Go::AllIcons => self.after_leader(|s| s.command(Command::HiddenIcons)),
             Go::Tray(number) => {
                 if let Some(name) = self.base.dock_tray.get(number).cloned() {
@@ -728,6 +828,8 @@ impl App {
         self.log(&format!("status {now:?}"));
         match now {
             Some(Now::Recording) => self.stop_recording(),
+            Some(Now::TimeUp) => _ = now_host::set_timer(None),
+            Some(Now::Timer) => self.set_timer(target, ""),
             Some(Now::Off) => self.message(target, "wJump is off in this app, as the settings say"),
             Some(Now::Code) => {
                 let result = now_host::copy_code(self.overlay.hwnd);
@@ -1164,9 +1266,15 @@ impl App {
         session.letters = self.config.letters.clone();
         session.layouts = self.layouts.get();
         let (habits, now, active) = (self.habits.clone(), seconds(), target.0 as isize);
+        let links: Vec<_> = self.config.links.iter().map(|l| l.word.clone()).collect();
         session.habits = Rc::new(move |run| {
             let known = habit_name(run).map(|id| habits.known(&id, now)).unwrap_or_default();
-            let word = if let Run::Extension(i) = run { extension_host::get(i).and_then(|e| e.word.clone()) } else { None };
+            let word = match run {
+                Run::Extension(i) => extension_host::get(i).and_then(|e| e.word.clone()),
+                Run::Timer => Some(timer::WORD.into()),
+                Run::Link(i) => links.get(i).cloned(),
+                _ => None,
+            };
             Known { is_active: matches!(run, Run::App { window: Some(w), .. } if w == active), word, ..known }
         });
     }
@@ -1246,6 +1354,7 @@ impl App {
             menus: self.config.menus_in_search,
             ocr_when_empty: self.config.ocr_when_empty,
             sequences: self.config.sequences.iter().map(|s| s.name.clone()).collect(),
+            links: self.config.links.iter().map(|l| l.name.clone()).collect(),
         });
     }
 
@@ -1576,6 +1685,19 @@ impl App {
                 }
                 self.log("open a page of the settings");
             }
+            Effect::OpenLink(index, text) => {
+                self.end();
+                if let Some(link) = self.config.links.get(index) {
+                    apps::open_with_windows(link.with(&text));
+                }
+                self.log("open a link");
+            }
+            Effect::File(path, FileHow::CopyPath) => self.apply(Effect::Copy(path)),
+            Effect::File(path, how) => {
+                self.end();
+                apps::open_file(path, how);
+                self.log("open a file");
+            }
             Effect::Extension(index, input) => {
                 self.end();
                 self.extension(index, input);
@@ -1737,6 +1859,33 @@ impl App {
                 self.end();
                 self.places.back(target);
                 self.log("back");
+            }
+            Effect::OpenLoad => {
+                if let Some(r) = &mut self.running {
+                    r.session.mode = Mode::Load(Default::default());
+                    self.load = Some(load_host::Host::new(unsafe { GetCurrentThreadId() }));
+                }
+            }
+            Effect::GoToProgram(program) => {
+                self.end();
+                match load_host::windows_of(&program).first() {
+                    Some(&window) => self.report("window", desktop::focus(window)),
+                    None => self.message(target, "This app has no window here"),
+                }
+            }
+            Effect::CloseProgram(program) => {
+                // Each can ask to save first.
+                let why = load_host::windows_of(&program).into_iter().map(desktop::close).fold(None, |_, one| Some(one));
+                match why {
+                    Some(Ok(None)) => self.redraw(),
+                    Some(Ok(Some(why))) => self.apply(Effect::Fail(why)),
+                    Some(Err(_)) => self.apply(Effect::Fail("This app can't be closed")),
+                    None => self.apply(Effect::Fail("This app has no window here that could be closed")),
+                }
+            }
+            Effect::Timer(text) => {
+                self.end();
+                self.set_timer(target, &text);
             }
             // Nothing is shown until something was read, which takes a moment.
             Effect::OpenControls => {
@@ -2305,8 +2454,8 @@ impl App {
         let launcher = s.find() == Find::Launcher;
         // What is found is not in the window, so the list needs not be there either.
         let centered = matches!(s.find(), Find::Launcher | Find::Palette | Find::Extension);
-        // Besides the results there are what is typed, and a line of help.
-        const OTHER: usize = 2;
+        // Besides the results there are what is typed, and two lines of help.
+        const OTHER: usize = 3;
         let shown = if centered {
             (c.launch_rows as usize).min(self.overlay.rows_that_fit(target).saturating_sub(OTHER)).max(1)
         } else {
@@ -2324,13 +2473,16 @@ impl App {
                     None => Icon::None,
                     Some(Run::Window(id) | Run::Tab { window: id, .. }) => self.icon(Of::window(id), target),
                     Some(Run::Menu(_)) => self.icon(Of::window(target.0 as isize), target),
-                    Some(Run::Line(_)) => Icon::None,
-                    Some(Run::Command(_) | Run::Sequence(_) | Run::Extension(_)) => self.icon(Of::Ours, target),
+                    Some(Run::Line(_) | Run::Sum | Run::File(_)) => Icon::None,
+                    Some(Run::Command(_) | Run::Sequence(_) | Run::Extension(_) | Run::Timer | Run::Link(_)) => self.icon(Of::Ours, target),
                     Some(Run::App { index, .. }) => self.icon(Of::App(index), target),
                     Some(Run::Page(_) | Run::Power(_)) => self.icon(Of::Settings, target),
                 },
                 note: s.note(m).into(),
-                text: s.item_name(m).to_string(),
+                text: match s.run_of(m) {
+                    Some(Run::Sum) => format!("=  {}", search.answer()),
+                    _ => s.item_name(m).to_string(),
+                },
                 pick: Some(Under::Match(i)),
                 selected: i == selected,
                 ..Default::default()
@@ -2340,7 +2492,7 @@ impl App {
         let prompt = match (search.query(), matches.len()) {
             ("", 0) if own.is_some() && !extension_host::is_busy() => format!("/  {}   (nothing found)", own.unwrap_or("")),
             ("", _) if own.is_some() => format!("/  {}{}", own.unwrap_or(""), if extension_host::is_busy() { " …" } else { "" }),
-            ("", _) if launcher => "/  start an app, or find a window or action".to_string(),
+            ("", _) if launcher => "/  an app, window, file or action, or a sum such as 15% of 80".to_string(),
             ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
             ("", _) => "/  type a name, Enter to click".to_string(),
             (q, 0) => format!("/{q}   (no match)"),
@@ -2351,7 +2503,10 @@ impl App {
         rows.insert(at, Row { text: prompt, dim: search.query().is_empty(), ..Default::default() });
         let on_app = matches.get(selected).is_some_and(|&m| matches!(s.run_of(m), Some(Run::App { .. })));
         if on_app && launcher {
-            rows.push(Row { text: launcher::HELP.into(), dim: true, ..Default::default() });
+            rows.extend(launcher::HELP.map(|text| Row { text: text.into(), dim: true, ..Default::default() }));
+        }
+        if let Some(Run::File(_)) = matches.get(selected).and_then(|&m| s.run_of(m)) {
+            rows.extend(launcher::HELP_FILE.map(|text| Row { text: text.into(), dim: true, ..Default::default() }));
         }
         if let Some(Run::Line(line)) = matches.get(selected).and_then(|&m| s.run_of(m)) {
             let does = extension_host::line(line).map(|l| l.does).unwrap_or_default();
@@ -2428,6 +2583,7 @@ impl App {
     }
 
     fn draw_mode(&mut self) {
+        self.look_for_files();
         let Some(r) = &self.running else { return };
         let (s, target) = (&r.session, r.target);
         let c = &self.config;
@@ -2657,6 +2813,26 @@ impl App {
                 self.overlay.sheet(target, vec![vec![Row { text, ..Default::default() }]]).unwrap_or_default()
             }
             Mode::Dock(_) => self.overlay.line(target, dock::HELP).into_iter().collect(),
+            Mode::Load(panel) => {
+                let line = |l: &load::Line| Row { text: l.text.clone(), note: l.note.clone().into(), level: l.percent.map(|p| (p, true)), ..Default::default() };
+                let app = |(i, a): (usize, &load::App)| Row {
+                    key: (i + 1).to_string(),
+                    text: a.name.chars().take(30).collect(),
+                    note: a.needs().into(),
+                    selected: Some(&a.program) == panel.selected.as_ref(),
+                    pick: Some(Under::Key(Key::Digit(i as u8 + 1), false)),
+                    ..Default::default()
+                };
+                let mut rows: Vec<_> = panel.lines.iter().map(line).collect();
+                rows.last_mut().into_iter().for_each(|r| r.line = true);
+                rows.extend(panel.apps.iter().enumerate().map(app));
+                let help = match panel.app().filter(|_| panel.asks) {
+                    Some(a) => format!("Close {}?    Enter  yes    Esc  no", a.name.chars().take(30).collect::<String>()),
+                    None => load::HELP.into(),
+                };
+                rows.push(Row { text: help, dim: !panel.asks, ..Default::default() });
+                self.overlay.columns(target, rows).unwrap_or_default()
+            }
             Mode::Controls(panel) => {
                 let row = |c: &controls::Control| {
                     let key = controls::letter(c.what);
@@ -2857,6 +3033,8 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;
         self.controls = None;
+        self.load = None;
+        self.finder = None;
         self.opening = None;
         self.look_at_taskbar();
         if std::mem::take(&mut self.watching_mouse) {

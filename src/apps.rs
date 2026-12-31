@@ -4,7 +4,7 @@
 use crate::clipboard::Problem;
 use crate::desktop;
 use crate::launcher::PAGES;
-use crate::model::{How, MenuItem, Power, Run};
+use crate::model::{FileHow, How, MenuItem, Power, Run};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
@@ -158,6 +158,13 @@ pub fn name_of(window: HWND) -> String {
     of_window(&now(), window).map_or_else(program, |a| a.1.name.clone())
 }
 
+/// The same for a program such as "chrome", also for a part of it without a window. COM must be initialised.
+pub fn name_of_program(program: &str) -> String {
+    let window = desktop::window_list().into_iter().find(|&h| desktop::app_name(h) == program);
+    let mut letters = program.chars();
+    window.map_or_else(|| letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect()), name_of)
+}
+
 /// The app that each of these windows belongs to, once for every app: the first window is the one to go to.
 /// COM must be initialised.
 pub fn of_windows(apps: &[(usize, Arc<App>)], windows: &[HWND]) -> Vec<(usize, HWND)> {
@@ -192,6 +199,25 @@ pub fn start(index: usize, how: How) {
         (How::Folder, Some(_)) => in_background(move || show_in_folder(app.program.as_deref().unwrap_or_default())),
         _ => in_background(move || open(&format!("shell:AppsFolder\\{}", app.id), how == How::Admin)),
     }
+}
+
+/// A file or folder that was found.
+pub fn open_file(path: String, how: FileHow) {
+    in_background(move || match how {
+        FileHow::Show => show_in_folder(&path),
+        FileHow::Terminal => open_terminal(std::path::Path::new(&path)),
+        _ => open(&path, false),
+    });
+}
+
+fn open_terminal(path: &std::path::Path) -> Result<()> {
+    let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+    use std::os::windows::process::CommandExt;
+    const NEW_CONSOLE: u32 = 0x10;
+    let start = |program: &str| std::process::Command::new(program).current_dir(folder).creation_flags(NEW_CONSOLE).spawn();
+    // Windows Terminal starts in the folder that it is started in with this. Not every PC has it.
+    let terminal = std::process::Command::new("wt.exe").args(["-d", "."]).current_dir(folder).spawn();
+    terminal.or_else(|_| start("powershell.exe")).map(|_| ()).map_err(windows::core::Error::from)
 }
 
 pub fn open_page(index: usize) {

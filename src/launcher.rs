@@ -56,8 +56,11 @@ pub const POWER: &[(&str, Power)] = &[
     ("Shut down the PC", Power::ShutDown),
 ];
 
-/// The keys for an app, below the list.
-pub const HELP: &str = "Shift+Enter  new    Ctrl+Enter  folder    Ctrl+Shift+Enter  admin";
+/// The keys for an app, below the list. Two lines, or they would be cut off with a wide font.
+pub const HELP: [&str; 2] = ["Shift+Enter  new    Ctrl+Enter  folder", "Ctrl+Shift+Enter  as administrator"];
+
+/// The same for a file.
+pub const HELP_FILE: [&str; 2] = ["Ctrl+Enter  folder    Shift+Enter  copy path", "Ctrl+Shift+Enter  terminal in its folder"];
 
 /// So many of the last used come first.
 const RECENT: usize = 3;
@@ -86,9 +89,11 @@ pub fn kind(run: Run) -> &'static str {
         Run::Page(_) => "settings",
         Run::Extension(_) => "extension",
         Run::Power(_) => "Windows",
-        Run::Command(_) | Run::Sequence(_) => "wJump",
+        Run::Command(_) | Run::Sequence(_) | Run::Timer => "wJump",
+        Run::Link(_) => "link",
+        Run::Sum => "Enter  copy",
         // Those say it in their name.
-        Run::App { window: None, .. } | Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Line(_) => "",
+        Run::App { window: None, .. } | Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Line(_) | Run::File(_) => "",
     }
 }
 

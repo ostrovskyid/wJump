@@ -27,6 +27,7 @@ target\release\wjump.exe --links HWND     # addresses of links, with timing
 target\release\wjump.exe --menus HWND     # entries of closed classic menus
 target\release\wjump.exe --tabs HWND      # tabs of a browser window, with timing
 target\release\wjump.exe --apps           # apps for the launcher, with timing
+target\release\wjump.exe --files TEXT     # time a search for files, without their names
 target\release\wjump.exe --controls       # what the control panel shows, with timing
 target\release\wjump.exe --ocr HWND       # text read from a window, with timing
 target\release\wjump.exe --quit
@@ -69,6 +70,11 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/dock.rs` | the dock: what is on it, numbers of windows, places, walking along it. No Windows code |
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
 | `src/controls.rs`, `src/controls_host.rs` | the control panel: its lines and keys, and the threads that read and set them. The first has no Windows code |
+| `src/load.rs`, `src/load_host.rs` | processor and memory for the dock, and the list of the heaviest apps with its thread. The first has no Windows code |
+| `src/timer.rs` | what `timer 10 tea` means, and how the time left is shown. No Windows code |
+| `src/sums.rs` | sums and units typed in the launcher. No Windows code |
+| `src/links.rs` | links with a gap for what is typed. No Windows code |
+| `src/find_files.rs` | files for the launcher from the index of Windows, on a thread that lives as long as the list |
 | `src/dock_menu.rs` | the menu of an app or window on the dock. No Windows code |
 | `src/tray_icons.rs` | icons next to the clock: which one a name means, and its program |
 | `src/now.rs`, `src/now_host.rs` | the status on the dock: what comes first, and the thread that watches microphone, players and notifications. The first has no Windows code |
@@ -294,6 +300,14 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Control panel:** its three threads (sound, apps, devices, so none waits for a slower one) live as long as `App.controls`, so whatever ends the session ends them. Lines come in parts, the slow ones
   last, so a letter belongs to a kind of line (`letter`), never to its place. Letters alone never turn Wi-Fi or Bluetooth off: with a
   Bluetooth keyboard there would be no way back. Names of apps never go to the log. Tests must put back every level they change.
+- **Load:** the dock reads two numbers every fifth tick (`measure`), and the tick stops while it hides. Processes are looked at only while
+  the list is open. An app is chosen by its program, never by its place, and nothing changes while the list asks before closing.
+- **Timer:** what it is for is private. Its text waits until hints are gone (`ring`).
+- **Files in the launcher** come later and stay below all others (`Search::replace_last`), so they never move the chosen line. Only
+  letters and digits of what is typed get into the question to the index. Names and paths never go to the log.
+- **Links:** what is typed is encoded and can never choose the site. wJump only hands the address to Windows.
+- **Look:** the dock is one full bar, never groups or pills. `edge` and `indent` in `overlay.rs` follow the round corners. A note with
+  a tab in it is two columns. `dock_style = classic` must keep looking as before.
 - **Extensions** run any program, so `Program::start` compares the checksum of the folder with the allowed one before every start.
   Never start one in another way, and never put input into a command line. The settings allow the checksum the user saw.
   Their names, lines and input never go to the log. A list ends its program, with all that it started, through a job.

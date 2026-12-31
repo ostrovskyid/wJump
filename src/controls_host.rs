@@ -187,16 +187,10 @@ fn apps_with_sound(speakers: &IMMDevice) -> Result<Vec<(String, Vec<ISimpleAudio
         }
     }
     // The part of an app that plays often has no window, but the same program as one that has.
-    let windows: Vec<_> = desktop::window_list().into_iter().map(|h| (desktop::app_name(h), h)).collect();
-    all.retain(|a| matter.contains(&a.0) || windows.iter().any(|w| w.0 == a.0));
+    let windows: Vec<_> = desktop::window_list().into_iter().map(desktop::app_name).collect();
+    all.retain(|a| matter.contains(&a.0) || windows.contains(&a.0));
     for (name, _) in &mut all {
-        *name = match name.as_str() {
-            "" => "System sounds".into(),
-            program => match windows.iter().find(|w| w.0 == program) {
-                Some(&(_, window)) => apps::name_of(window),
-                None => program[..1].to_uppercase() + &program[1..],
-            },
-        };
+        *name = if name.is_empty() { "System sounds".into() } else { apps::name_of_program(name) };
     }
     Ok(all)
 }

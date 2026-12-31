@@ -20,6 +20,7 @@ mod dock_window;
 mod extension;
 mod extension_host;
 mod files;
+mod find_files;
 mod google;
 mod grid;
 mod help;
@@ -30,6 +31,10 @@ mod icons;
 mod input;
 mod keyboard;
 mod launcher;
+mod links;
+mod load;
+mod load_host;
+mod timer;
 mod layer;
 mod layer_hook;
 mod layouts;
@@ -59,6 +64,7 @@ mod sequence;
 mod session;
 mod settings;
 mod strategy;
+mod sums;
 mod switcher;
 mod tabs;
 mod taskbar;
@@ -171,6 +177,10 @@ fn main() -> Result<()> {
             let found = tabs::Reader::new()?.tabs(window(hwnd))?;
             println!("ms={:.1} tabs={}", start.elapsed().as_secs_f64() * 1000.0, found.len());
             found.iter().for_each(|(name, _)| println!("{name}"));
+            Ok(())
+        }
+        ["--files", text] => {
+            find_files::print(text);
             Ok(())
         }
         ["--controls"] => {

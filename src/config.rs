@@ -2,10 +2,11 @@
 //! The settings window, the config file and import/export all use this one format.
 
 use crate::commands::{Group, Keys};
-use crate::dock::{self, Button, Edge, Names, Part, Shown};
+use crate::dock::{self, Button, Edge, Names, Part, Shown, Style};
 use crate::layer;
 use crate::model::{BarPlace, ListPlace, Place};
 use crate::select::By;
+use crate::links::Link;
 use crate::sequence::Sequence;
 use std::fmt::Write;
 
@@ -36,6 +37,9 @@ pub struct Config {
     pub desktop_keys: DesktopKeys,
     pub keys: Keys,
     pub sequences: Vec<Sequence>,
+    pub links: Vec<Link>,
+    /// The launcher finds files, too.
+    pub find_files: bool,
     pub letters: String,
     pub font_size: i32,
     pub click_color: u32,
@@ -85,6 +89,7 @@ pub struct Config {
     pub dock: Shown,
     pub dock_place: Edge,
     pub dock_height: i32,
+    pub dock_style: Style,
     pub dock_names: Names,
     /// Names of pinned apps, as in the Start menu.
     pub dock_apps: Vec<String>,
@@ -122,7 +127,7 @@ pub struct AppRules {
 /// These work outside of any app.
 const NOT_PER_APP: &[&str] = &[
     "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "launch_hotkey", "launch_win", "alt_tab", "desktop_keys", "start_with_windows", "off_in", "layer", "layer_keys",
-    "hide_taskbar", "dock", "dock_place", "dock_height", "dock_names", "dock_apps", "dock_buttons", "dock_tray", "dock_left", "dock_middle", "dock_right",
+    "hide_taskbar", "dock", "dock_place", "dock_height", "dock_style", "dock_names", "dock_apps", "dock_buttons", "dock_tray", "dock_left", "dock_middle", "dock_right",
 ];
 
 /// "Chrome.exe" -> "chrome"
@@ -155,6 +160,8 @@ impl Default for Config {
             desktop_keys: DesktopKeys::Never,
             keys: Keys::default(),
             sequences: vec![],
+            links: vec![],
+            find_files: true,
             letters: "SADFJKLEWCMPGH".into(),
             font_size: 13,
             click_color: 0xFFDD57,
@@ -197,6 +204,7 @@ impl Default for Config {
             dock: Shown::Never,
             dock_place: Edge::Top,
             dock_height: 24,
+            dock_style: Style::Modern,
             dock_names: Names::App,
             dock_apps: vec![],
             dock_tray: vec![],
@@ -241,6 +249,7 @@ const PLACES: &[(&str, Place)] = &[
 const SELECT_BY: &[(&str, By)] = &[("line", By::Line), ("letters", By::Letters), ("word", By::Word)];
 const DOCK: &[(&str, Shown)] = &[("off", Shown::Never), ("on", Shown::Always), ("auto", Shown::Auto), ("leader", Shown::Leader)];
 const DOCK_PLACES: &[(&str, Edge)] = &[("top", Edge::Top), ("bottom", Edge::Bottom)];
+const DOCK_STYLE: &[(&str, Style)] = &[("modern", Style::Modern), ("classic", Style::Classic)];
 const DOCK_NAMES: &[(&str, Names)] = &[("app", Names::App), ("title", Names::Title), ("none", Names::Nothing)];
 const LIST_PLACES: &[(&str, ListPlace)] = &[("center", ListPlace::Center), ("dock", ListPlace::Dock)];
 const BAR_PLACES: &[(&str, BarPlace)] =
@@ -432,6 +441,10 @@ impl Config {
                 problems.push(format!("sequence: two of them have the key {key}"));
                 continue;
             }
+            if let Some(link) = Link::parse(value).ok().filter(|l| name == "link" && c.links.iter().any(|o| o.word == l.word)) {
+                problems.push(format!("link: two of them have the word {}", link.word));
+                continue;
+            }
             match c.set(name, value) {
                 Ok(()) => named.push(name),
                 Err(why) => problems.push(format!("{name}: {why}")),
@@ -567,6 +580,14 @@ impl Config {
                     None => self.sequences.push(new),
                 }
             }
+            "find_files" => self.find_files = parse_bool(v)?,
+            "link" => {
+                let new = Link::parse(v)?;
+                match self.links.iter_mut().find(|l| l.word == new.word) {
+                    Some(old) => *old = new,
+                    None => self.links.push(new),
+                }
+            }
             "off_in" => {
                 let names = v.split(',').filter(|n| !n.trim().is_empty());
                 self.off_in = names.map(parse_app).collect::<Result<_, _>>()?;
@@ -613,6 +634,7 @@ impl Config {
             "dock" => self.dock = parse_choice(v, DOCK)?,
             "dock_place" => self.dock_place = parse_choice(v, DOCK_PLACES)?,
             "dock_height" => self.dock_height = parse_number(v, 20, 40)?,
+            "dock_style" => self.dock_style = parse_choice(v, DOCK_STYLE)?,
             "dock_names" => self.dock_names = parse_choice(v, DOCK_NAMES)?,
             "dock_tray" => self.dock_tray = dock::parse_apps(v),
             "dock_apps" => self.dock_apps = dock::parse_apps(v),
@@ -653,7 +675,8 @@ impl std::fmt::Display for Config {
             writeln!(f, "{} = {key}", info.setting)?;
         }
         self.sequences.iter().try_for_each(|s| writeln!(f, "sequence = {s}"))?;
-        writeln!(f)?;
+        self.links.iter().try_for_each(|l| writeln!(f, "link = {l}"))?;
+        writeln!(f, "find_files = {}\n", self.find_files)?;
         writeln!(f, "letters = {}\nfont_size = {}", self.letters, self.font_size)?;
         writeln!(f, "click_color = #{:06X}\ndouble_color = #{:06X}", self.click_color, self.double_color)?;
         writeln!(f, "right_color = #{:06X}\ndrag_color = #{:06X}", self.right_color, self.drag_color)?;
@@ -678,6 +701,7 @@ impl std::fmt::Display for Config {
         writeln!(f, "hide_taskbar = {}", self.hide_taskbar)?;
         writeln!(f, "dock = {}\ndock_height = {}", choice_name(self.dock, DOCK), self.dock_height)?;
         writeln!(f, "dock_place = {}", choice_name(self.dock_place, DOCK_PLACES))?;
+        writeln!(f, "dock_style = {}", choice_name(self.dock_style, DOCK_STYLE))?;
         writeln!(f, "dock_names = {}", choice_name(self.dock_names, DOCK_NAMES))?;
         let buttons: Vec<_> = self.dock_buttons.iter().map(Button::to_string).collect();
         writeln!(f, "dock_apps = {}\ndock_buttons = {}", self.dock_apps.join(", "), buttons.join(", "))?;
@@ -725,10 +749,10 @@ mod tests {
 
     #[test]
     fn the_dock_survives_a_round_trip() {
-        let text = "dock = on\ndock_place = bottom\ndock_height = 30\ndock_names = title\ndock_apps = Edge, My mail\ndock_buttons = mute: Quiet, sequence x\ndock_tray = Mail, Cloud\ndock_left = desktops, windows\ndock_middle =\ndock_right = date, clock";
+        let text = "dock = on\ndock_place = bottom\ndock_height = 30\ndock_style = classic\ndock_names = title\ndock_apps = Edge, My mail\ndock_buttons = mute: Quiet, sequence x\ndock_tray = Mail, Cloud\ndock_left = desktops, windows\ndock_middle =\ndock_right = date, clock";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
-        assert_eq!((c.dock, c.dock_place, c.dock_height, c.dock_names), (Shown::Always, Edge::Bottom, 30, Names::Title));
+        assert_eq!((c.dock, c.dock_place, c.dock_height, c.dock_style, c.dock_names), (Shown::Always, Edge::Bottom, 30, Style::Classic, Names::Title));
         assert_eq!((c.dock_left.as_slice(), c.dock_middle.len()), (&[Part::Desktops, Part::Windows][..], 0));
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("dock = leader\ndock_left = clock");
@@ -865,6 +889,18 @@ mod tests {
         for name in text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(" =")).map(|l| l.0) {
             assert!(page.contains(&format!("'{name}'")), "{name} is missing in settings.html");
         }
+    }
+
+    #[test]
+    fn links_are_read_and_written() {
+        let text = "find_files = false\nlink = g | Google | https://a.b/?q=%s\nlink = W | Wiki | https://w.org/%s";
+        let (c, problems) = Config::parse(text);
+        assert_eq!((c.links.len(), c.find_files, problems.len()), (2, false, 0), "{problems:?}");
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        let (c, problems) = Config::parse("link = g | A | https://a.b/%s\nlink = G | B | https://b.c/%s\nlink = x | C | https://b.c/");
+        assert_eq!((c.links.len(), problems.len()), (1, 2), "{problems:?}");
+        assert!(problems.iter().all(|p| p.starts_with("link: ")), "{problems:?}");
+        assert!(include_str!("settings.html").contains("'link = '"));
     }
 
     #[test]

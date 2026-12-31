@@ -34,6 +34,9 @@ struct State {
     paused: Option<(Session, Instant)>,
 }
 
+/// When the timer is done, and what it is for. It works without the dock, too. Never logged.
+static TIMER: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
 static STATE: Mutex<State> = Mutex::new(State { code: None, microphone: None, playing: None, paused: None });
 
 fn state() -> MutexGuard<'static, State> {
@@ -48,16 +51,34 @@ pub fn set_off(on: bool) {
     OFF.store(on, Relaxed);
 }
 
+fn timer() -> MutexGuard<'static, Option<(Instant, String)>> {
+    TIMER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Returns whether there was another one.
+pub fn set_timer(new: Option<(Instant, String)>) -> bool {
+    std::mem::replace(&mut *timer(), new).is_some_and(|t| t.0 > Instant::now())
+}
+
+/// How long it still runs, zero once it is done, and what it is for.
+pub fn timer_left() -> Option<(Duration, String)> {
+    timer().as_ref().map(|t| (t.0.saturating_duration_since(Instant::now()), t.1.clone()))
+}
+
 pub fn current() -> Option<Now> {
     if !WATCHED.load(Relaxed) {
         return None;
     }
+    let ends = timer().as_ref().map(|t| t.0);
+    let now = Instant::now();
     let s = state();
     let signs = Signs {
         recording: RECORDING.load(Relaxed),
         off: OFF.load(Relaxed),
         code: s.code.as_ref().map(|c| c.1.elapsed()),
         capslock: keyboard::is_capslock_on(),
+        timer: ends.is_some_and(|e| e > now),
+        time_up: ends.filter(|e| *e <= now).map(|e| now - e),
         microphone: s.microphone.is_some(),
         playing: s.playing.is_some(),
         paused: s.paused.as_ref().map(|p| p.1.elapsed()),

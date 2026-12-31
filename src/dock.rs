@@ -19,13 +19,15 @@ pub enum Part {
     Desktops,
     /// What matters right now, one thing at most.
     Status,
+    /// Processor and memory.
+    Load,
     Language,
     Date,
     Clock,
 }
 
 pub const PARTS: &[(&str, Part)] =
-    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("extensions", Part::Extensions), ("desktops", Part::Desktops), ("status", Part::Status), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
+    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("extensions", Part::Extensions), ("desktops", Part::Desktops), ("status", Part::Status), ("load", Part::Load), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
 
 /// When the dock is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +46,15 @@ pub enum Shown {
 pub enum Edge {
     Top,
     Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    /// Quiet, with lines under what is open and rings for numbers.
+    #[default]
+    Modern,
+    /// Filled boxes, dots and text.
+    Classic,
 }
 
 /// What is written beside the icon of a window.
@@ -218,6 +229,8 @@ pub enum Go {
     Desktop(usize),
     /// What matters right now.
     Now,
+    /// The list of the heaviest apps.
+    Load,
     /// The next keyboard language.
     Language,
     /// These two open the calendar and the last notifications.

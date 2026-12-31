@@ -62,7 +62,7 @@ impl Icon {
 
     /// The room it takes, at 100%.
     fn room(&self, look: &Config) -> i32 {
-        if matches!(self, Self::None) { 0 } else { icon_size(look) + INDENT }
+        if matches!(self, Self::None) { 0 } else { icon_size(look) + indent(look) }
     }
 }
 
@@ -315,7 +315,7 @@ impl Overlay {
     pub fn finder(&self, target: HWND, rows: Vec<Row>, most: usize) -> Result<Item> {
         let (width, row) = SCENE.with_borrow(|s| (s.look.bar_width, row_height(&s.look)));
         let screen = desktop::screen_of(target)?;
-        let height = |rows: usize| scale(target, row) * rows as i32 + scale(target, 2 * EDGE);
+        let height = |rows: usize| scale(target, row) * rows as i32 + scale(target, 2 * SCENE.with_borrow(|s| edge(&s.look)));
         let w = scale(target, width).min(screen.width());
         let left = screen.center().0 - w / 2;
         let top = list_top(target, &screen, height(rows.len()), height(most.max(rows.len())));
@@ -325,7 +325,7 @@ impl Overlay {
     /// How many rows fit on the screen below each other.
     pub fn rows_that_fit(&self, target: HWND) -> usize {
         let row = SCENE.with_borrow(|s| row_height(&s.look));
-        let room = desktop::screen_of(target).map_or(0, |s| s.height()) - scale(target, 2 * EDGE);
+        let room = desktop::screen_of(target).map_or(0, |s| s.height()) - scale(target, 2 * SCENE.with_borrow(|s| edge(&s.look)));
         (room / scale(target, row).max(1)).max(1) as usize
     }
 
@@ -351,8 +351,8 @@ impl Overlay {
             let keys = rows.iter().filter(|r| !r.key.is_empty()).map(|r| text_size(dc, &wide(&r.key)).cx + gap);
             let keys = keys.max().unwrap_or(0).max(scale(target, s.look.bar_font_size * 2));
             let widths = rows.iter().map(|r| {
-                let note = if r.note.is_empty() { 0 } else { note_width(dc, r) + scale(target, 2 * INDENT) };
-                let bar = if r.level.is_some() { scale(target, BAR + 2 * INDENT) } else { 0 };
+                let note = if r.note.is_empty() { 0 } else { note_width(dc, r) + scale(target, 2 * indent(&s.look)) };
+                let bar = if r.level.is_some() { scale(target, BAR + 2 * indent(&s.look)) } else { 0 };
                 text_size(dc, &wide(&r.text)).cx + note + bar + scale(target, r.icon.room(&s.look)) + if r.key.is_empty() { 0 } else { keys }
             });
             let width = widths.max().unwrap_or(0);
@@ -360,7 +360,8 @@ impl Overlay {
             ReleaseDC(None, dc);
             (width, keys)
         });
-        self.panel(target, rows, width + scale(target, 2 * (EDGE + INDENT) + 8), keys, whole)
+        let sides = SCENE.with_borrow(|s| edge(&s.look) + indent(&s.look));
+        self.panel(target, rows, width + scale(target, 2 * sides + 8), keys, whole)
     }
 
     /// Something to choose from, in the middle of the screen. In several columns if the lines don't fit below each other.
@@ -400,14 +401,16 @@ impl Overlay {
             Item::Panel { rect, .. } => Some((rect.width(), rect.height())),
             _ => None,
         });
-        let (width, height) = sizes.fold((0, 0), |(w, h), size| (w + size.0, h.max(size.1)));
+        // Round corners that touch look wrong.
+        let gap = if SCENE.with_borrow(|s| s.look.bar_corners) > 0 { scale(target, 8) } else { 0 };
+        let (width, height) = sizes.fold((-gap, 0), |(w, h), size| (w + size.0 + gap, h.max(size.1)));
         let screen = desktop::screen_of(target)?;
         let mut left = (screen.center().0 - width / 2).max(screen.left);
         let top = list_top(target, &screen, height, height);
         for item in &mut items {
             if let Item::Panel { rect, .. } = item {
                 *rect = Rect::new(left, top, left + rect.width(), top + height);
-                left = rect.right;
+                left = rect.right + gap;
             }
         }
         Ok(items)
@@ -420,7 +423,7 @@ impl Overlay {
         let screen = desktop::screen_of(target)?;
         let most = if whole { screen.width() } else { window.width().max(scale(target, 560)) };
         let w = width.min(most).min(screen.width());
-        let h = scale(target, row) * rows.len() as i32 + scale(target, 2 * EDGE);
+        let h = scale(target, row) * rows.len() as i32 + scale(target, 2 * SCENE.with_borrow(|s| edge(&s.look)));
         let left = (window.center().0 - w / 2).min(screen.right - w).max(screen.left);
         let gap = scale(target, 40);
         let top = match place {
@@ -445,13 +448,20 @@ impl Overlay {
     }
 }
 
-/// Space between the edge of a panel and its rows, and between a row and its text.
-const EDGE: i32 = 4;
 /// How long the bar of a level is.
 const BAR: i32 = 110;
-const INDENT: i32 = 8;
 /// Space around the text of a key that is drawn as a key cap.
 const CAP: i32 = 5;
+
+/// Space between the edge of a panel and its rows. Round corners need more of it.
+fn edge(look: &Config) -> i32 {
+    if look.bar_corners >= 8 { 7 } else { 4 }
+}
+
+/// Space between a row and its text.
+fn indent(look: &Config) -> i32 {
+    if look.bar_corners >= 8 { 10 } else { 8 }
+}
 
 fn row_height(look: &Config) -> i32 {
     look.bar_font_size + look.bar_spacing
@@ -639,7 +649,7 @@ fn hit(s: &Scene, at: (i32, i32)) -> Hit {
                 return Hit { pick: Some(*pick), inside: true, rect: None };
             }
             Item::Panel { rect, rows, .. } if has(rect, at) => {
-                let row = (at.1 - rect.top - px(EDGE)).div_euclid(px(row_height(&s.look)).max(1));
+                let row = (at.1 - rect.top - px(edge(&s.look))).div_euclid(px(row_height(&s.look)).max(1));
                 let row = usize::try_from(row).ok().and_then(|i| rows.get(i).map(|r| (r, row_rect(rect, i, s))));
                 let (pick, area) = match row {
                     Some((Row { pick: Some(pick), .. }, line)) => (Some(*pick), Some(line)),
@@ -657,8 +667,8 @@ fn hit(s: &Scene, at: (i32, i32)) -> Hit {
 fn row_rect(panel: &Rect, index: usize, s: &Scene) -> Rect {
     let px = |v: i32| v * s.dpi.max(96) / 96;
     let height = px(row_height(&s.look));
-    let top = panel.top + px(EDGE) + height * index as i32;
-    Rect::new(panel.left + px(EDGE), top, panel.right - px(EDGE), top + height)
+    let top = panel.top + px(edge(&s.look)) + height * index as i32;
+    Rect::new(panel.left + px(edge(&s.look)), top, panel.right - px(edge(&s.look)), top + height)
 }
 
 /// The key that a line of help names at this place, and where it is.
@@ -673,7 +683,7 @@ fn key_at(s: &Scene, text: &str, line: &Rect, x: i32) -> Option<(Under, Rect)> {
         let old = SelectObject(dc, s.panel_font.into());
         let width = |count: usize| text_size(dc, &wide(&text.chars().take(count).collect::<String>())).cx;
         let found = keys.into_iter().find_map(|(place, key, shift)| {
-            let left = line.left + px(INDENT);
+            let left = line.left + px(indent(&s.look));
             let (from, to) = (left + width(place.start) - px(3), left + width(place.end) + px(3));
             (from..to).contains(&x).then(|| (Under::Key(key, shift), Rect::new(from.max(line.left), line.top, to.min(line.right), line.bottom)))
         });
@@ -698,14 +708,22 @@ fn list_top(target: HWND, screen: &Rect, height: i32, most: i32) -> i32 {
     })
 }
 
+/// The last column of a note that has two (with a tab between them), and the space before it.
+unsafe fn column_width(dc: HDC) -> i32 {
+    text_size(dc, &wide("   8888 MB")).cx
+}
+
 /// Next to a bar all notes are equally wide, so the bars are below each other.
 unsafe fn note_width(dc: HDC, row: &Row) -> i32 {
+    if let Some((first, _)) = row.note.split_once('\t') {
+        return text_size(dc, &wide(first)).cx + column_width(dc);
+    }
     let widest = if row.level.is_some() { "muted" } else { "" };
     text_size(dc, &wide(&row.note)).cx.max(if widest.is_empty() { 0 } else { text_size(dc, &wide(widest)).cx })
 }
 
 /// The halfway mix of two colours, used to dim letters already typed.
-fn blend(a: u32, b: u32) -> u32 {
+pub fn blend(a: u32, b: u32) -> u32 {
     ((a >> 1) & 0x7F7F7F) + ((b >> 1) & 0x7F7F7F)
 }
 
@@ -789,19 +807,19 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                     has_cap.then(|| {
                         let size = text_size(dc, &wide(&row.key));
                         let tall = (size.cy + px(2)).min(height - px(2));
-                        let (left, top) = (line.left + px(INDENT), line.top + (height - tall) / 2);
+                        let (left, top) = (line.left + px(indent(look)), line.top + (height - tall) / 2);
                         Rect::new(left, top, left + (size.cx + 2 * px(CAP)).max(tall), top + tall)
                     })
                 }).collect();
                 if let Some(under) = s.hover.filter(|h| rect.intersect(h) == Some(*h)) {
-                    canvas().fill(&local(&under), px((look.bar_corners - EDGE).max(0)), hint_of(look.bar_text_color, look.bar_color));
+                    canvas().fill(&local(&under), px((look.bar_corners - edge(look)).max(0)), hint_of(look.bar_text_color, look.bar_color));
                 }
                 for ((row, line), cap) in rows.iter().zip(&lines).zip(&caps) {
                     if row.selected {
-                        canvas().fill(line, px((look.bar_corners - EDGE).max(0)), look.bar_selected_color);
+                        canvas().fill(line, px((look.bar_corners - edge(look)).max(0)), look.bar_selected_color);
                     }
                     if row.line {
-                        let rule = Rect::new(line.left + px(INDENT), line.bottom - px(1).max(1), line.right - px(INDENT), line.bottom);
+                        let rule = Rect::new(line.left + px(indent(look)), line.bottom - px(1).max(1), line.right - px(indent(look)), line.bottom);
                         canvas().fill(&rule, 0, hint_of(look.bar_text_color, look.bar_color));
                     }
                     if let Some(cap) = cap {
@@ -812,7 +830,7 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                 for (row, line) in rows.iter().zip(&lines) {
                     if let Some((at, counts)) = row.level {
                         let below = if row.selected { look.bar_selected_color } else { look.bar_color };
-                        let right = line.right - px(3 * INDENT) - note_width(dc, row);
+                        let right = line.right - px(3 * indent(look)) - note_width(dc, row);
                         let (middle, half) = (line.center().1, px(2).max(1));
                         let whole = Rect::new(right - px(BAR), middle - half, right, middle + half);
                         canvas().fill(&whole, half, hint_of(look.bar_text_color, below));
@@ -827,8 +845,8 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                 let mut icons = vec![];
                 for ((row, line), cap) in rows.iter().zip(&lines).zip(&caps) {
                     let mut text = to_windows(line);
-                    text.left += px(INDENT);
-                    text.right -= px(INDENT);
+                    text.left += px(indent(look));
+                    text.right -= px(indent(look));
                     if !row.key.is_empty() {
                         SetTextColor(dc, color(look.outline_color));
                         let (mut place, format) = cap.map_or((text, single), |c| (to_windows(&c), single | DT_CENTER));
@@ -844,9 +862,14 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                     if !row.note.is_empty() {
                         let (mut note, below) = (wide(&row.note), if row.selected { look.bar_selected_color } else { look.bar_color });
                         let named = SetTextColor(dc, color(blend(look.bar_text_color, below)));
+                        if let Some((first, last)) = row.note.split_once('\t') {
+                            note = wide(first);
+                            DrawTextW(dc, &mut wide(last), &mut text, single | DT_RIGHT);
+                            text.right -= column_width(dc);
+                        }
                         DrawTextW(dc, &mut note, &mut text, single | DT_RIGHT);
                         SetTextColor(dc, named);
-                        text.right -= text_size(dc, &note).cx + px(2 * INDENT);
+                        text.right -= text_size(dc, &note).cx + px(2 * indent(look));
                     }
                     // Windows crashes on a text without any characters.
                     if !row.text.is_empty() {

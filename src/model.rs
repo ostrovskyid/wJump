@@ -125,6 +125,14 @@ pub enum Run {
     Power(Power),
     /// One of the user's extensions, by its number in `extension_host`.
     Extension(usize),
+    /// Starts a timer with what is typed after it.
+    Timer,
+    /// Copies the result of the sum that is typed.
+    Sum,
+    /// Opens one of the user's links with what is typed after its word.
+    Link(usize),
+    /// A file or folder, by its number in the last answer.
+    File(usize),
     /// A line that the extension printed that is running.
     Line(usize),
 }
@@ -143,6 +151,17 @@ impl Power {
     pub fn asks_first(self) -> bool {
         matches!(self, Power::SignOut | Power::Restart | Power::ShutDown)
     }
+}
+
+/// What happens to a file that was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileHow {
+    Open,
+    /// Shown in File Explorer.
+    Show,
+    CopyPath,
+    /// Its folder, or the folder itself.
+    Terminal,
 }
 
 /// How an app is started.

@@ -130,6 +130,20 @@ The letters you type for something bring it to the top next time. What you stop 
 | `Ctrl+Enter` | show it in File Explorer |
 | `Ctrl+Shift+Enter` | start it as administrator |
 
+It also finds:
+
+- **Sums and units:** `12*1.2`, `15% of 80`, `(2+3)^2`, `10 km in miles`, `20 c in f`. `Enter` copies the result. No currencies, they
+  would need the internet.
+- **Files and folders**, below everything else. They come from the search index of Windows, so only folders that Windows has in it
+  are searched. Type `downloads` for the newest ones, or `downloads pdf`. `Enter` opens it, `Ctrl+Enter` shows it in File Explorer,
+  `Shift+Enter` copies its path and `Ctrl+Shift+Enter` opens a terminal in its folder. `find_files = false` turns this off.
+- **Links with a gap**, which you add in the settings under *Shortcuts*. With the first of these, `g rust` searches for rust:
+
+```
+link = g | Google | https://www.google.com/search?q=%s
+link = w | Wikipedia | https://en.wikipedia.org/w/index.php?search=%s
+```
+
 What you use is kept in `config.launcher`, next to the settings, and never leaves your PC. Delete the file to start anew.
 
 ### Dock
@@ -179,9 +193,11 @@ after the leader key or a click acts on it. If there are several, only the first
 | It says | When | `Shift+I` |
 |---|---|---|
 | `REC` | your keys and clicks are recorded | stops it |
+| `time is up` | the timer is done | takes that away |
 | `off here` | wJump is off in this app | |
 | `code` | a notification with a login code came, up to three minutes ago. The code itself is not shown | copies it |
 | `CAPS` | CapsLock is on | turns it off |
+| `9 min` | a timer runs | stops it |
 | `mic` | an app uses the microphone | goes to that app |
 | `playing`, `paused` | music or a video plays, or you paused it like this | pauses it, goes on |
 
@@ -209,6 +225,26 @@ microphone, brightness, dark mode, Wi-Fi and Bluetooth, and how full the battery
 
 It shows only what this PC can do: other screens need DDC/CI, which some have turned off in their own menu. The sound output and
 night light open the settings of Windows, as there is no official way to change them.
+
+### Processor, memory and the heaviest apps
+
+`Shift+M` after the leader key shows how busy processor and memory are, the disk, the network, the battery and the five apps
+that need most. `1` to `5` choose one, `Enter` goes to it, and `X` closes it after asking. It closes like with the mouse, so the app can still
+ask to save.
+
+For processor and memory on the dock, add `load` to one of its parts. They turn amber from 85% of the processor or 90% of the memory. A click
+opens the list. They are read every 2.5 seconds, and not while the dock hides or the screen is locked.
+
+### Timer
+
+Type `timer 10` in the list of apps or the one on `p`: that is 10 minutes. `timer 90s`, `timer 1:30`, `timer 1h` and `timer 5 tea` work, too. When it
+is done, there is a sound and a text. The time left is in the status on the dock. `timer` alone stops it. It ends when wJump does.
+
+### The look
+
+The themes **Modern** and **Modern light** (settings, page Look) have one calm accent color, round lists and keys in small boxes. The dock
+is one full bar in every theme: a short line under each open app, a longer one in the accent color under the active app and desktop, and
+two rings for processor and memory (processor first). `dock_style = classic` brings back filled boxes, dots and text.
 
 ### Extensions
 
@@ -298,6 +334,7 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
 | `k`, hint, key | give an item a key of its own, see below |
 | `J` | the control panel: volume, brightness, dark mode, see below |
+| `M` | what needs processor and memory, see below |
 | `T` | show the hidden taskbar, or hide it again |
 | `I` | act on the status on the dock, see there |
 | `W` | go to the app that wants you, the one that is amber on the dock |

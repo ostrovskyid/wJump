@@ -3,14 +3,15 @@
 
 use crate::canvas::{Canvas, Image};
 use crate::config::Config;
-use crate::dock::{self, Edge, Go, Item, Names, Numbers, Part, Placed, Shown};
+use crate::dock::{self, Edge, Go, Item, Names, Numbers, Part, Placed, Shown, Style};
 use crate::extension::Tone;
 use crate::icons::{Icons, Of};
 use crate::model::Rect;
 use crate::now::Now;
-use crate::overlay::{color, hint_of, present, text_size, to_windows, wide};
+use crate::overlay::{blend, color, hint_of, present, text_size, to_windows, wide};
 use crate::virtual_desktop::{Desktops, Locator};
-use crate::{apps, desktop, extension_host, now_host, tray_icons};
+use crate::load_host::Meter;
+use crate::{apps, desktop, extension_host, load, now_host, timer, tray_icons};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -46,11 +47,18 @@ const SOON_MS: u32 = 60;
 /// Nobody tells about the language, the desktop and the time, so they are looked at. That takes some microseconds.
 pub const TICK_TIMER: usize = 20;
 const TICK_MS: u32 = 500;
+/// Processor and memory are looked at every so many ticks.
+const LOAD_TICKS: u32 = 5;
 /// What Windows tells a bar at the edge of the screen.
 const MSG_EDGE: u32 = WM_APP + 70;
 
 /// Sizes at 100%.
 const PAD: i32 = 7;
+const MODERN_PAD: i32 = 9;
+/// The rings for processor and memory, and the lines under what is open.
+const RING: i32 = 14;
+const LINE: i32 = 14;
+const ACTIVE_LINE: i32 = 22;
 const GAP: i32 = 5;
 /// A desktop, and the space around it that can be clicked.
 const DOT: i32 = 10;
@@ -82,6 +90,8 @@ struct Scene {
     mouse_x: i32,
     /// It has changed places, so letting go is no click.
     dragged: bool,
+    /// Processor and memory in percent.
+    load: Option<(u8, u8)>,
 }
 
 thread_local! {
@@ -132,6 +142,8 @@ fn wants_user(window: isize) -> bool {
 struct Status {
     desktops: (usize, usize),
     now: Option<Now>,
+    /// Of the timer.
+    left: String,
     language: Option<String>,
     date: String,
     time: String,
@@ -152,6 +164,8 @@ pub struct Dock {
     /// The window of each pinned app that is open.
     held: Vec<Option<isize>>,
     status: Status,
+    meter: Meter,
+    ticks: u32,
     /// None while a name is being looked for.
     names: HashMap<Id, Option<String>>,
     found: Receiver<(Id, String)>,
@@ -178,6 +192,8 @@ impl Dock {
             numbers: Numbers::default(),
             held: vec![],
             status: Status::default(),
+            meter: Meter::default(),
+            ticks: 0,
             names: HashMap::new(),
             found,
             finder,
@@ -298,9 +314,23 @@ impl Dock {
 
     /// Looks at the things that nobody tells about. Draws only if something is different.
     pub fn tick(&mut self, icons: &Icons) {
-        if CHANGED.get() || status() != self.status {
+        self.ticks = self.ticks.wrapping_add(1);
+        let measured = self.ticks.is_multiple_of(LOAD_TICKS) && self.measure();
+        if CHANGED.get() || measured || status() != self.status {
             self.refresh(icons);
         }
+    }
+
+    /// Processor and memory, if there is a place for them. Returns whether they changed.
+    fn measure(&mut self) -> bool {
+        let wanted = SCENE.with_borrow(|s| [&s.look.dock_left, &s.look.dock_middle, &s.look.dock_right].iter().any(|p| p.contains(&Part::Load)));
+        // Nobody sees them while the screen is locked.
+        if !wanted || desktop::active().is_invalid() {
+            return false;
+        }
+        let before = self.meter.now;
+        self.meter.look();
+        self.meter.now != before
     }
 
     /// Reads everything again and shows it.
@@ -322,6 +352,9 @@ impl Dock {
         for (id, name) in self.found.try_iter() {
             self.names.insert(id, Some(name));
         }
+        if self.meter.now.is_none() {
+            self.measure();
+        }
         self.status = status();
         let items = self.items();
         let new = SCENE.with_borrow(|s| {
@@ -342,7 +375,7 @@ impl Dock {
             };
             placed.into_iter().map(|p| { let image = icon(&p.item); (p, image) }).collect::<Vec<_>>()
         });
-        SCENE.with_borrow_mut(|s| s.items = new);
+        SCENE.with_borrow_mut(|s| (s.items, s.load) = (new, self.meter.now));
         let shown = self.is_shown();
         // While it hides, all is read only so that names and icons are there when it is wanted.
         if !(hides && hid && shown && !moved) {
@@ -429,7 +462,8 @@ impl Dock {
             Part::Desktops => (0..self.status.desktops.0)
                 .map(|d| Item { go: Go::Desktop(d), number: None, keys: String::new(), text: String::new(), active: d == self.status.desktops.1 })
                 .collect(),
-            Part::Status => self.status.now.map_or(vec![], |n| one(Go::Now, n.text())),
+            Part::Status => self.status.now.map_or(vec![], |n| one(Go::Now, if n == Now::Timer { &self.status.left } else { n.text() })),
+            Part::Load => self.meter.now.map_or(vec![], |(cpu, mem)| one(Go::Load, &load::on_dock(cpu, mem))),
             Part::Language => self.status.language.as_deref().map_or(vec![], |l| one(Go::Language, l)),
             Part::Date => one(Go::Date, &self.status.date),
             Part::Clock => one(Go::Clock, &self.status.time),
@@ -608,10 +642,23 @@ impl Scene {
         self.px(16).min(self.area.height() - self.px(4))
     }
 
+    fn is_modern(&self) -> bool {
+        self.look.dock_style == Style::Modern
+    }
+
+    fn pad(&self) -> i32 {
+        self.px(if self.is_modern() { MODERN_PAD } else { PAD })
+    }
+
+    fn ring_size(&self) -> i32 {
+        self.px(RING).min(self.area.height() - self.px(6))
+    }
+
     fn width_of(&self, dc: HDC, item: &Item) -> i32 {
         let text = if item.text.is_empty() { 0 } else { text_size(dc, &wide(&item.text)).cx };
         match item.go {
             Go::Desktop(_) => self.px(DOT_SPACE),
+            Go::Load if self.is_modern() => 2 * self.ring_size() + self.px(GAP) + 2 * self.pad(),
             go if has_icon(go, &item.text) => {
                 let most = self.px(if self.look.dock_names == Names::Title { TITLE_WIDTH } else { APP_WIDTH });
                 let number = item.number.map(|n| text_size(dc, &wide(&n.to_string())).cx);
@@ -619,14 +666,14 @@ impl Scene {
                 let text = (text > 0).then(|| text.min(most));
                 let parts = [number, icon, text];
                 let gaps = parts.iter().flatten().count().max(1) as i32 - 1;
-                parts.iter().flatten().sum::<i32>() + gaps * self.px(GAP) + 2 * self.px(PAD)
+                parts.iter().flatten().sum::<i32>() + gaps * self.px(GAP) + 2 * self.pad()
             }
             Go::Button(_) | Go::AllIcons => {
                 let keys = if item.keys.is_empty() { 0 } else { text_size(dc, &wide(&item.keys)).cx };
                 let gap = if text > 0 && keys > 0 { self.px(GAP) } else { 0 };
-                keys + gap + text.min(self.px(APP_WIDTH)) + 2 * self.px(PAD)
+                keys + gap + text.min(self.px(APP_WIDTH)) + 2 * self.pad()
             }
-            _ => text + 2 * self.px(PAD),
+            _ => text + 2 * self.pad(),
         }
     }
 
@@ -668,12 +715,44 @@ impl Scene {
             _ => false,
         };
         let amber = tone(Tone::Warning, look);
+        let (modern, quiet) = (self.is_modern(), blend(look.bar_text_color, look.bar_color));
         canvas().fill(&whole, 0, look.bar_color);
+        if modern {
+            let y = if look.dock_place == Edge::Top { height - px(1) } else { 0 };
+            canvas().fill(&Rect::new(0, y, width, y + px(1)), 0, hint_of(look.bar_text_color, look.bar_color));
+        }
         for (p, _) in &self.items {
             let (go, r) = (p.item.go, Rect::new(p.left + px(1), px(2), p.left + p.width - px(1), height - px(2)));
             let corners = px(look.bar_corners.min(6));
-            let is_dot = matches!(go, Go::Desktop(_));
-            if p.item.active && !is_dot {
+            let is_dot = !modern && matches!(go, Go::Desktop(_));
+            if modern {
+                if wants(go) && !p.item.active {
+                    canvas().fill(&r, corners, hint_of(amber, look.bar_color));
+                } else if self.hover == Some(go) {
+                    canvas().fill(&r, corners, hint_of(look.bar_text_color, look.bar_color));
+                }
+                let line = match go {
+                    _ if p.item.active => Some((ACTIVE_LINE, look.outline_color)),
+                    go if wants(go) => Some((ACTIVE_LINE, amber)),
+                    Go::Window(_) => Some((LINE, quiet)),
+                    _ => None,
+                };
+                if let Some((long, rgb)) = line {
+                    let long = px(long).min(p.width - px(4));
+                    let left = p.left + (p.width - long) / 2;
+                    canvas().fill(&Rect::new(left, height - px(2), left + long, height), px(1), rgb);
+                }
+                if let (Go::Load, Some((cpu, mem))) = (go, self.load) {
+                    let (size, track) = (self.ring_size(), hint_of(look.bar_text_color, look.bar_color));
+                    let first = p.left + self.pad();
+                    // Each has a colour of its own, so it can be seen which one is high.
+                    for (left, percent, tone_of) in [(first, cpu, load::tone(cpu, 0)), (first + size + px(GAP), mem, load::tone(0, mem))] {
+                        let top = (height - size) / 2;
+                        let rgb = if tone_of == Tone::Usual { look.outline_color } else { amber };
+                        canvas().ring(&Rect::new(left, top, left + size, top + size), px(2), percent, rgb, track);
+                    }
+                }
+            } else if p.item.active && !is_dot {
                 canvas().fill(&r, corners, look.bar_selected_color);
             } else if wants(go) && !is_dot {
                 // All of it, as numbers are yellow in some themes.
@@ -696,9 +775,18 @@ impl Scene {
         SetBkMode(dc, TRANSPARENT);
         let mut icons = vec![];
         for (p, image) in &self.items {
-            let mut left = p.left + px(PAD);
+            if modern && p.item.go == Go::Load {
+                continue; // it has rings
+            }
+            if let (true, Go::Desktop(d)) = (modern, p.item.go) {
+                let mut place = RECT { left: p.left, top: 0, right: p.left + p.width, bottom: height };
+                SetTextColor(dc, color(if p.item.active { look.bar_text_color } else if wants(p.item.go) { amber } else { quiet }));
+                DrawTextW(dc, &mut wide(&(d + 1).to_string()), &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+                continue;
+            }
+            let mut left = p.left + self.pad();
             let write = |text: &str, from: i32, rgb: u32| {
-                let mut place = RECT { left: from, top: 0, right: p.left + p.width - px(PAD), bottom: height };
+                let mut place = RECT { left: from, top: 0, right: p.left + p.width - self.pad(), bottom: height };
                 SetTextColor(dc, color(rgb));
                 // Windows crashes on a text without any characters.
                 if !text.is_empty() {
@@ -708,7 +796,7 @@ impl Scene {
             let keys = p.item.number.map_or(p.item.keys.clone(), |n| n.to_string());
             if !keys.is_empty() {
                 let text = keys;
-                write(&text, left, if wants(p.item.go) && !p.item.active { look.bar_color } else { look.outline_color });
+                write(&text, left, if modern { if wants(p.item.go) { amber } else { quiet } } else if wants(p.item.go) && !p.item.active { look.bar_color } else { look.outline_color });
                 left += text_size(dc, &wide(&text)).cx + px(GAP);
             }
             if has_icon(p.item.go, &p.item.text) {
@@ -721,8 +809,10 @@ impl Scene {
             }
             let color = match p.item.go {
                 Go::Now => tone(now_host::current().map_or(Tone::Usual, Now::tone), look),
+                Go::Load => tone(self.load.map_or(Tone::Usual, |(cpu, mem)| load::tone(cpu, mem)), look),
                 Go::Extension(i) => tone(extension_host::tone(i), look),
-                go if wants(go) && !p.item.active => look.bar_color,
+                Go::App(_) | Go::More | Go::Language | Go::Date if modern => quiet,
+                go if !modern && wants(go) && !p.item.active => look.bar_color,
                 _ => look.bar_text_color,
             };
             write(&p.item.text, left, color);
@@ -765,7 +855,9 @@ fn is_covered() -> bool {
 
 fn status() -> Status {
     let desktops = Desktops::read();
-    Status { desktops: (desktops.count(), desktops.current), now: now_host::current(), language: language(), date: date(), time: time() }
+    let now = now_host::current();
+    let left = now_host::timer_left().filter(|_| now == Some(Now::Timer)).map_or(String::new(), |t| timer::left(t.0));
+    Status { desktops: (desktops.count(), desktops.current), now, left, language: language(), date: date(), time: time() }
 }
 
 /// The language that is typed in the active window, as "EN". None if there is only one.

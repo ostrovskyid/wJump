@@ -50,14 +50,7 @@ fn search(text: Option<String>, otherwise: Problem) {
 fn address(text: &str) -> Option<String> {
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let query: String = words.chars().take(LONGEST).collect();
-    let mut out = String::from("https://www.google.com/search?q=");
-    for b in query.bytes() {
-        match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    (!query.is_empty()).then_some(out)
+    (!query.is_empty()).then(|| format!("https://www.google.com/search?q={}", crate::links::encoded(&query)))
 }
 
 #[cfg(test)]

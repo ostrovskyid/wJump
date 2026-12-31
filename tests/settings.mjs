@@ -175,6 +175,14 @@ try {
   check('and is not saved', await until(async () => (await status()).includes('same key')) && readFileSync(config, 'utf8') === text, await status());
   await js(`document.getElementById('key_input').closest('.row').querySelector('.undo').click()`);
   check('one setting goes back to its default', await js(`document.getElementById('key_input').value`) === 'i' && await js(`document.getElementById('key_hints').value`) === 'z');
+  const setLinks = lines => js(`(() => { const e = document.getElementById('links'); e.value = ${JSON.stringify(lines)}; e.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('save').click(); })()`);
+  await setLinks('g | Google | https://a.b/');
+  check('a link without a gap is explained', await until(async () => (await status()).startsWith('Links with a gap: ') && (await status()).includes('%s')), await status());
+  await setLinks('g | Google | https://a.b/?q=%s\n\nw | Wiki | https://w.org/%s');
+  check('links are saved', await until(() => /^link = g \| Google \| https:\/\/a\.b\/\?q=%s\r?\nlink = w \| Wiki/m.test(readFileSync(config, 'utf8'))), readFileSync(config, 'utf8').match(/^link.*/m)?.[0]);
+  await setLinks('');
+  check('and removed again', await until(async () => !/^link =/m.test(readFileSync(config, 'utf8')) && await js(`document.getElementById('save').disabled`)));
+  await js(`go(pages.find(p => p.dataset.title === 'Leader keys'))`); // the wrong link led to its page
   await js(`document.getElementById('add').click()`);
   await press('KeyZ', 'я', 90, 0);
   check('a sequence with the key of a command is shown at once', await js(`document.querySelectorAll('.clash').length`) === 2);

@@ -806,6 +806,22 @@ try {
             # The letters themselves depend on the keyboard layout.
             Check 'what was started is remembered' (WaitFor { (Lines "$dir\config.launcher") -match '^typed\t\d+\t\w{6}\t.*charmap' } 1500)
         } finally { Maps | Stop-Process; $hwnd = $first; [void](WaitFor { (Maps).Count -eq 0 } 2000); FocusTarget }
+        if (-not $canCopy) { 'SKIP  sums and files: the clipboard has something that could not be put back' } else {
+            Set-Clipboard 'before'; Launch '10 km in m'
+            Check 'the result of a sum is copied' (WaitFor { (Get-Clipboard -Raw) -eq '10000 m' } 1500)
+        }
+        # A file of our own, which writes another one when it is opened.
+        $file = Join-Path (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path 'wjumpe2e file.cmd'
+        if (Test-Path $file) { 'SKIP  files: there is one with this name already' } else {
+            try {
+                Set-Content $file "@echo opened> `"$dir\opened.txt`""
+                FocusTarget; Guard; $n = ShownCount
+                Down $CTRL; Down $SHIFT; Tap $SPACE; Up $SHIFT; Up $CTRL; WaitShown $n
+                TypeText 'downloads wjumpe2e'; [void](WaitFor { (Lines $log) -match '^files=[1-9]' } 3000); Start-Sleep -Milliseconds 300
+                Tap $ENTER
+                Check 'the launcher finds a new download and opens it' (WaitFor { Test-Path "$dir\opened.txt" } 3000)
+            } finally { Remove-Item -LiteralPath $file -ErrorAction Ignore; Start-Sleep -Milliseconds 300; FocusTarget }
+        }
     }
     #endregion
     #region dock
@@ -837,10 +853,12 @@ try {
     [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
     Check 'a click on a window there goes to it' (WaitFor { (Active) -eq $first } 1500)
     # The other window wants the user, as with a new message.
-    function Ambers { # in one line of pixels, below the top of the items
-        $line = [Drawing.Bitmap]::new($r[2] - $r[0], 1); $g = [Drawing.Graphics]::FromImage($line)
-        $g.CopyFromScreen($r[0], $r[1] + 5 * $dpi / 96, 0, 0, $line.Size); $g.Dispose()
-        @(0..($line.Width - 1) | Where-Object { ($line.GetPixel($_, 0).ToArgb() -band 0xFFFFFF) -eq 0xF2C55C }).Count; $line.Dispose()
+    function Ambers { # in the whole strip, as each look has the sign somewhere else
+        $all = [Drawing.Bitmap]::new($r[2] - $r[0], $r[3] - $r[1]); $g = [Drawing.Graphics]::FromImage($all)
+        $g.CopyFromScreen($r[0], $r[1], 0, 0, $all.Size); $g.Dispose()
+        $bits = $all.LockBits([Drawing.Rectangle]::new(0, 0, $all.Width, $all.Height), 'ReadOnly', 'Format32bppRgb')
+        $pixels = [int[]]::new($all.Width * $all.Height); [Runtime.InteropServices.Marshal]::Copy($bits.Scan0, $pixels, 0, $pixels.Length)
+        $all.UnlockBits($bits); $all.Dispose(); $amber = [BitConverter]::ToInt32([byte[]](0x5C, 0xC5, 0xF2, 0xFF), 0); @($pixels -eq $amber).Count
     }
     function Flash($h) { $i = [int[]]::new(8); $i[0] = 32; [BitConverter]::GetBytes([long]$h).CopyTo(($b = [byte[]]::new(8)), 0); $i[2] = [BitConverter]::ToInt32($b, 0); $i[3] = [BitConverter]::ToInt32($b, 4); $i[4] = 2; $i[5] = 3; [void][W.U]::FlashWindowEx($i) }
     $hwnd = $first; FocusTarget; Start-Sleep -Milliseconds 300; $quiet = Ambers
@@ -967,6 +985,18 @@ try {
         Check 'what plays is paused, and goes on' ($paused -and (Acts 'Paused') -and (WaitFor { @(Lines "$dir\player.txt")[-1] -eq 'Playing' } 2000))
     }
     if (-not $player.HasExited) { $player.Kill() }
+    #endregion
+    #region timer
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ndock = on`ndock_right = status, load, clock"
+    LeaderPalette 'timer 2s'
+    Check 'a timer that was typed in the palette starts' (WaitFor { (Lines $log) -contains 'timer' } 1500)
+    Check 'and tells when it is done' (WaitFor { (Lines $log) -contains 'time is up' } 4000)
+    Leader 'I'; Start-Sleep -Milliseconds 300; LeaderPalette 'timer 5'; Start-Sleep -Milliseconds 300; LeaderPalette 'timer'
+    Check 'timer alone stops it' (WaitFor { (Lines $log) -contains 'timer stopped' } 1500)
+    Start-Sleep -Milliseconds 1700
+    Leader 'M'; Start-Sleep -Milliseconds 800
+    Check 'leader, M shows what needs processor and memory' (OverlayVisible)
+    Tap $ESC; Check 'and Esc closes it' (WaitFor { -not (OverlayVisible) } 1000)
     #endregion
     #region controls
     # Only the volume, by one percent and back, and only if it is on: a change ends mute.

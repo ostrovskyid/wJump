@@ -145,6 +145,21 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// A thin ring, of which `percent` have the colour, clockwise from the top. The rest is `track`.
+    pub fn ring(&mut self, r: &Rect, width: i32, percent: u8, rgb: u32, track: u32) {
+        let (radius, half) = (r.width().min(r.height()) as f32 / 2.0, width as f32 / 2.0);
+        let (cx, cy) = (r.left as f32 + r.width() as f32 / 2.0, r.top as f32 + r.height() as f32 / 2.0);
+        let end = percent.min(100) as f32 / 100.0;
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let cover = half + 0.5 - (dx.hypot(dy) - radius + half).abs();
+                let turn = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.0);
+                self.mix(x, y, if turn < end { rgb } else { track }, cover);
+            }
+        }
+    }
+
     /// A soft shadow around a box, a little lower than the box. It reaches `shadow_reach(blur)` pixels out.
     pub fn shadow(&mut self, r: &Rect, corners: i32, blur: i32) {
         const DARKEST: f32 = 0.5;
@@ -233,6 +248,17 @@ mod tests {
         let at = drawn(|c| c.card(&r, 0, 0x112233, 0x445566, 1));
         assert_eq!((at(5, 6), at(14, 15), at(6, 7)), (0xFF445566, 0xFF445566, 0xFF112233));
         assert_eq!((at(4, 6), at(15, 15), at(5, 16)), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_ring_fills_clockwise_from_the_top() {
+        let r = Rect::new(10, 10, 30, 30);
+        let ring = |percent| drawn(move |c| c.ring(&r, 4, percent, 0xFFFFFF, 0x102030));
+        let sides = |at: &dyn Fn(i32, i32) -> u32| [(21, 12), (27, 20), (20, 27), (12, 20)].map(|(x, y)| at(x, y) == 0xFFFFFFFF);
+        assert_eq!(sides(&ring(0)), [false; 4]);
+        assert_eq!(sides(&ring(40)), [true, true, false, false]);
+        assert_eq!(sides(&ring(100)), [true; 4]);
+        assert_eq!((ring(50)(20, 20), ring(50)(10, 10)), (0, 0), "nothing in the middle or in the corners");
     }
 
     #[test]

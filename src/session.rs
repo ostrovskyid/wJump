@@ -9,12 +9,13 @@ use crate::habits::Known;
 use crate::dock::{self, Go};
 use crate::controls::{self, Panel, Value, What};
 use crate::dock_menu::{self, Menu};
+use crate::load;
 use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Mods, Press};
 use crate::launcher;
 use crate::layouts::Layout;
-use crate::model::{Action, Element, Find, Found, How, MenuItem, Power, Rect, Run, LINK};
+use crate::model::{Action, Element, FileHow, Find, Found, How, MenuItem, Power, Rect, Run, LINK};
 use crate::mouse;
 use crate::pointer::Under;
 use crate::repeat::Done;
@@ -60,6 +61,8 @@ pub enum Mode {
     Dock(Go),
     /// The menu of something on the dock.
     DockMenu(Menu),
+    /// What needs processor and memory.
+    Load(load::Panel),
     /// The control panel.
     Controls(Panel),
     /// Making sure that the user wants this.
@@ -138,6 +141,13 @@ pub enum Effect {
     /// Shows the hidden taskbar, or hides it again.
     ToggleTaskbar,
     OpenControls,
+    OpenLoad,
+    /// To a window of this program.
+    GoToProgram(String),
+    /// Asks all its windows to close.
+    CloseProgram(String),
+    /// Starts a timer as it was typed, or stops the one that runs.
+    Timer(String),
     SetControl(What, Value),
     /// Opens this page of the settings of Windows.
     WindowsPage(&'static str),
@@ -169,6 +179,9 @@ pub enum Effect {
     Launch(usize, How),
     /// Open this page of Windows' settings.
     OpenPage(usize),
+    /// One of the user's links, with what was typed for it.
+    OpenLink(usize, String),
+    File(String, FileHow),
     Power(Power),
     /// Close everything and do what this item of the dock is for.
     Dock(Go),
@@ -187,7 +200,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Extension(..) | Line(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | WindowsPage(_) | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | WindowsPage(_) | GoToProgram(_) | Timer(_) | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | OpenLink(..) | File(..) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
         )
     }
 }
@@ -202,6 +215,8 @@ pub struct Session {
     window: Rect,
     pub elements: Vec<Element>,
     pub menu: Vec<MenuItem>,
+    /// Paths of the files that were found.
+    files: Vec<String>,
     pub mode: Mode,
     /// The row chosen with arrows in the list after the leader key, or in a list of letters.
     pub row: Option<usize>,
@@ -271,6 +286,7 @@ impl Session {
             window,
             elements: vec![],
             menu: vec![],
+            files: vec![],
             mode: Mode::Scanning(vec![]),
             row: None,
             desktops: 0,
@@ -389,6 +405,7 @@ impl Session {
             Command::Scene if self.scenes.is_empty() => Effect::Fail("No window layout is saved yet"),
             Command::Scene => self.show_mode(Mode::Letter { of: Slot::Scene, set: false }),
             Command::Back => Effect::GoBack,
+            Command::Load => Effect::OpenLoad,
             Command::Controls => Effect::OpenControls,
             Command::Taskbar => Effect::ToggleTaskbar,
             Command::Now => Effect::ActOnNow,
@@ -568,6 +585,19 @@ impl Session {
         }
     }
 
+    /// Files that were found for what is typed: how each is searched for, how it is shown, and its path.
+    pub fn set_files(&mut self, files: Vec<(String, String, String)>) -> Option<Effect> {
+        let (Mode::Search(search), Find::Launcher) = (&mut self.mode, self.find) else { return None };
+        if files.is_empty() && self.files.is_empty() {
+            return None;
+        }
+        search.replace_last(files.iter().map(|f| f.0.clone()));
+        self.menu.retain(|m| !matches!(m.run, Run::File(_)));
+        self.menu.extend(files.iter().enumerate().map(|(i, f)| MenuItem { path: f.1.clone(), run: Run::File(i) }));
+        self.files = files.into_iter().map(|f| f.2).collect();
+        Some(Effect::Redraw)
+    }
+
     /// Takes a scan result, then replays the keys typed while waiting for it.
     pub fn scanned(
         &mut self,
@@ -651,7 +681,8 @@ impl Session {
                     self.reasons = order.into_iter().map(|(_, why)| why).collect();
                 }
                 let search = Search::new(self.menu.iter().map(|m| m.path.clone()), Action::Click);
-                let search = search.with_layouts(self.layouts.clone()).with_habits(known);
+                let sum = self.menu.iter().position(|m| m.run == Run::Sum);
+                let search = search.with_layouts(self.layouts.clone()).with_habits(known).with_sum(sum);
                 self.show_mode(Mode::Search(search.list_all()))
             }
             Find::Links if self.elements.is_empty() => Effect::Fail("No link here"),
@@ -1055,6 +1086,13 @@ impl Session {
                 dock::Outcome::Menu(go) => Some(Effect::DockMenu(go)),
                 dock::Outcome::Move { right } => Some(Effect::MoveOnDock { go: selected, right }),
             },
+            Mode::Load(panel) => match panel.key(press) {
+                load::Outcome::Ignore => None,
+                load::Outcome::Redraw => Some(Effect::Redraw),
+                load::Outcome::Cancel => Some(Effect::End),
+                load::Outcome::Go(program) => Some(Effect::GoToProgram(program)),
+                load::Outcome::Close(program) => Some(Effect::CloseProgram(program)),
+            },
             Mode::Controls(panel) => match panel.key(press) {
                 controls::Outcome::Ignore => None,
                 controls::Outcome::Redraw => Some(Effect::Redraw),
@@ -1143,6 +1181,18 @@ impl Session {
             }
             match run {
                 Run::Extension(number) => return Some(Effect::Extension(number, search.typed_for(index).into())),
+                Run::Sum => return Some(Effect::Copy(search.answer().into())),
+                Run::Link(number) => return Some(Effect::OpenLink(number, search.typed_for(index).into())),
+                Run::File(number) => {
+                    let how = match (press.mods.ctrl, press.mods.shift) {
+                        (false, false) => FileHow::Open,
+                        (true, false) => FileHow::Show,
+                        (false, true) => FileHow::CopyPath,
+                        (true, true) => FileHow::Terminal,
+                    };
+                    return Some(Effect::File(self.files.get(number)?.clone(), how));
+                }
+                Run::Timer => return Some(Effect::Timer(search.typed_for(index).into())),
                 Run::Line(number) => return Some(Effect::Line(number, press.mods.shift)),
                 _ => {}
             }
@@ -1210,6 +1260,10 @@ impl Session {
             Run::Page(index) => Effect::OpenPage(index),
             Run::Extension(index) => Effect::Extension(index, String::new()),
             Run::Line(index) => Effect::Line(index, false),
+            Run::Timer => Effect::Timer(String::new()),
+            Run::Link(index) => Effect::OpenLink(index, String::new()),
+            // Those are only there in a search, see `choose_item`.
+            Run::Sum | Run::File(_) => return None,
             Run::Power(power) if power.asks_first() => self.show_mode(Mode::Ask(power)),
             Run::Power(power) => Effect::Power(power),
         })
@@ -1575,7 +1629,7 @@ mod tests {
         assert!(matches!(s.mode, Mode::Help(_)));
         // Right goes into a list, Left comes back.
         let mut s = new();
-        keys(&mut s, "↑↑↑↑↑↑→");
+        keys(&mut s, "↑↑↑↑↑↑↑→");
         assert!(matches!(s.mode, Mode::Leader(Group::Desktops)) && s.row.is_none());
         keys(&mut s, "←");
         assert!(matches!(s.mode, Mode::Leader(Group::Main)));
@@ -1780,6 +1834,7 @@ mod tests {
         assert_eq!(after_leader("'c").1, [Redraw, GoToMark('C')]);
         assert_eq!(after_leader("o").1, [GoBack]);
         assert_eq!(after_leader("I").1, [ActOnNow]);
+        assert_eq!(after_leader("M").1, [OpenLoad]);
         assert_eq!(after_leader("J").1, [OpenControls]);
         assert_eq!(after_leader("T").1, [ToggleTaskbar]);
         assert_eq!(after_leader("W").1, [GoToWaiting]);
@@ -1820,6 +1875,33 @@ mod tests {
         assert_eq!(keys(&mut new(), "wwb").last(), Some(&PutScene('B')));
         assert_eq!(keys(&mut new(), "ww↓↓\n").last(), Some(&PutScene('B')));
         assert_eq!(keys(&mut new(), "'↓\n").last(), Some(&GoToMark('M')));
+    }
+
+    #[test]
+    fn the_launcher_has_files_links_and_sums() {
+        let open = || {
+            let mut s = Session::leader(Rect::new(0, 0, 1000, 600), Keys::default(), vec![]);
+            assert_eq!(keys(&mut s, "A"), [Scan(Find::Launcher)]);
+            s.wait_for(1);
+            s.habits = Rc::new(|run| Known { word: (run == Run::Link(0)).then(|| "g".into()), ..Default::default() });
+            let item = |path: &str, run| MenuItem { path: path.into(), run };
+            let menu = vec![item("Notes", Run::Page(4)), item("", Run::Sum), item("Google", Run::Link(0))];
+            s.scanned(1, Find::Launcher, Some(Found { elements: vec![], menu }), &mut labels, STEP);
+            s
+        };
+        assert_eq!(keys(&mut open(), "6*7\n").last(), Some(&Copy("42".into())));
+        assert_eq!(keys(&mut open(), "g Rust Book\n").last(), Some(&OpenLink(0, "Rust Book".into())));
+        let file = |n: &str| (n.to_string(), format!("{n}   in Work"), format!("C:\\Work\\{n}"));
+        let mut s = open();
+        keys(&mut s, "note");
+        assert_eq!(s.set_files(vec![file("note a"), file("note b")]), Some(Redraw));
+        assert_eq!(s.set_files(vec![file("note b")]), Some(Redraw));
+        assert_eq!(keys(&mut s, "↓\n").last(), Some(&File("C:\\Work\\note b".into(), FileHow::Open)));
+        let mut s = open();
+        keys(&mut s, "note");
+        s.set_files(vec![file("note b")]);
+        assert_eq!(keys(&mut s, "\n").last(), Some(&OpenPage(4)), "files never take the first place");
+        assert_eq!(open().set_files(vec![]), None);
     }
 
     #[test]

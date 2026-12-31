@@ -220,6 +220,8 @@ const DOCK: Fixed = &[
     ("sort_right", "Move this window to the right", "shift+l shift+right"),
     ("sort_left", "Move this window to the left", "shift+h shift+left"),
 ];
+/// What needs processor and memory.
+const LOAD: Fixed = &[("choose", "Choose the second app", "2"), ("go", "Go to it", "enter"), ("close", "Close it", "x then enter")];
 /// The control panel.
 const CONTROLS: Fixed = &[
     ("less", "Turn it down", "h left"),
@@ -288,6 +290,7 @@ pub fn cards(c: &Config) -> Vec<Card> {
     let modes = [
         ("Dock", "dock", if has_dock { DOCK } else { &[] }),
         ("Control panel", "controls", CONTROLS),
+        ("What needs processor and memory", "load", LOAD),
         ("While hints show", "hints", if c.type_names { HINTS_BY_NAME } else { HINTS }),
         ("List of windows", "list", SWITCHER),
         ("Choosing text", "text", TEXT),

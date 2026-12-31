@@ -4,6 +4,7 @@ use crate::habits::Known;
 use crate::input::{Key, Press};
 use crate::layouts::{self, Layout};
 use crate::model::Action;
+use crate::sums;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -29,6 +30,11 @@ pub struct Search {
     layouts: Rc<[Layout]>,
     /// What the user did before with each item. May be shorter than `names`.
     known: Vec<Known>,
+    /// Always below all others: files, which are found later.
+    last: HashSet<usize>,
+    /// The item that is there when a sum is typed, and the result.
+    sum: Option<usize>,
+    answer: String,
 }
 
 /// How well a name matches. Lower is better: first the kind of match, then how scattered it is.
@@ -136,7 +142,15 @@ fn scattered(name: &[char], word: &str) -> Option<u32> {
 impl Search {
     pub fn new(names: impl Iterator<Item = String>, action: Action) -> Self {
         let names = names.map(|n| n.to_lowercase()).collect();
-        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action, list_all: false, layouts: Rc::new([]), known: vec![] }
+        Self { names, query: String::new(), matches: Vec::new(), selected: 0, action, list_all: false, layouts: Rc::new([]), known: vec![], last: HashSet::new(), sum: None, answer: String::new() }
+    }
+    pub fn with_sum(mut self, item: Option<usize>) -> Self {
+        self.sum = item;
+        self
+    }
+    /// The result of the sum that is typed.
+    pub fn answer(&self) -> &str {
+        &self.answer
     }
     pub fn with_layouts(mut self, layouts: Rc<[Layout]>) -> Self {
         self.layouts = layouts;
@@ -173,13 +187,26 @@ impl Search {
         self.selected
     }
 
+    /// Takes away the items that were added this way before, and adds these. What the user has chosen stays chosen.
+    pub fn replace_last(&mut self, names: impl Iterator<Item = String>) {
+        let chosen = self.matches.get(self.selected).filter(|_| self.selected > 0).map(|&c| self.names[c].clone());
+        let old = std::mem::take(&mut self.last);
+        let mut index = 0..;
+        self.names.retain(|_| index.next().is_some_and(|i| !old.contains(&i)));
+        let from = self.names.len();
+        self.names.extend(names.map(|n| n.to_lowercase()));
+        self.last = (from..self.names.len()).collect();
+        self.refresh();
+        self.selected = chosen.and_then(|c| self.matches.iter().position(|&m| self.names[m] == c)).unwrap_or(0);
+    }
     fn refresh(&mut self) {
         self.selected = 0;
+        self.answer.clear();
         let query = self.query.trim();
         self.matches.clear();
         if query.is_empty() {
             if self.list_all {
-                self.matches.extend(0..self.names.len());
+                self.matches.extend((0..self.names.len()).filter(|&i| Some(i) != self.sum));
             }
             return;
         }
@@ -188,23 +215,23 @@ impl Search {
             let query = query.to_lowercase();
             let names = self.names.iter().enumerate();
             let ranked = names.filter_map(|(i, n)| {
-                rank(n, &query).map(|(kind, cost)| (kind >= SCATTERED, reading, kind, Reverse(self.score(i)), cost, n.chars().count(), i))
+                rank(n, &query).map(|(kind, cost)| (self.last.contains(&i), kind >= SCATTERED, reading, kind, Reverse(self.score(i)), cost, n.chars().count(), i))
             });
             ranked.collect::<Vec<_>>()
         };
         let mut ranked = find(query, 0, rank);
         let others = layouts::readings(query, &self.layouts);
         // Another layout only counts if the text means nothing as it is.
-        if ranked.iter().all(|r| r.0) {
+        if ranked.iter().all(|r| r.0 || r.1) {
             ranked.extend(others.iter().enumerate().flat_map(|(i, (text, _))| find(text, i + 1, rank)));
         }
-        if ranked.iter().all(|r| r.0) {
+        if ranked.iter().all(|r| r.0 || r.1) {
             ranked.extend(find(query, 0, slipped));
             ranked.extend(others.iter().enumerate().flat_map(|(i, (text, _))| find(text, i + 1, slipped)));
         }
         ranked.sort_unstable();
         let mut seen = HashSet::new();
-        self.matches.extend(ranked.into_iter().map(|r| r.6).filter(|&i| seen.insert(i)));
+        self.matches.extend(ranked.into_iter().map(|r| r.7).filter(|&i| seen.insert(i)));
         // What was chosen with these letters before is most likely meant again.
         let query = query.to_lowercase();
         let mut matches = std::mem::take(&mut self.matches);
@@ -221,6 +248,16 @@ impl Search {
             self.matches.retain(|&m| m != i);
             self.matches.insert(0, i);
         }
+        if let Some((item, answer)) = self.sum.zip(self.readings().iter().find_map(|text| sums::answer(text))) {
+            self.answer = answer;
+            self.matches.insert(0, item);
+        }
+    }
+
+    /// What is typed, then what it would be in the other keyboard layouts.
+    pub fn readings(&self) -> Vec<String> {
+        let query = self.query.trim();
+        std::iter::once(query.to_string()).chain(layouts::readings(query, &self.layouts).into_iter().map(|r| r.0)).collect()
     }
 
     /// What was typed after the word of this item. Empty if it was found in another way.
@@ -310,6 +347,30 @@ mod tests {
         assert_eq!(search("Kill My App ").typed_for(0), "");
         assert_eq!(search("kil").matches(), [1, 0], "only the whole word");
         assert_eq!(search("close").typed_for(2), "");
+    }
+
+    #[test]
+    fn files_stay_below_and_move_nothing() {
+        let mut s = search(&["Reports", "My report", "Paint"], "repor").with_sum(Some(9));
+        s.replace_last(["report", "other report"].map(String::from).into_iter());
+        assert_eq!(s.matches(), [0, 1, 3, 4], "below, though one is the exact name");
+        s.key(press(Key::Down, None));
+        s.key(press(Key::Down, None));
+        s.add(["Report tab".to_string()].into_iter());
+        assert_eq!(s.matches(), [0, 5, 1, 3, 4]);
+        assert_eq!(s.matches()[s.selected()], 3);
+        s.replace_last(["old report", "report"].map(String::from).into_iter());
+        assert_eq!((s.matches(), s.matches()[s.selected()]), (&[0, 3, 1, 5, 4][..], 5), "the same file is still chosen");
+        s.replace_last(std::iter::empty());
+        assert_eq!((s.matches(), s.selected()), (&[0, 3, 1][..], 0));
+    }
+
+    #[test]
+    fn a_sum_shows_its_result_first() {
+        let s = |query| Search::new(["", "2+2 Game"].map(String::from).into_iter(), Action::Click).with_sum(Some(0)).list_all().with_query(query);
+        assert_eq!((s("2+2").matches(), s("2+2").answer()), (&[0, 1][..], "4"));
+        assert_eq!((s("game").matches(), s("game").answer()), (&[1][..], ""));
+        assert_eq!(s("").matches(), [1]);
     }
 
     fn press(key: Key, text: Option<char>) -> Press {
@@ -452,6 +513,9 @@ mod tests {
             }
             s.matches().to_vec()
         };
+        let mut s = Search::new(["".to_string()].into_iter(), Action::Click).with_layouts(layouts.clone()).with_sum(Some(0));
+        "5 ьь in ь".replace("in", "шт").chars().for_each(|c| _ = s.key(Press { key: Key::Other, text: Some(c), mods: Mods::default(), repeat: false }));
+        assert_eq!(s.answer(), "0.005 m", "units, too");
         assert_eq!(found(&["Open", "Save as", "Save"], "ыфму"), [2, 1]);
         assert_eq!(found(&["Open", "Save"], "іфму"), [1]);
         assert_eq!(found(&["Файл", "Правка", "Привіт"], "ghbdsn"), [2]);

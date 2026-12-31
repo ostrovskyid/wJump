@@ -360,7 +360,7 @@ wanted from it: glass, animations, live previews, weather, song words, a to-do l
 - [x] A window that wants the user turns amber on the dock, also the dot of its desktop. Leader, `W` goes to the last one
 - [x] A wrong, swapped or extra letter in the search still finds the name, if nothing else matches well
 - [x] Leader, `T` shows the hidden taskbar until it is pressed again
-- [ ] Maybe, as a setting: parts of the dock in rounded groups, a line under open apps, rings for processor and memory
+- A line under open apps and rings for processor and memory are now part of stage 41; rounded groups are not wanted
 
 ## Stage 26: status
 
@@ -369,7 +369,7 @@ several; one key does what it is for.
 
 - [x] Recording: stop it. wJump is off in this app. CapsLock is on: turn it off
 - [x] A login code: copy it. Music: pause it. The microphone is in use: go to that app
-- [ ] A timer: stop it. Comes with the timer in stage 30
+- [x] A timer: stop it
 
 Left out: the mode and the keys typed so far. They are on the screen already, and drawing the dock for each key would cost
 time while hints show.
@@ -399,12 +399,28 @@ A letter selects a line, `h` `l` turn it down or up, a number sets it exactly. L
 
 ## Stage 30: resource monitor and timer
 
-- [ ] Processor and memory on the bar, amber when high. Read every 2-3 seconds, not while the bar is hidden or the
+- [x] Processor and memory on the bar, amber when high. Read every 2-3 seconds, not while the bar is hidden or the
       screen is locked
-- [ ] Opened: also disk, network, battery and the five heaviest apps. Closing one asks first
-- [ ] `timer 10` in the palette, with the time left on the bar
+- [x] Opened: also disk, network, battery and the five heaviest apps. Closing one asks first
+- [x] `timer 10` in the palette, with the time left on the bar
 
-**Done when** the cost at rest is measured, with the monitor on and off.
+**Done when** the cost at rest is measured, with the monitor on and off. Measured 2026-12-31 over 12 s each: 0-16 ms of the
+processor either way, 9.7 MB without and 9.3 MB with it, so no difference that can be seen.
+
+## Stage 41: a modern look
+
+Built 2026-12-31 for the dock and the lists. Small parts and nothing that is not needed, with the calm look of Smooth. Its code is
+not used, only the idea.
+
+- [x] Dock: one full bar from edge to edge, as today. No groups or pills, the user doesn't like them (2026-12-31). Modern
+      through even spacing, quieter text for what matters less, a thin line at its edge, a short line under open apps in the
+      accent color for the active one, and small rings for processor and memory
+- [x] Lists: more room, softer corners, keys in small boxes, the chosen line rounded and inside the edge, columns in line
+- [x] One accent color and one quieter color for text on dock and lists. A dark and a light theme
+- [ ] The same in settings and tutor. They follow Windows' dark or light mode for now
+- [x] Everything is a setting. The look from before is `dock_style = classic` and a Classic theme
+
+Left out: glass, animations, shadows that move. **Done when** a list opens as fast as before, and memory is the same. Memory: 9.6-10.0 MB, 9.4 MB before.
 
 ## Stage 31: daily use
 
@@ -500,11 +516,13 @@ Measured: opens in 15-33 ms with 305 entries. Memory at rest 8.5 MB as before, 1
 
 ## Stage 34: files, links and sums
 
-- [ ] Files and folders through the index of Windows, which runs anyway (30-100 ms a search, tried 2026-12-30). It knows
+- [x] Files and folders through the index of Windows, which runs anyway (5-35 ms a search, 73 ms the first one). It knows
       only the folders Windows was told to index
-- [ ] Open, show in File Explorer, copy the path, open the folder in a terminal; newest downloads
-- [ ] Links with a gap, such as `g rust` for a web search. The user adds their own in the settings
-- [ ] Sums and units; `Enter` copies the result. No currencies, they need the internet
+- [x] Open, show in File Explorer, copy the path, open the folder in a terminal; newest downloads
+- [x] Links with a gap, such as `g rust` for a web search. The user adds their own in the settings
+- [x] Sums and units; `Enter` copies the result. No currencies, they need the internet
+
+Measured 2026-12-31: the list opens in 24-39 ms. 13.0 MB after searching for files, 11.7 MB after only opening the list.
 
 ## Stage 35: clipboard history
 

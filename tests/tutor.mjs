@@ -57,12 +57,12 @@ try {
 
   check('the list opens', await until(async () => (await text('due')).startsWith('0 of ')), await text('due'));
   check('it has every lesson, and the CapsLock layer when it is on', (await js(`document.querySelectorAll('[data-lesson]').length`)) === 11);
-  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,Dock,Control panel,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Hints in one part,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
+  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,Dock,Control panel,What needs processor and memory,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Hints in one part,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
 
   const tips = () => js(`[...document.querySelectorAll('[data-tip]')].map(b => b.dataset.tip).join()`);
   check('tips wait until it is known what is used', (await text('tiplist')).includes('after 10 more') && await tips() === '', await text('tiplist'));
   // All but one are used, so the day does not matter.
-  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'waiting', 'now', 'taskbar', 'controls', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
+  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'waiting', 'now', 'taskbar', 'controls', 'load', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
   writeFileSync(join(dir, 'config.usage'), used.map(n => `key_${n} 1\n`).join('') + 'hotkey key_hints 1\n');
   await js(`home()`);
   check('tips are about commands that are not used', await until(async () => await tips() === 'scroll_hotkey,Windows,key_drag'), await tips());
