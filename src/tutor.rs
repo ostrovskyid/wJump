@@ -195,6 +195,11 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
             }
         }
         ("practice", _) => close_practice(hwnd),
+        ("flash", _) => {
+            let hwnd = HWND(PRACTICE.load(Relaxed) as _);
+            let how = FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd, dwFlags: FLASHW_TRAY, uCount: 3, dwTimeout: 0 };
+            let _ = unsafe { FlashWindowEx(&how) };
+        }
         // The page had the mouse until the button went up.
         ("dropped", _) => {
             let mut at = POINT::default();
@@ -290,6 +295,10 @@ fn tips(s: &State) -> String {
         };
         if let Some((train, key)) = hotkey {
             return Some(fields([train, info.label, why, &help::shown(key)]));
+        }
+        // Only the dock knows which app that is.
+        if info.setting == "key_waiting" && s.config.dock == crate::dock::Shown::Never {
+            return None;
         }
         let keys = way_to(&s.config, info.setting)?;
         // These open a list, which is a topic.

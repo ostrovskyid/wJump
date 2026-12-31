@@ -211,6 +211,17 @@ try {
   check('Esc leaves the search', await js(`document.getElementById('find').value === '' && !document.body.classList.contains('finding')`));
   await open(0);
 
+  const ext = () => js(`(r => r ? [r.dataset.id, r.dataset.state, r.querySelectorAll('button').length].join() : '')(document.querySelector('#extensions .row[data-id]'))`);
+  await until(async () => await js(`document.querySelectorAll('#example option').length`) === 5);
+  await js(`(e => { e.value = 'awake'; e.dispatchEvent(new Event('change')); })(document.getElementById('example'))`);
+  check('an example of an extension is added, but not allowed', await until(async () => await ext() === 'awake,new,1') && existsSync(join(dir, 'extensions', 'awake', 'awake.ps1')) && !existsSync(join(dir, 'config.allowed')), await ext());
+  await js(`document.querySelector('#extensions button').click()`);
+  check('it can be allowed', await until(async () => await ext() === 'awake,on,2'), await ext());
+  writeFileSync(join(dir, 'extensions', 'awake', 'awake.ps1'), '# mine');
+  await js(`document.getElementById('ext-again').click()`);
+  check('a changed file takes that back', await until(async () => await ext() === 'awake,changed,1'), await ext());
+  check('and the settings to save stay as they are', readFileSync(config, 'utf8') === text);
+
   await set('letters', 'AA');
   await js(`document.getElementById('save').click()`);
   check('a wrong value is explained and not saved', await until(async () => (await js(`document.getElementById('status').className`)) === 'bad') && readFileSync(config, 'utf8') === text, await status());

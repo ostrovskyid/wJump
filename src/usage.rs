@@ -32,6 +32,7 @@ const TIPS: &[(&str, &str)] = &[
     ("key_grid", "For places that get no hint, such as maps and pictures"),
     ("key_code", "The code from a message, ready to paste"),
     ("key_give", "A button you use often keeps the letter you choose"),
+    ("key_waiting", "An app is amber on the dock? This goes there"),
     ("key_cursor", "Fix a word in the middle of a text"),
     ("key_several", "Tick many boxes in one go"),
     ("key_link", "Share a link without opening it"),

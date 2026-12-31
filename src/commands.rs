@@ -30,6 +30,8 @@ pub enum Command {
     Grid,
     FixLayout,
     Back,
+    /// To the last window that flashed.
+    Waiting,
     GiveKey,
     ClickBack,
     Part,
@@ -139,6 +141,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::Grid, Group::Main, "key_grid", 'g', "Click anywhere with a grid"),
     info(Command::FixLayout, Group::Main, "key_layout", 't', "Fix text typed in the wrong layout"),
     info(Command::Back, Group::Main, "key_back", 'o', "Go back to the last window or field"),
+    info(Command::Waiting, Group::Main, "key_waiting", 'W', "Go to the app that wants you"),
     info(Command::GiveKey, Group::Main, "key_give", 'k', "Give an item a key of its own"),
     info(Command::ClickBack, Group::Main, "key_click_back", 'O', "Click something and come back"),
     info(Command::Part, Group::Main, "key_part", 'F', "Hints in one part of the window"),

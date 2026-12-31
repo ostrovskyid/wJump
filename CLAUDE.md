@@ -69,6 +69,9 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
 | `src/dock_menu.rs` | the menu of an app or window on the dock. No Windows code |
 | `src/tray_icons.rs` | icons next to the clock: which one a name means, and its program |
+| `src/extension.rs` | extensions: `extension.ini`, the lines a program prints, which ones are allowed. No Windows code |
+| `src/extension_host.rs` | finds, checks and runs them; the lines for the dock |
+| `extensions/` | examples, built into the exe. For Windows PowerShell, in ASCII |
 | `src/scenes.rs` | saved window layouts, and which open window is which. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
 | `src/codes.rs` | finds a login code in the texts of a notification. No Windows code |
@@ -185,8 +188,12 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   (`SHELLHOOK`); language, desktop and time are looked at twice a second, and only a difference is drawn. Its messages arrive
   while we call Windows, so its window procedure never borrows without `try_borrow` there and only sets a timer.
   The strip must be given back (`give_back`) before its window is gone. Titles and names never go to the log.
+- **Windows that want the user** (`WAITING`): Windows tells the dock when one flashes, not when it stops, so it stays until the user
+  goes there. The desktop of one that isn't here is asked for on a thread.
+- **Wrong letters in the search** (`slipped`) are only looked for if nothing matches well as typed, also not in another layout.
 - **Pinned apps:** found by the name in the Start menu, as `apps::name_of` gives it for a window. They take the first numbers, so
   windows are numbered after them, whether the app is open or not. Buttons must show keys that work after the leader key.
+- **Places next to the dock** need the whole screen (`screen_at`): a dock that is always shown is not in the part that `screens` gives.
 - **Sorting the dock:** only `Dock::shift` changes places, for keys and mouse. A pinned app that is not open is known by its place, so
   use the `Go` it returns. `save_setting` changes one line of the user's file and nothing else.
 - **Shortcuts to desktops** are taken only for desktops that exist, and counted again when another window becomes active.
@@ -278,6 +285,11 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Containers** (`without_containers`) get no hint. In a browser only if a click would reach an item inside anyway:
   a card there can be clicked itself. After changing it, compare `--scan` of several apps.
 - **Hotkeys are counted apart** from the leader commands, or they would push all others out of the list.
+- **Extensions** run any program, so `Program::start` compares the checksum of the folder with the allowed one before every start.
+  Never start one in another way, and never put input into a command line. The settings allow the checksum the user saw.
+  Their names, lines and input never go to the log. A list ends its program, with all that it started, through a job.
+- **Extensions on the dock:** `dock_is_seen` has to follow every way the dock comes and goes, or programs run for nobody. A thread
+  holds `SEEN` while it decides to wait, so use `wake` and never lock `SEEN` while holding `STATE`.
 - **Free keys:** `x` and `z` after the leader key are left to the user's own sequences.
 - **Most used commands** change only the order of the list, never a key.
 - **Google in tests:** never let `e2e.ps1` select real text for it, that would be sent.

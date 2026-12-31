@@ -56,13 +56,13 @@ try {
   }
 
   check('the list opens', await until(async () => (await text('due')).startsWith('0 of ')), await text('due'));
-  check('it has every lesson, and the CapsLock layer when it is on', (await js(`document.querySelectorAll('[data-lesson]').length`)) === 10);
+  check('it has every lesson, and the CapsLock layer when it is on', (await js(`document.querySelectorAll('[data-lesson]').length`)) === 11);
   check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,Dock,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Hints in one part,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
 
   const tips = () => js(`[...document.querySelectorAll('[data-tip]')].map(b => b.dataset.tip).join()`);
   check('tips wait until it is known what is used', (await text('tiplist')).includes('after 10 more') && await tips() === '', await text('tiplist'));
   // All but one are used, so the day does not matter.
-  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
+  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'waiting', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
   writeFileSync(join(dir, 'config.usage'), used.map(n => `key_${n} 1\n`).join('') + 'hotkey key_hints 1\n');
   await js(`home()`);
   check('tips are about commands that are not used', await until(async () => await tips() === 'scroll_hotkey,Windows,key_drag'), await tips());
@@ -133,7 +133,7 @@ try {
   await does('lesson: grid', onStar); await does('lesson: mouse', onStar);
   await begin('windows');
   check('keys that were changed are named', (await text('task')).includes('Ctrl+K W Shift+Z'), await text('task'));
-  check('there is a lesson for the dock if it is on', await js(`LESSONS.find(l => l.id === 'windows').steps.filter(usable).some(s => s.say().includes('from the dock'))`));
+  check('there is a lesson for the dock if it is on', await js(`LESSONS.find(l => l.id === 'dock').steps.filter(usable).length === 3`));
   await does('a step can be skipped', `document.getElementById('skip').click()`);
   await begin('items');
   await does('lesson: key of its own', `${button('Daily report')}.click()`);
@@ -152,6 +152,10 @@ try {
   await does('lesson: read the screen', `{ const r = document.querySelector('canvas').getBoundingClientRect(); document.querySelector('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + 300, clientY: r.top + 155 })) }`);
   await does('lesson: copy a part of the screen', pasteIt('Blue  elephant'));
   await does('lesson: volume', `dispatchEvent(new KeyboardEvent('keydown', { key: 'AudioVolumeUp' }))`);
+  await begin('dock');
+  await does('lesson: go to a window on the dock', `dispatchEvent(new Event('blur')); dispatchEvent(new Event('focus'))`);
+  await does('lesson: menu on the dock', `dispatchEvent(new CustomEvent('practice', { detail: 'closed' }))`);
+  await does('lesson: an app that wants you', `dispatchEvent(new Event('blur'))`);
   await begin('arrange');
   const move = (...place) => `dispatchEvent(new CustomEvent('placed', { detail: [${place}] })); where = [${place}];`;
   await does('lesson: quarter', move(0, 0, 500, 500, 0));

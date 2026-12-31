@@ -35,6 +35,12 @@ pub struct Search {
 type Rank = (u8, u32);
 /// The kind of match where only the letters are there, with others between them.
 const SCATTERED: u8 = 5;
+/// One letter is wrong.
+const SLIP: u8 = 6;
+/// As `SCATTERED`, but so much that a slip is more likely.
+const LOOSE: u8 = 7;
+/// Shorter words are like too many others.
+const SLIP_FROM: usize = 4;
 
 /// None means no match. Both are lowercase.
 fn rank(name: &str, query: &str) -> Option<Rank> {
@@ -62,7 +68,38 @@ fn rank(name: &str, query: &str) -> Option<Rank> {
         return Some((4, cost));
     }
     let letters: Vec<char> = name.chars().collect();
-    query.split_whitespace().map(|w| scattered(&letters, w)).sum::<Option<u32>>().map(|cost| (SCATTERED, cost))
+    query.split_whitespace().map(|w| scattered(&letters, w)).sum::<Option<u32>>().map(|cost| {
+        let typed = query.chars().count() as u32;
+        (if cost <= typed { SCATTERED } else { LOOSE }, cost)
+    })
+}
+
+/// Finds a name despite one wrong, swapped or extra letter in each word, as "notrpad". The first letter has to be right.
+fn slipped(name: &str, query: &str) -> Option<Rank> {
+    let names: Vec<Vec<char>> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.chars().collect()).collect();
+    let mut slips = 0;
+    for word in query.split_whitespace() {
+        if name.contains(word) {
+            continue;
+        }
+        let word: Vec<char> = word.chars().collect();
+        if word.len() < SLIP_FROM || !names.iter().any(|n| is_slip(&word, n)) {
+            return None;
+        }
+        slips += 1;
+    }
+    (slips > 0).then_some((SLIP, slips))
+}
+
+/// `name` may go on after what was typed.
+fn is_slip(typed: &[char], name: &[char]) -> bool {
+    let same = typed.iter().zip(name).take_while(|(a, b)| a == b).count();
+    let rest = |typed: &[char], from: usize| name.get(from..).is_some_and(|n| n.starts_with(typed));
+    let (after, two) = (typed.get(same + 1..), typed.get(same + 2..));
+    let wrong = after.is_some_and(|t| rest(t, same + 1));
+    let extra = after.is_some_and(|t| rest(t, same));
+    let swapped = two.is_some_and(|t| name.get(same + 1) == Some(&typed[same]) && name.get(same) == Some(&typed[same + 1]) && rest(t, same + 2));
+    swapped || same > 0 && (wrong || extra)
 }
 
 /// Finds the letters of `word` in this order with others between them, as "ntpd" in "notepad".
@@ -147,19 +184,23 @@ impl Search {
             return;
         }
         // Good matches first, then those of the text as it was typed.
-        let find = |query: &str, reading: usize| {
+        let find = |query: &str, reading: usize, rank: fn(&str, &str) -> Option<Rank>| {
             let query = query.to_lowercase();
             let names = self.names.iter().enumerate();
             let ranked = names.filter_map(|(i, n)| {
-                rank(n, &query).map(|(kind, cost)| (kind == SCATTERED, reading, kind, Reverse(self.score(i)), cost, n.chars().count(), i))
+                rank(n, &query).map(|(kind, cost)| (kind >= SCATTERED, reading, kind, Reverse(self.score(i)), cost, n.chars().count(), i))
             });
             ranked.collect::<Vec<_>>()
         };
-        let mut ranked = find(query, 0);
+        let mut ranked = find(query, 0, rank);
         let others = layouts::readings(query, &self.layouts);
         // Another layout only counts if the text means nothing as it is.
         if ranked.iter().all(|r| r.0) {
-            ranked.extend(others.iter().enumerate().flat_map(|(i, (text, _))| find(text, i + 1)));
+            ranked.extend(others.iter().enumerate().flat_map(|(i, (text, _))| find(text, i + 1, rank)));
+        }
+        if ranked.iter().all(|r| r.0) {
+            ranked.extend(find(query, 0, slipped));
+            ranked.extend(others.iter().enumerate().flat_map(|(i, (text, _))| find(text, i + 1, slipped)));
         }
         ranked.sort_unstable();
         let mut seen = HashSet::new();
@@ -172,6 +213,32 @@ impl Search {
         let in_others = |i| others.iter().map(|text| self.chosen_with(i, text)).sum::<u32>();
         matches.sort_by_cached_key(|&i| Reverse((self.chosen_with(i, &query), in_others(i))));
         self.matches = matches;
+        // The whole word of one, alone or with more behind it, can mean nothing else.
+        let first = |text: &str| text.split_whitespace().next().unwrap_or("").to_string();
+        let firsts: Vec<_> = std::iter::once(&query).chain(&others).map(|t| first(t)).collect();
+        let has_word = |k: &Known| k.word.as_ref().is_some_and(|w| firsts.contains(w));
+        if let Some(i) = self.known.iter().position(has_word) {
+            self.matches.retain(|&m| m != i);
+            self.matches.insert(0, i);
+        }
+    }
+
+    /// What was typed after the word of this item. Empty if it was found in another way.
+    pub fn typed_for(&self, item: usize) -> &str {
+        let query = self.query.trim_start();
+        let (word, rest) = query.split_once(char::is_whitespace).unwrap_or((query, ""));
+        let is_word = |w: &String| {
+            let word = word.to_lowercase();
+            *w == word || layouts::readings(&word, &self.layouts).iter().any(|(text, _)| text.to_lowercase() == *w)
+        };
+        if self.known.get(item).and_then(|k| k.word.as_ref()).is_some_and(is_word) { rest.trim() } else { "" }
+    }
+
+    /// Starts with a text as if it was typed.
+    pub fn with_query(mut self, query: &str) -> Self {
+        self.query = query.into();
+        self.refresh();
+        self
     }
 
     fn score(&self, item: usize) -> u32 {
@@ -232,6 +299,19 @@ mod tests {
     use super::*;
     use crate::input::Mods;
 
+    #[test]
+    fn a_word_brings_its_item_to_the_top() {
+        let names = ["Skill", "Kill Bill", "Close a process"].map(String::from);
+        let known = vec![Known::default(), Known::default(), Known { word: Some("kill".into()), ..Default::default() }];
+        let search = |query| Search::new(names.clone().into_iter(), Action::Click).with_habits(known.clone()).with_query(query);
+        assert_eq!(search("kill").matches(), [2, 1, 0]);
+        assert_eq!(search("Kill My App ").matches()[0], 2);
+        assert_eq!(search("Kill My App ").typed_for(2), "My App");
+        assert_eq!(search("Kill My App ").typed_for(0), "");
+        assert_eq!(search("kil").matches(), [1, 0], "only the whole word");
+        assert_eq!(search("close").typed_for(2), "");
+    }
+
     fn press(key: Key, text: Option<char>) -> Press {
         Press { key, text, mods: Mods::default(), repeat: false }
     }
@@ -275,6 +355,20 @@ mod tests {
         assert!(search(&["Save"], "evas").matches().is_empty(), "the order counts");
         let long = "some sentence that contains rather many letters of all kinds";
         assert!(search(&[long], "mchk").matches().is_empty(), "too scattered");
+    }
+
+    #[test]
+    fn one_wrong_letter_is_forgiven() {
+        let names = ["Notepad", "Calculator", "Visual Studio Code", "Не турбувати", "Save as"];
+        for (query, found) in [("notrpad", 0), ("ntoepad", 0), ("noteepad", 0), ("ontepad", 0), ("notepsd", 0), ("calx", 1), ("studip code", 2), ("турьув", 3)] {
+            assert_eq!(search(&names, query).matches(), [found], "{query}");
+        }
+        for query in ["motepad", "nptrpad", "sve x", "caz", "notepadxy"] {
+            assert!(search(&names, query).matches().is_empty(), "{query}");
+        }
+        assert_eq!(search(&["Notes", "Notepad"], "notep").matches(), [1], "not if something matches as typed");
+        let scattered = "knight of the round table, a page in December";
+        assert_eq!(search(&[scattered, "Notepad"], "notrpad").matches().first(), Some(&1), "better than letters from all over");
     }
 
     #[test]

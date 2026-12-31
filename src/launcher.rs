@@ -68,7 +68,7 @@ const FAVORITE: u32 = 250;
 /// The active app is not among the last used, as nobody wants to go where they are.
 /// Returns the order, and what to call those at the top.
 pub fn arrange(items: &[MenuItem], known: &[Known]) -> Vec<(usize, &'static str)> {
-    let can_be_first = |i: &usize| matches!(items[*i].run, Run::App { .. } | Run::Page(_));
+    let can_be_first = |i: &usize| matches!(items[*i].run, Run::App { .. } | Run::Page(_) | Run::Extension(_));
     let mut recent: Vec<_> = (0..items.len()).filter(can_be_first).filter(|&i| known[i].last > 0 && !known[i].is_active).collect();
     recent.sort_by_key(|&i| Reverse(known[i].last));
     recent.truncate(RECENT);
@@ -84,10 +84,11 @@ pub fn kind(run: Run) -> &'static str {
     match run {
         Run::App { window: Some(_), .. } => "open",
         Run::Page(_) => "settings",
+        Run::Extension(_) => "extension",
         Run::Power(_) => "Windows",
         Run::Command(_) | Run::Sequence(_) => "wJump",
         // Those say it in their name.
-        Run::App { window: None, .. } | Run::Menu(_) | Run::Window(_) | Run::Tab { .. } => "",
+        Run::App { window: None, .. } | Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Line(_) => "",
     }
 }
 

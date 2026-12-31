@@ -5,7 +5,7 @@ use crate::model::{clear_middles, dedup, Element, Find, Found, MenuItem, Rect, R
 use crate::opened::{self, Change};
 use crate::scanner::{window_rect, Scanner};
 use crate::launcher::{PAGES, POWER};
-use crate::{apps, codes, desktop, menus, ocr};
+use crate::{apps, codes, desktop, extension_host, menus, ocr};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -180,6 +180,7 @@ fn launcher(target: HWND, sequences: &[String]) -> Vec<MenuItem> {
         open.iter().filter_map(|&(i, window)| Some(apps::item(i, &find(i)?.1, Some(window.0 as isize)))).collect();
     let closed = all.iter().filter(|a| open.iter().all(|o| o.0 != a.0));
     items.extend(closed.map(|(i, app)| apps::item(*i, app, None)));
+    items.extend(extension_host::items());
     items.extend(window_items(&here, &elsewhere));
     items.extend(PAGES.iter().enumerate().map(|(i, page)| MenuItem { path: page.0.into(), run: Run::Page(i) }));
     items.extend(POWER.iter().map(|&(name, power)| MenuItem { path: name.into(), run: Run::Power(power) }));
@@ -195,7 +196,7 @@ fn window_items(here: &[desktop::Window], elsewhere: &[(desktop::Window, String)
 
 /// The same with windows and our own commands first, and closed menus.
 fn palette(target: HWND, menus: bool, sequences: &[String]) -> Vec<MenuItem> {
-    let is_first = |i: &MenuItem| matches!(i.run, Run::Window(_) | Run::Command(_) | Run::Sequence(_));
+    let is_first = |i: &MenuItem| matches!(i.run, Run::Window(_) | Run::Command(_) | Run::Sequence(_) | Run::Extension(_));
     let (mut items, more): (Vec<_>, Vec<_>) = launcher(target, sequences).into_iter().partition(is_first);
     if menus {
         items.extend(menus::read(target));
@@ -233,6 +234,8 @@ fn find(
         Find::Words => return Ok(Found { elements: ocr::read(window_rect(target)?, true)?, menu: vec![] }),
         Find::Menus => return Ok(Found { elements: vec![], menu: menus::read(target) }),
         Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus, &req.sequences) }),
+        // Its lines come from elsewhere.
+        Find::Extension => return Ok(Found::default()),
         Find::Launcher => return Ok(Found { elements: vec![], menu: launcher(target, &req.sequences) }),
         Find::Notifications => {
             // One that is just going away must not hide the others.

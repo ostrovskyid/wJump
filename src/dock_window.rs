@@ -4,15 +4,16 @@
 use crate::canvas::{Canvas, Image};
 use crate::config::Config;
 use crate::dock::{self, Edge, Go, Item, Names, Numbers, Part, Placed, Shown};
+use crate::extension::Tone;
 use crate::icons::{Icons, Of};
 use crate::model::Rect;
 use crate::overlay::{color, hint_of, present, text_size, to_windows, wide};
-use crate::virtual_desktop::Desktops;
-use crate::{apps, desktop, tray_icons};
+use crate::virtual_desktop::{Desktops, Locator};
+use crate::{apps, desktop, extension_host, tray_icons};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
@@ -88,6 +89,41 @@ thread_local! {
     static MOVED: Cell<bool> = const { Cell::new(false) };
     static FORGOTTEN: Cell<bool> = const { Cell::new(false) };
     static CHANGED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Windows that flash because they want the user, the last one at the end, with the desktop of those that are not on this
+/// one. Until the user goes there.
+static WAITING: Mutex<Vec<(isize, Option<usize>)>> = Mutex::new(vec![]);
+
+fn waiting_list() -> MutexGuard<'static, Vec<(isize, Option<usize>)>> {
+    WAITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The window that asked last.
+pub fn waiting() -> Option<HWND> {
+    let mut all = waiting_list();
+    all.retain(|w| desktop::exists(HWND(w.0 as _)));
+    all.last().map(|w| HWND(w.0 as _))
+}
+
+/// Returns whether that is new.
+fn wants_user(window: isize) -> bool {
+    let hwnd = HWND(window as _);
+    if hwnd == desktop::active() || !desktop::exists(hwnd) || waiting_list().iter().any(|w| w.0 == window) {
+        return false;
+    }
+    waiting_list().push((window, None));
+    if !desktop::window_list().contains(&hwnd) {
+        // The shell knows its desktop, and must not be waited for here.
+        let ui_thread = unsafe { GetCurrentThreadId() };
+        std::thread::spawn(move || {
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let place = Locator::new().ok().and_then(|l| l.desktop_of(HWND(window as _)));
+            waiting_list().iter_mut().filter(|w| w.0 == window).for_each(|w| w.1 = place);
+            let _ = unsafe { PostThreadMessageW(ui_thread, MSG_DOCK_NAMES, WPARAM(0), LPARAM(0)) };
+        });
+    }
+    true
 }
 
 /// What has to be looked at again and again.
@@ -247,6 +283,7 @@ impl Dock {
     }
 
     fn hide(&self) {
+        extension_host::dock_is_seen(false);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
             let _ = KillTimer(Some(self.hwnd), TICK_TIMER);
@@ -279,6 +316,7 @@ impl Dock {
         }
         let hides = self.shown == Shown::Auto && !self.raised && !self.peeked;
         let hid = SCENE.with_borrow_mut(|s| std::mem::replace(&mut s.hides, hides));
+        extension_host::dock_is_seen(!hides);
         for (id, name) in self.found.try_iter() {
             self.names.insert(id, Some(name));
         }
@@ -376,6 +414,10 @@ impl Dock {
                 ordered.into_iter().map(|(id, number)| self.window(id, number, names)).collect()
             }
             Part::Tray => SCENE.with_borrow(|s| dock::tray(&s.look.dock_tray, |name| tray_icons::program(name).is_some(), &s.look.keys)),
+            Part::Extensions => extension_host::on_dock()
+                .into_iter()
+                .map(|(i, text)| Item { go: Go::Extension(i), number: None, keys: String::new(), text, active: false })
+                .collect(),
             Part::Buttons => SCENE.with_borrow(|s| {
                 let own: Vec<_> = s.look.sequences.iter().map(|s| (s.key, s.name.as_str())).collect();
                 dock::buttons(&s.look.dock_buttons, &s.look.keys, &own)
@@ -432,6 +474,7 @@ impl Dock {
     pub fn peek(&mut self) -> bool {
         let hides = SCENE.with_borrow_mut(|s| std::mem::take(&mut s.hides));
         if hides {
+            extension_host::dock_is_seen(true);
             self.peeked = true;
             self.draw();
             unsafe { SetTimer(Some(self.hwnd), TICK_TIMER, TICK_MS, None) };
@@ -547,6 +590,8 @@ fn has_icon(go: Go, text: &str) -> bool {
 impl Drop for Dock {
     fn drop(&mut self) {
         self.give_back();
+        // Without the dock nobody tells us when the user goes there.
+        waiting_list().clear();
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }
@@ -611,6 +656,15 @@ impl Scene {
             Canvas::new(std::slice::from_raw_parts_mut(bits, width as usize * height as usize), width, height)
         };
         let whole = Rect::new(0, 0, width, height);
+        let waiting = waiting_list().clone();
+        let is_shown = |id: isize| self.items.iter().any(|(p, _)| p.item.go == Go::Window(id));
+        let wants = |go: Go| match go {
+            Go::Window(id) => waiting.iter().any(|w| w.0 == id),
+            Go::Desktop(d) => waiting.iter().any(|w| w.1 == Some(d)),
+            Go::More => waiting.iter().any(|w| w.1.is_none() && !is_shown(w.0)),
+            _ => false,
+        };
+        let amber = tone(Tone::Warning, look);
         canvas().fill(&whole, 0, look.bar_color);
         for (p, _) in &self.items {
             let (go, r) = (p.item.go, Rect::new(p.left + px(1), px(2), p.left + p.width - px(1), height - px(2)));
@@ -618,6 +672,9 @@ impl Scene {
             let is_dot = matches!(go, Go::Desktop(_));
             if p.item.active && !is_dot {
                 canvas().fill(&r, corners, look.bar_selected_color);
+            } else if wants(go) && !is_dot {
+                // All of it, as numbers are yellow in some themes.
+                canvas().fill(&r, corners, amber);
             } else if self.hover == Some(go) {
                 canvas().fill(&r, corners, hint_of(look.bar_text_color, look.bar_color));
             }
@@ -625,7 +682,7 @@ impl Scene {
                 let ((x, y), size) = (r.center(), px(DOT));
                 let dot = Rect::new(x - size / 2, y - size / 2, x - size / 2 + size, y - size / 2 + size);
                 let faint = hint_of(look.bar_text_color, hint_of(look.bar_text_color, look.bar_color));
-                canvas().fill(&dot, size / 2, if p.item.active { look.bar_text_color } else { faint });
+                canvas().fill(&dot, size / 2, if wants(go) { amber } else if p.item.active { look.bar_text_color } else { faint });
             }
             if self.selected == Some(go) || self.dragged && self.pressed == Some(go) {
                 canvas().outline(&r, corners, look.outline_color, px(2));
@@ -648,7 +705,7 @@ impl Scene {
             let keys = p.item.number.map_or(p.item.keys.clone(), |n| n.to_string());
             if !keys.is_empty() {
                 let text = keys;
-                write(&text, left, look.outline_color);
+                write(&text, left, if wants(p.item.go) && !p.item.active { look.bar_color } else { look.outline_color });
                 left += text_size(dc, &wide(&text)).cx + px(GAP);
             }
             if has_icon(p.item.go, &p.item.text) {
@@ -659,12 +716,29 @@ impl Scene {
                 }
                 left += self.icon_size() + px(GAP);
             }
-            write(&p.item.text, left, look.bar_text_color);
+            let color = match p.item.go {
+                Go::Extension(i) => tone(extension_host::tone(i), look),
+                go if wants(go) && !p.item.active => look.bar_color,
+                _ => look.bar_text_color,
+            };
+            write(&p.item.text, left, color);
         }
         SelectObject(dc, old);
         canvas().finish(&whole, &before, look.bar_opacity as u32);
         icons.into_iter().for_each(|(place, image, opacity)| canvas().image(&place, image, opacity));
     }
+}
+
+/// Colors that can be read on a dark and on a light dock.
+fn tone(tone: Tone, look: &Config) -> u32 {
+    let [r, g, b] = [16, 8, 0].map(|shift| look.bar_color >> shift & 0xFF);
+    let (dark, light) = match tone {
+        Tone::Usual => return look.bar_text_color,
+        Tone::Good => (0x7FD88F, 0x1E7B34),
+        Tone::Warning => (0xF2C55C, 0x8A5A00),
+        Tone::Bad => (0xFF8A80, 0xB3261E),
+    };
+    if r * 3 + g * 6 + b < 1280 { dark } else { light }
 }
 
 fn key_for(number: usize) -> Option<u8> {
@@ -831,6 +905,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         _ if msg == *SHELL_HOOK => {
             const FLASHES: u32 = 0x8000;
+            /// A window flashes on the taskbar.
+            const HSHELL_FLASH: u32 = HSHELL_REDRAW | FLASHES;
+            match w.0 as u32 {
+                HSHELL_FLASH if wants_user(l.0) => soon(hwnd),
+                n if n & !FLASHES == HSHELL_WINDOWACTIVATED || n == HSHELL_WINDOWDESTROYED => waiting_list().retain(|w| w.0 != l.0),
+                _ => {}
+            }
             match w.0 as u32 & !FLASHES {
                 HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED | HSHELL_WINDOWREPLACED | HSHELL_WINDOWACTIVATED => soon(hwnd),
                 // A title changed. Some apps do that many times a second, so it waits for the next tick.

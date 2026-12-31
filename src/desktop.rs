@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWM_CLOAKED_SHELL,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
@@ -549,6 +549,11 @@ fn screen_info(screen: HMONITOR) -> Result<(Rect, Rect)> {
     unsafe { GetMonitorInfoW(screen, &mut info).ok()? };
     let rect = |r: RECT| Rect::new(r.left, r.top, r.right, r.bottom);
     Ok((rect(info.rcMonitor), rect(info.rcWork)))
+}
+
+/// All of the screen at this place.
+pub fn screen_at((x, y): (i32, i32)) -> Result<Rect> {
+    whole_area(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
 }
 
 /// The usable parts of all screens.

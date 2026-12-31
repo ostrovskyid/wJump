@@ -376,13 +376,12 @@ impl Overlay {
     /// Something to choose from, next to this place at the edge of a screen.
     pub fn beside(&self, target: HWND, rows: Vec<Row>, place: Rect) -> Result<Vec<Item>> {
         let mut item = self.sized(target, rows, true)?;
-        let (x, y) = place.center();
-        let screen = desktop::screens().into_iter().find(|s| (s.left..s.right).contains(&x) && (s.top..s.bottom).contains(&y));
-        if let (Item::Panel { rect, .. }, Some(screen)) = (&mut item, screen) {
+        // The whole screen, as the dock is not in the part that other windows use.
+        if let (Item::Panel { rect, .. }, Ok(screen)) = (&mut item, desktop::screen_at(place.center())) {
             let gap = scale(target, 6);
             let (w, h) = (rect.width(), rect.height());
             let left = place.left.min(screen.right - w - gap).max(screen.left);
-            let top = if y < screen.center().1 { place.bottom + gap } else { place.top - gap - h };
+            let top = if place.center().1 < screen.center().1 { place.bottom + gap } else { place.top - gap - h };
             *rect = Rect::new(left, top, left + w, top + h);
         }
         Ok(vec![item])

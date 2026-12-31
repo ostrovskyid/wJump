@@ -200,6 +200,11 @@ pub fn open_page(index: usize) {
     }
 }
 
+/// Opens an address or a file, as an extension wants.
+pub fn open_with_windows(what: String) {
+    in_background(move || open(&what, false));
+}
+
 fn open(what: &str, as_admin: bool) -> Result<()> {
     let what = HSTRING::from(what);
     // Not our own folder.

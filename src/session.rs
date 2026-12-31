@@ -90,6 +90,10 @@ pub enum Effect {
     RunMenu(u32),
     /// Go to a window and show the tab with this number.
     GoToTab(isize, usize),
+    /// Start an extension, with what was typed for it.
+    Extension(usize, String),
+    /// Do what a line of an extension is for. True for its second action.
+    Line(usize, bool),
     /// Move the mouse there, then draw.
     PutMouse((i32, i32)),
     ScrollVertical(i32),
@@ -127,6 +131,7 @@ pub enum Effect {
     PutScene(char),
     /// Go to the window or text field from before.
     GoBack,
+    GoToWaiting,
     /// Give the element this key, or take it away.
     GiveKey(usize, Option<char>),
     Copy(String),
@@ -170,8 +175,8 @@ impl Effect {
         use Effect::*;
         matches!(
             self,
-            End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
+            End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Extension(..) | Line(..) | Window(_) | FocusWindow(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
         )
     }
 }
@@ -373,6 +378,7 @@ impl Session {
             Command::Scene if self.scenes.is_empty() => Effect::Fail("No window layout is saved yet"),
             Command::Scene => self.show_mode(Mode::Letter { of: Slot::Scene, set: false }),
             Command::Back => Effect::GoBack,
+            Command::Waiting => Effect::GoToWaiting,
             Command::Mouse => self.show_mode(Mode::Mouse),
             Command::Adjust => Effect::StartAdjusting,
             Command::Grid => self.show_mode(Mode::Grid(Grid::new(self.window))),
@@ -539,7 +545,7 @@ impl Session {
                 self.early.extend(tabs);
                 None
             }
-            Mode::Search(search) if matches!(self.find, Find::Palette | Find::Launcher) => {
+            Mode::Search(search) if matches!(self.find, Find::Palette | Find::Launcher | Find::Extension) => {
                 search.add(tabs.iter().map(|t| t.path.clone()));
                 self.menu.extend(tabs);
                 Some(Effect::Redraw)
@@ -598,7 +604,7 @@ impl Session {
             // That is worth a report too.
             (None, Find::Clickable) if self.action == Action::Report => Found::default(),
             (None, Find::Text | Find::Words | Find::Area(_)) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Launcher | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
+            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Launcher | Find::Extension | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -1114,6 +1120,11 @@ impl Session {
                     _ => Effect::Launch(index, How::Usual),
                 });
             }
+            match run {
+                Run::Extension(number) => return Some(Effect::Extension(number, search.typed_for(index).into())),
+                Run::Line(number) => return Some(Effect::Line(number, press.mods.shift)),
+                _ => {}
+            }
         }
         let link = self.browser && self.elements.get(index).is_some_and(|e| e.kind == LINK);
         let new_tab = link && press.mods.ctrl && action == Action::DoubleClick;
@@ -1176,9 +1187,17 @@ impl Session {
             Run::Sequence(index) => Effect::Play(index),
             Run::App { index, .. } => Effect::Launch(index, How::Usual),
             Run::Page(index) => Effect::OpenPage(index),
+            Run::Extension(index) => Effect::Extension(index, String::new()),
+            Run::Line(index) => Effect::Line(index, false),
             Run::Power(power) if power.asks_first() => self.show_mode(Mode::Ask(power)),
             Run::Power(power) => Effect::Power(power),
         })
+    }
+
+    /// An empty list that an extension fills, through `add_tabs`.
+    pub fn list(window: Rect, scan: u32, query: &str, layouts: Rc<[Layout]>) -> Self {
+        let search = Search::new(std::iter::empty(), Action::Click).with_layouts(layouts).list_all().with_query(query);
+        Self { scan, find: Find::Extension, mode: Mode::Search(search), ..Self::new(window) }
     }
 
     /// What is shown at the end of the line of an item.
@@ -1739,6 +1758,7 @@ mod tests {
         assert_eq!(after_leader("wmc").1, [Redraw, Redraw, SetMark('C')]);
         assert_eq!(after_leader("'c").1, [Redraw, GoToMark('C')]);
         assert_eq!(after_leader("o").1, [GoBack]);
+        assert_eq!(after_leader("W").1, [GoToWaiting]);
     }
 
     #[test]

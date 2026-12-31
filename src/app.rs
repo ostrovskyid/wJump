@@ -28,6 +28,8 @@ use crate::dock_window::{self, Dock, MSG_DOCK_CLICKED, MSG_DOCK_DRAGGED, MSG_DOC
 use crate::switcher::{self, Switcher, Wanted};
 use crate::taskbar::{self, Hidden};
 use crate::virtual_desktop::{self, Desktops};
+use crate::extension::{self, Extension, Input, Shows};
+use crate::extension_host::{self, Event, MSG_EXTENSION};
 use crate::icons::{Icons, Of, MSG_ICONS};
 use crate::tabs::{Tabs, MSG_TABS};
 use crate::usage::Usage;
@@ -41,6 +43,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -222,6 +225,8 @@ struct App {
     desktop_hotkeys: Cell<usize>,
     /// What was started in the launcher.
     habits: Rc<Habits>,
+    /// The one whose list was opened last.
+    extension: Option<Arc<Extension>>,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
     /// The active app is one where wJump is off, so our hotkeys are off too.
@@ -296,6 +301,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         scenes: files::load_scenes(&config_path),
         usage: files::load_usage(&config_path),
         habits: Rc::new(files::load_habits(&config_path)),
+        extension: None,
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -354,13 +360,19 @@ fn seconds() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Whether an extension gets what was typed for it.
+fn takes_input(e: &Extension) -> bool {
+    e.input != Input::Nothing
+}
+
 /// Under which name the launcher remembers something. None if it does not.
 fn habit_name(run: Run) -> Option<String> {
     match run {
         Run::App { index, .. } => apps::get(index).map(|a| format!("app:{}", a.id)),
         Run::Page(index) => launcher::PAGES.get(index).map(|p| format!("page:{}", p.1)),
         Run::Command(command) => COMMANDS.iter().find(|i| i.command == command).map(|i| format!("do:{}", i.setting)),
-        Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Sequence(_) | Run::Power(_) => None,
+        Run::Extension(index) => extension_host::get(index).map(|e| format!("extension:{}", e.id)),
+        Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Sequence(_) | Run::Power(_) | Run::Line(_) => None,
     }
 }
 
@@ -426,6 +438,7 @@ impl App {
             MSG_SCANNED => self.scanned(),
             MSG_TABS => self.tabs_found(),
             MSG_ICONS => self.icons_found(),
+            MSG_EXTENSION => self.extension_told(),
             // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
             keyboard::MSG_KEY if self.switch_again(msg) => {}
             keyboard::MSG_KEY if self.is_hotkey(msg) && !self.is_grid_click(msg) => self.end(),
@@ -541,6 +554,7 @@ impl App {
         self.watch_active();
         self.set_up_taskbar();
         self.set_up_dock();
+        self.load_extensions();
         self.log("settings loaded");
         // Not knowing the settings is no reason to stop starting with Windows.
         if read.is_ok() {
@@ -585,6 +599,12 @@ impl App {
         if self.taskbar.is_some() && !at_icons && desktop::hidden_icons().is_none() {
             self.taskbar.iter().for_each(Hidden::look);
         }
+    }
+
+    fn load_extensions(&self) {
+        let c = &self.base;
+        let on_dock = c.dock != Shown::Never && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Extensions));
+        extension_host::load(&self.config_path, on_dock, unsafe { GetCurrentThreadId() });
     }
 
     fn set_up_dock(&mut self) {
@@ -634,6 +654,11 @@ impl App {
             Go::Tray(number) => {
                 if let Some(name) = self.base.dock_tray.get(number).cloned() {
                     self.after_leader(|s| s.click_icon(name, Action::Click));
+                }
+            }
+            Go::Extension(index) => {
+                if !extension_host::go_on(index) {
+                    self.extension(index, String::new());
                 }
             }
             Go::App(pin) => match self.base.dock_apps.get(pin).and_then(|name| apps::find(name)) {
@@ -1079,7 +1104,8 @@ impl App {
         let (habits, now, active) = (self.habits.clone(), seconds(), target.0 as isize);
         session.habits = Rc::new(move |run| {
             let known = habit_name(run).map(|id| habits.known(&id, now)).unwrap_or_default();
-            Known { is_active: matches!(run, Run::App { window: Some(w), .. } if w == active), ..known }
+            let word = if let Run::Extension(i) = run { extension_host::get(i).and_then(|e| e.word.clone()) } else { None };
+            Known { is_active: matches!(run, Run::App { window: Some(w), .. } if w == active), word, ..known }
         });
     }
 
@@ -1115,7 +1141,7 @@ impl App {
         r.session.wait_for(self.next_scan + 1);
         r.started = Instant::now();
         // Taking it needs as long as a frame, so it is done while the scan is under way.
-        let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Launcher | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_) | Find::Place(..));
+        let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Launcher | Find::Extension | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_) | Find::Place(..));
         if find == Find::HiddenIcons {
             self.taskbar.iter().for_each(|t| {
                 t.lend();
@@ -1237,6 +1263,52 @@ impl App {
             }
             self.log(&format!("tabs={count} total_ms={ms:.1}"));
         }
+    }
+
+    /// Starts an extension. `input` is what was typed for it.
+    fn extension(&mut self, index: usize, input: String) {
+        let Some(e) = extension_host::get(index) else { return };
+        self.log("extension");
+        match e.input {
+            Input::Selected => extension_host::take_selection(index),
+            _ => self.run_extension(e, input),
+        }
+    }
+
+    fn run_extension(&mut self, e: Arc<Extension>, input: String) {
+        if e.shows == Shows::Nothing {
+            let input = if takes_input(&e) { input } else { String::new() };
+            return extension_host::start(e, "start", input);
+        }
+        let scan = self.next_scan + 1;
+        // What the program doesn't want to know finds a line in its list.
+        let query = if takes_input(&e) { "" } else { &input };
+        let layouts = self.layouts.get();
+        if !self.begin(|window, _| Session::list(window, scan, query, layouts.clone())) {
+            return;
+        }
+        self.next_scan = scan;
+        extension_host::start_list(e.clone(), scan, if takes_input(&e) { input } else { String::new() }, self.tabs.more.clone(), MSG_TABS);
+        self.extension = Some(e);
+        self.redraw();
+    }
+
+    fn extension_told(&mut self) {
+        while let Some(event) = extension_host::next_event() {
+            match event {
+                Event::Say(text) => {
+                    // An open list of the one that failed would stay empty.
+                    if self.running.as_ref().is_some_and(|r| r.session.find() == Find::Extension && r.session.menu.is_empty()) {
+                        self.end();
+                    }
+                    if self.running.is_none() {
+                        self.message(desktop::active(), &text);
+                    }
+                }
+                Event::Selected(index, text) => extension_host::get(index).into_iter().for_each(|e| self.run_extension(e, text.clone())),
+            }
+        }
+        self.look_at_dock(true);
     }
 
     fn scanned(&mut self) {
@@ -1442,6 +1514,30 @@ impl App {
                 }
                 self.log("open a page of the settings");
             }
+            Effect::Extension(index, input) => {
+                self.end();
+                self.extension(index, input);
+            }
+            Effect::Line(index, second) => {
+                // Before the list is gone.
+                let does = extension_host::line(index).and_then(|l| l.does[second as usize].clone());
+                let all = if does == Some(extension::Does::CopyAll) { extension_host::all_lines() } else { String::new() };
+                let from = self.extension.clone();
+                match (does, from) {
+                    (None, _) => return, // such as an empty line of a text
+                    (Some(extension::Does::CopyAll), _) => self.apply(Effect::Copy(all)),
+                    (Some(extension::Does::Copy(text)), _) => self.apply(Effect::Copy(text)),
+                    (Some(extension::Does::Open(what)), _) => {
+                        self.end();
+                        apps::open_with_windows(what);
+                    }
+                    (Some(extension::Does::Run(what)), from) => {
+                        self.end();
+                        from.into_iter().for_each(|e| extension_host::start(e, "run", what.clone()));
+                    }
+                }
+                self.log("line of an extension");
+            }
             Effect::Power(power) => {
                 self.end();
                 self.log(&format!("{power:?}"));
@@ -1580,6 +1676,17 @@ impl App {
                 self.places.back(target);
                 self.log("back");
             }
+            Effect::GoToWaiting => {
+                self.end();
+                match dock_window::waiting() {
+                    Some(window) => {
+                        let result = desktop::focus(window);
+                        self.log(&format!("waiting window {result:?}"));
+                    }
+                    None if self.dock.is_none() => self.message(target, "Only the dock notices when an app wants you. Turn it on in the settings"),
+                    None => self.message(target, "No app wants you right now"),
+                }
+            }
             Effect::GiveKey(index, key) => {
                 let Some(r) = &self.running else { return };
                 let (app, letters) = (desktop::app_name(target), &self.config.letters);
@@ -1691,6 +1798,19 @@ impl App {
         let result = match step {
             Step::Keys(keys) => action::combination(keys),
             Step::Type(text) => action::type_text(&text),
+            Step::Run(id) => {
+                let Some(index) = extension_host::find(&id) else {
+                    return self.give_up(&format!("Stopped: there is no extension \"{id}\", or it isn't allowed"));
+                };
+                // Further steps would type into its list.
+                if extension_host::get(index).is_some_and(|e| e.shows != Shows::Nothing) {
+                    self.stop_playing();
+                    return self.extension(index, String::new());
+                }
+                p.steps.pop_front();
+                self.extension(index, String::new());
+                return self.go_on(Ok(()), pause);
+            }
             Step::Wait(ms) => {
                 pause = ms;
                 Ok(())
@@ -2091,7 +2211,7 @@ impl App {
         }
         let launcher = s.find() == Find::Launcher;
         // What is found is not in the window, so the list needs not be there either.
-        let centered = matches!(s.find(), Find::Launcher | Find::Palette);
+        let centered = matches!(s.find(), Find::Launcher | Find::Palette | Find::Extension);
         // Besides the results there are what is typed, and a line of help.
         const OTHER: usize = 2;
         let shown = if centered {
@@ -2111,7 +2231,8 @@ impl App {
                     None => Icon::None,
                     Some(Run::Window(id) | Run::Tab { window: id, .. }) => self.icon(Of::window(id), target),
                     Some(Run::Menu(_)) => self.icon(Of::window(target.0 as isize), target),
-                    Some(Run::Command(_) | Run::Sequence(_)) => self.icon(Of::Ours, target),
+                    Some(Run::Line(_)) => Icon::None,
+                    Some(Run::Command(_) | Run::Sequence(_) | Run::Extension(_)) => self.icon(Of::Ours, target),
                     Some(Run::App { index, .. }) => self.icon(Of::App(index), target),
                     Some(Run::Page(_) | Run::Power(_)) => self.icon(Of::Settings, target),
                 },
@@ -2122,7 +2243,10 @@ impl App {
                 ..Default::default()
             })
             .collect();
+        let own = self.extension.as_ref().filter(|_| s.find() == Find::Extension).map(|e| e.name.as_str());
         let prompt = match (search.query(), matches.len()) {
+            ("", 0) if own.is_some() && !extension_host::is_busy() => format!("/  {}   (nothing found)", own.unwrap_or("")),
+            ("", _) if own.is_some() => format!("/  {}{}", own.unwrap_or(""), if extension_host::is_busy() { " …" } else { "" }),
             ("", _) if launcher => "/  start an app, or find a window or action".to_string(),
             ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
             ("", _) => "/  type a name, Enter to click".to_string(),
@@ -2135,6 +2259,13 @@ impl App {
         let on_app = matches.get(selected).is_some_and(|&m| matches!(s.run_of(m), Some(Run::App { .. })));
         if on_app && launcher {
             rows.push(Row { text: launcher::HELP.into(), dim: true, ..Default::default() });
+        }
+        if let Some(Run::Line(line)) = matches.get(selected).and_then(|&m| s.run_of(m)) {
+            let does = extension_host::line(line).map(|l| l.does).unwrap_or_default();
+            let help: Vec<_> = ["Enter", "Shift+Enter"].iter().zip(&does).filter_map(|(key, does)| Some(format!("{key}  {}", does.as_ref()?.label()))).collect();
+            if !help.is_empty() {
+                rows.push(Row { text: help.join("    "), dim: true, ..Default::default() });
+            }
         }
         items.extend(if centered { self.overlay.finder(target, rows, shown + OTHER) } else { self.overlay.bar(target, rows) });
         items
@@ -2602,6 +2733,7 @@ impl App {
     }
 
     fn end(&mut self) {
+        extension_host::close_list();
         self.let_go();
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;

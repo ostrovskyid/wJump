@@ -201,7 +201,7 @@ impl Default for Config {
             dock_buttons: vec![],
             dock_left: vec![Part::Apps, Part::Windows],
             dock_middle: vec![Part::Desktops],
-            dock_right: vec![Part::Buttons, Part::Tray, Part::Language, Part::Clock],
+            dock_right: vec![Part::Buttons, Part::Extensions, Part::Tray, Part::Language, Part::Clock],
             taskbar: true,
             other_windows: false,
             menus_in_search: true,
@@ -727,7 +727,7 @@ mod tests {
         assert_eq!((c.dock_left.as_slice(), c.dock_middle.len()), (&[Part::Desktops, Part::Windows][..], 0));
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("dock = leader\ndock_left = clock");
-        assert_eq!((c.dock, c.dock_right.as_slice()), (Shown::Leader, &[Part::Buttons, Part::Tray, Part::Language][..]));
+        assert_eq!((c.dock, c.dock_right.as_slice()), (Shown::Leader, &[Part::Buttons, Part::Extensions, Part::Tray, Part::Language][..]));
         assert_eq!(problems, ["dock_right: clock is on another side, too"]);
         assert_eq!(Config::parse("dock = auto").0.dock, Shown::Auto);
         assert_eq!(Config::parse("[chrome]\ndock = on").1.len(), 1);

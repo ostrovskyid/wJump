@@ -21,6 +21,8 @@ pub struct Known {
     pub typed: Vec<(String, u32)>,
     /// It is the app the user is in now.
     pub is_active: bool,
+    /// Typed first, it means this one, and what follows is for it.
+    pub word: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,7 +82,7 @@ impl Habits {
     pub fn known(&self, id: &str, now: u64) -> Known {
         let Some(used) = self.used.get(id) else { return Known::default() };
         let typed = self.typed.iter().filter_map(|(text, all)| Some((text.clone(), *all.get(id)?)));
-        Known { score: (used.score(now) * 100.0) as u32, last: used.last, typed: typed.collect(), is_active: false }
+        Known { score: (used.score(now) * 100.0) as u32, last: used.last, typed: typed.collect(), ..Default::default() }
     }
 
     pub fn parse(file: &str) -> Self {

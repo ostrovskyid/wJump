@@ -155,7 +155,7 @@ dock_buttons = mute, sequence x: Mail, layout W: Work
 dock_tray    = Slack, OneDrive
 dock_left    = apps, windows
 dock_middle  = desktops
-dock_right   = buttons, tray, language, date, clock
+dock_right   = buttons, extensions, tray, language, date, clock
 ```
 
 **Pinned apps** come first and always have the same number: the first one is `1`, also after a restart. An app that isn't open is
@@ -169,12 +169,55 @@ pinned apps is kept in the settings; that of windows lasts until wJump quits.
 `Shift` the menu of the icon opens, and its entries get letters. The ones you pick in the settings are always on the dock. Windows
 names the icons but not their apps, so one whose app can't be found shows its name.
 
+**An app that wants you,** for example because of a new message, turns amber on the dock, and so does the dot of its desktop if it
+is on another one. `Shift+W` after the leader key goes to it, to the last one first. Whether an app asks for you is up to the app: it is the same
+sign that makes its button on the taskbar flash.
+
 **Buttons** run commands, your sequences and saved window layouts, and show the keys that do the same after the leader key.
 Both can be chosen from lists in the settings.
 
 **Without the taskbar:** *Hide the taskbar* in the same place hides that of Windows completely, with or without the dock. It is back
 when wJump quits, also after a crash. Meanwhile the Win key still opens the Start menu, the leader key and `u` the icons next to
 the clock, and "wJump settings" is in the list of apps.
+
+### Extensions
+
+Small programs of your own for the launcher and the dock: any script or exe. An extension is a folder with a file
+`extension.ini`. The folders are in `extensions`, next to the settings (Settings, **Extensions**, "Open the folder"). Four
+examples can be added there: close a process, keep the PC awake, GitHub notifications, sessions of Claude Code.
+
+```ini
+name    = Close a process
+command = powershell -NoProfile -ExecutionPolicy Bypass -File processes.ps1
+# Optional: type "kill chrome" in the launcher
+word    = kill
+# nothing, list or text
+shows   = list
+# nothing, typed (what follows the word) or selected (the selected text)
+input   = nothing
+# Optional: prints the line for the dock, this often
+bar     = bar.cmd
+every   = 60s
+```
+
+What a program prints, with a Tab between the parts:
+
+- **list:** `title`, `detail`, what `Enter` does, what `Shift+Enter` does. That is `open` with an address or file, `copy`
+  with a text, or `run` with anything: this starts the program again and hands it over. Without it `Enter` copies the title.
+- **text:** lines to read. `Enter` copies one, `Shift+Enter` all.
+- **nothing:** the first line is shown for a moment. The program may go on.
+- **bar:** a short text, and `green`, `yellow` or `red`. Nothing is shown if it prints nothing. A click starts `command`.
+  The dock needs `extensions` in one of its parts.
+
+The program gets text on its standard input, never as part of a command. The variable `WJUMP` says why it runs: `start`,
+`run` or `bar`. It should write UTF-8.
+
+An extension can do all that you can, so it starts only after you **allowed it in the settings**, and has to be allowed again when
+a file in its folder changes. Files outside of its folder are not watched, and temporary files belong somewhere else.
+
+A list ends its program when it closes. For the dock nothing runs while the dock is hidden or the PC is locked, and what fails three times
+is paused until you click it. The settings show what the runs cost. To start one with a key after the leader key, or as a step of a
+sequence, write `run "folder"`.
 
 ### With the mouse
 
@@ -187,7 +230,8 @@ To drag an item, press the button on its hint and let go where the item should b
 ### Searching
 
 Every search is fuzzy: type parts of words in any order (`as sav` finds "Save as") or leave letters out
-(`ntpd` finds "Notepad"). Exact matches come first.
+(`ntpd` finds "Notepad"). Exact matches come first. If nothing matches well, one wrong, swapped or extra letter in a word
+is forgiven, too (`notrpad`), from four letters on and if the first letter is right.
 
 ### Leader key
 
@@ -223,6 +267,7 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `g` | click anywhere with a grid, see below |
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
 | `k`, hint, key | give an item a key of its own, see below |
+| `W` | go to the app that wants you, the one that is amber on the dock |
 | `O`, hint | click something, also in another window, and come back to the text you were typing |
 | `F`, then `Q W E` `A S D` `Z X C` or an arrow | short hints only in that ninth or half of the window |
 | `Q` | record a sequence of your own, and stop recording, see below |

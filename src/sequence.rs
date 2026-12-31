@@ -15,6 +15,8 @@ pub enum Step {
     Click(Action, String),
     /// Milliseconds.
     Wait(u32),
+    /// Start the extension in this folder.
+    Run(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +62,7 @@ fn parse_steps(text: &str) -> Result<Vec<Step>, String> {
                 let ms = next().and_then(|n| n.parse().ok()).filter(|n| (1..=MAX_WAIT).contains(n));
                 Step::Wait(ms.ok_or(format!("wait needs milliseconds, from 1 to {MAX_WAIT}"))?)
             }
+            "run" => Step::Run(next().ok_or("run needs the folder of an extension, as in run \"processes\"")?),
             other => match CLICKS.iter().find(|c| c.0 == other) {
                 Some(&(kind, action)) => {
                     Step::Click(action, next().ok_or(format!("{kind} needs a name, as in {kind} \"Save as\""))?)
@@ -72,7 +75,7 @@ fn parse_steps(text: &str) -> Result<Vec<Step>, String> {
 }
 
 /// Splits at spaces, but not inside quotes. Two quotes inside a quoted text are one quote.
-fn words(text: &str) -> Result<Vec<(String, bool)>, String> {
+pub fn words(text: &str) -> Result<Vec<(String, bool)>, String> {
     let mut out = vec![];
     let mut rest = text.trim_start();
     while !rest.is_empty() {
@@ -117,6 +120,7 @@ pub fn written(steps: &[Step]) -> String {
         Step::Type(t) => format!("type \"{}\"", quoted(t)),
         Step::Click(action, t) => format!("{} \"{}\"", click_word(*action).unwrap_or("click"), quoted(t)),
         Step::Wait(ms) => format!("wait {ms}"),
+        Step::Run(id) => format!("run \"{}\"", quoted(id)),
     };
     steps.iter().map(step).collect::<Vec<_>>().join(" ")
 }

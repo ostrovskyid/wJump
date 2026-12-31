@@ -2,6 +2,7 @@
 //! It shows a local page in the web view built into Windows; all checks and files are handled here.
 
 use crate::app::{MSG_PAUSE, MSG_RELOAD};
+use crate::extension_host;
 use crate::config::Config;
 use crate::{apps, files};
 use crate::tray_icons;
@@ -109,6 +110,20 @@ fn show_recorded() {
     }
 }
 
+fn show_extensions(path: &Path) {
+    let examples = extension_host::EXAMPLES.iter().filter(|e| !extension_host::folder(path).join(e.0).exists());
+    reply("examples", &examples.map(|e| format!("{}\t{}", e.0, e.1)).collect::<Vec<_>>().join("\n"));
+    reply("extensions", &extension_host::overview(path));
+}
+
+fn extensions_changed(path: &Path, result: std::io::Result<()>) {
+    match result {
+        Ok(()) => tell_app(MSG_RELOAD, 0),
+        Err(e) => reply("bad", &format!("That did not work: {e}")),
+    }
+    show_extensions(path);
+}
+
 fn handle(hwnd: HWND, kind: &str, body: &str) {
     let path = STATE.with_borrow(|s| s.path.clone());
     match kind {
@@ -140,6 +155,23 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
                 apps::now();
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), MSG_APPS, WPARAM(0), LPARAM(0)) };
             });
+        }
+        "extensions" => show_extensions(&path),
+        "allow" => {
+            let (id, sum) = body.split_once('\n').unwrap_or((body, ""));
+            extensions_changed(&path, extension_host::allow(&path, id, Some(sum).filter(|s| !s.is_empty())));
+        }
+        "example" => {
+            let added = extension_host::add_example(&path, body);
+            if added.is_ok() {
+                reply("info", "Added. Look at what it runs, then allow it");
+            }
+            extensions_changed(&path, added);
+        }
+        "folder" => {
+            let folder = extension_host::folder(&path);
+            let _ = std::fs::create_dir_all(&folder);
+            let _ = std::process::Command::new("explorer.exe").arg(folder).spawn();
         }
         "icons" => reply("icons", &tray_icons::names().join("\n")),
         "layouts" => reply("layouts", &files::load_scenes(&path).letters().iter().collect::<String>()),

@@ -49,6 +49,7 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern System.IntPtr MonitorFromWindow(System.IntPtr h, uint flags);
 [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(System.IntPtr m, int kind, out uint x, out uint y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, int data, System.UIntPtr extra);
+[DllImport("user32.dll")] public static extern bool FlashWindowEx(int[] info);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
 '@ -ReferencedAssemblies System.Drawing.Primitives
@@ -802,7 +803,8 @@ try {
             $n = ShownCount; Guard; Down $WIN; Tap 0x87; Up $WIN; Start-Sleep -Milliseconds 300 # F24, which means nothing
             Check 'Win and another key is no tap, and no key stays down' ((ShownCount) -eq $n -and [W.U]::GetAsyncKeyState($WIN) -ge 0)
             Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
-            Check 'what was started is remembered' (WaitFor { (Lines "$dir\config.launcher") -match '^typed\t\d+\tcharac\t' } 1500)
+            # The letters themselves depend on the keyboard layout.
+            Check 'what was started is remembered' (WaitFor { (Lines "$dir\config.launcher") -match '^typed\t\d+\t\w{6}\t.*charmap' } 1500)
         } finally { Maps | Stop-Process; $hwnd = $first; [void](WaitFor { (Maps).Count -eq 0 } 2000); FocusTarget }
     }
     #endregion
@@ -834,6 +836,18 @@ try {
     [void][W.U]::SetCursorPos($r[0] + 30, ($r[1] + $r[3]) / 2); Start-Sleep -Milliseconds 100
     [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
     Check 'a click on a window there goes to it' (WaitFor { (Active) -eq $first } 1500)
+    # The other window wants the user, as with a new message.
+    function Ambers { # in one line of pixels, below the top of the items
+        $line = [Drawing.Bitmap]::new($r[2] - $r[0], 1); $g = [Drawing.Graphics]::FromImage($line)
+        $g.CopyFromScreen($r[0], $r[1] + 5 * $dpi / 96, 0, 0, $line.Size); $g.Dispose()
+        @(0..($line.Width - 1) | Where-Object { ($line.GetPixel($_, 0).ToArgb() -band 0xFFFFFF) -eq 0xF2C55C }).Count; $line.Dispose()
+    }
+    function Flash($h) { $i = [int[]]::new(8); $i[0] = 32; [BitConverter]::GetBytes([long]$h).CopyTo(($b = [byte[]]::new(8)), 0); $i[2] = [BitConverter]::ToInt32($b, 0); $i[3] = [BitConverter]::ToInt32($b, 4); $i[4] = 2; $i[5] = 3; [void][W.U]::FlashWindowEx($i) }
+    $hwnd = $first; FocusTarget; Start-Sleep -Milliseconds 300; $quiet = Ambers
+    Flash $other; [void](WaitFor { (Ambers) -gt 20 } 1500); $flashing = Ambers
+    Leader 'W'; $went = WaitFor { (Active) -eq $other } 1500
+    [void](WaitFor { (Ambers) -eq 0 } 1500); $after = Ambers
+    Check "a window that flashes is amber, and leader, W goes there (amber pixels: $quiet, $flashing, $after; went: $went)" ($quiet -eq 0 -and $flashing -gt 20 -and $went -and $after -eq 0)
     # The active window goes one place to the right and back, with keys.
     $hwnd = $first; FocusTarget
     DockTab; Down $SHIFT; Tap 0x4C; Up $SHIFT; Start-Sleep -Milliseconds 200; Tap $ESC
@@ -899,6 +913,13 @@ try {
     $r = [int[]]::new(4); [void][W.U]::GetWindowRect((Bar), $r)
     $hwnd = $first; FocusTarget
     Shifted 0x31; $open = OverlayVisible; Tap $ESC; Check 'Shift and a number open the menu of a window on the dock, Esc closes it' ($open -and (WaitFor { -not (OverlayVisible) } 1000) -and (Active) -eq $first)
+    # On a window on the dock, right of the name of the icon that isn't there yet.
+    $x = [int]($r[0] + 200 * $dpi / 96); [void][W.U]::SetCursorPos($x, ($r[1] + $r[3]) / 2); Start-Sleep -Milliseconds 100
+    [W.U]::mouse_event(8, 0, 0, 0, 0); [W.U]::mouse_event(16, 0, 0, 0, 0)
+    $open = WaitFor { OverlayVisible } 1500; Start-Sleep -Milliseconds 150
+    $m = [int[]]::new(4); [void][W.U]::GetWindowRect([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), $m); Tap $ESC; [void](WaitFor { -not (OverlayVisible) } 1000)
+    Check "a right-click opens the menu next to the item (mouse $x, dock ends at $($r[3]), menu $m)" ($open -and [Math]::Abs($m[1] - $r[3]) -lt 60 -and $m[0] -le $x -and $m[2] -gt $x)
+    FocusTarget
     Shifted 0x31; Tap 0x58; Check 'X maximizes it' (WaitFor { [W.U]::IsZoomed($first) } 1500)
     Shifted 0x31; Tap 0x58; Check 'and X again brings its size back' (WaitFor { -not [W.U]::IsZoomed($first) } 1500)
     # The first item is the icon of another test window. Its menu belongs to no window that was active before.
@@ -920,6 +941,35 @@ try {
     Start-Sleep -Milliseconds 300; $hwnd = $first; FocusTarget
     $n = ShownCount; Leader 'u'; Check 'leader, u shows all icons' (WaitFor { (ShownCount) -gt $n } 2500); Tap $ESC; Start-Sleep -Milliseconds 300
     Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"; FocusTarget
+    #endregion
+    #region extensions
+    # A list with input that was typed, a line that runs the extension again, and one that shows nothing, by its key.
+    function Extension($id, $ini, $script) {
+        $folder = "$dir\extensions\$id"; [void](New-Item -ItemType Directory -Force $folder)
+        [IO.File]::WriteAllText("$folder\extension.ini", $ini); [IO.File]::WriteAllText("$folder\go.cmd", $script)
+        # As the settings do it: length and contents of each name and file.
+        $all = [IO.MemoryStream]::new()
+        foreach ($name in 'extension.ini', 'go.cmd') { foreach ($part in [Text.Encoding]::UTF8.GetBytes($name), [IO.File]::ReadAllBytes("$folder\$name")) { $all.Write([BitConverter]::GetBytes([uint64]$part.Length)); $all.Write($part) } }
+        Add-Content "$dir\config.allowed" "$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($all.ToArray())).ToLower()) $id"
+    }
+    $ran = "$dir\ran.txt"
+    Extension 'quokkas' "name = Quokka list`nword = quokka`nshows = list`ncommand = go.cmd" "@if %WJUMP%==run (findstr `"^`" >`"$ran`") else (echo Alpha& echo Beta`tdetail`trun first 1`trun second 2)"
+    Extension 'silent' "name = Silent quokka`ncommand = go.cmd`nbar = go.cmd" "@if %WJUMP%==bar (echo quokka`tred) else (echo started>>`"$ran`")"
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ndock = on`nlaunch_hotkey = ctrl+shift+space`nsequence = x | Silent | run `"silent`""
+    function Launch { Guard; $n = ShownCount; Down $CTRL; Down $SHIFT; Tap $SPACE; Up $SHIFT; Up $CTRL; WaitShown $n }
+    function Extensions { @((Lines $log) -eq 'extension').Count }
+    function Ran($text) { WaitFor { "$(Lines $ran)" -like $text } 3000 }
+    Start-Sleep -Milliseconds 300; FocusTarget
+    Launch; $n = Extensions; TypeText 'quokka'; Tap $SPACE; TypeText 'beta'; Tap $ENTER
+    $open = WaitFor { (Extensions) -gt $n } 1500; Start-Sleep -Milliseconds 700
+    Check 'the word of an extension opens its list' ($open -and (OverlayVisible) -and (Active) -eq $first)
+    Tap $ENTER; Check 'what was typed after the word chose the line, and Enter runs it' (Ran 'first 1*')
+    Launch; TypeText 'quokka'; Tap $ENTER; Start-Sleep -Milliseconds 700; TypeText 'beta'; Down $SHIFT; Tap $ENTER; Up $SHIFT
+    Check 'Shift+Enter runs the second action' (Ran 'second 2*')
+    Remove-Item $ran; Start-Sleep -Milliseconds 300; FocusTarget; Leader 'x'; Check 'a key after the leader key starts one' (Ran 'started*')
+    Add-Content "$dir\extensions\silent\go.cmd" "`r`n"; Remove-Item $ran; Leader 'x'
+    Check 'one that was changed does not start, and says so' ((WaitFor { OverlayVisible } 1500) -and -not (Test-Path $ran))
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"; Start-Sleep -Milliseconds 300; FocusTarget
     #endregion
     #region taskbar
     function Taskbar { [W.U]::IsWindowVisible([W.U]::FindWindow('Shell_TrayWnd', [NullString]::Value)) }

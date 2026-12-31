@@ -14,6 +14,8 @@ pub enum Part {
     Buttons,
     /// Icons of apps that are next to the clock of the taskbar.
     Tray,
+    /// What extensions have to say.
+    Extensions,
     Desktops,
     Language,
     Date,
@@ -21,7 +23,7 @@ pub enum Part {
 }
 
 pub const PARTS: &[(&str, Part)] =
-    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("desktops", Part::Desktops), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
+    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("extensions", Part::Extensions), ("desktops", Part::Desktops), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
 
 /// When the dock is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +208,8 @@ pub enum Go {
     Tray(usize),
     /// All of them.
     AllIcons,
+    /// By its number in `extension_host`.
+    Extension(usize),
     /// Windows that found no room: the list of all.
     More,
     /// Counted from 0.

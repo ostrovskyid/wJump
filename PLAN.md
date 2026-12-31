@@ -352,9 +352,22 @@ Keys, not final:
 
 **Done when** it can stay on all day, no window lies under it, and hints are as fast as without it.
 
+## Stage 40: small things from Smooth
+
+Added 2026-12-31, after another look at Smooth. Only ideas: its code is GPL and wJump is MIT, so none of it is copied. Not
+wanted from it: glass, animations, live previews, weather, song words, a to-do list, a calendar panel.
+
+- [x] A window that wants the user turns amber on the dock, also the dot of its desktop. Leader, `W` goes to the last one
+- [x] A wrong, swapped or extra letter in the search still finds the name, if nothing else matches well
+- [ ] Maybe, as a setting: parts of the dock in rounded groups, a line under open apps, rings for processor and memory
+
 ## Stage 26: status
 
+One part of the dock that shows what matters now, and takes no space otherwise. The most important one if there are
+several; one key does what it is for.
+
 - [ ] Mode, keys typed so far, recording, CapsLock layer, paused
+- [ ] A login code: copy it. A timer: stop it. Music: pause it. The microphone is in use
 
 ## Stage 27: the palette in the bar
 
@@ -499,41 +512,30 @@ Measured: opens in 15-33 ms with 305 entries. Memory at rest 8.5 MB as before, 1
 
 ## Stage 36: extensions for the launcher
 
-An extension is a folder with a small settings file and any program or script: PowerShell, Python, an exe. wJump starts
-it when needed, reads lines from it and shows them. Afterwards it is gone, so it costs no memory at rest.
+Built 2026-12-31. An extension is a folder with a small settings file and any program or script. wJump starts it when needed,
+reads lines from it and shows them. Afterwards it is gone, so it costs no memory at rest. The format is in the README.
 
-```
-name    = Processes
-command = pwsh -File list.ps1
-word    = kill
-shows   = list
-```
-
-- [ ] Kinds: do something and close; a list to choose from; a text to read. A line has a title, a detail and its actions
-- [ ] What is typed or selected can be handed over, as text on its input and never as part of a command line
-- [ ] One that is slow or hangs never blocks the field; it is stopped when the field closes
-- [ ] Runs with all rights of the user, so a new or changed one starts only after the user agreed to it in the settings
-- [ ] Keys for a service are kept in the Credential Manager of Windows, never in the settings file or an export
-- [ ] Its commands can get a letter after the leader key and be steps of a sequence
-- [ ] First ones, as examples: keep the PC awake, close a process, GitHub through `gh`, sessions of Claude Code
+- [x] Kinds: do something and close; a list to choose from; a text to read. A line has a title, a detail and two actions
+- [x] What is typed or selected can be handed over, as text on its input and never as part of a command line
+- [x] One that is slow or hangs never blocks the field; it is stopped when the field closes
+- [x] Runs with all rights of the user, so a new or changed one starts only after the user agreed to it in the settings
+- [ ] Keys for a service in the Credential Manager of Windows. Left until an extension needs one: `gh` keeps its own
+- [x] It can get a letter after the leader key and be a step of a sequence: `run "folder"`
+- [x] First ones, as examples: keep the PC awake, close a process, GitHub through `gh`, sessions of Claude Code
 
 Raycast's own extensions can't run: they are written for Node and React, which is where the memory goes. There is no store;
 an extension is copied into the folder.
 
-**Done when** a new one can be written in ten lines and `tests/` has one that hangs, one that fails and one with 10,000 lines.
-
 ## Stage 37: extensions for the dock
 
-Needs stages 25 and 36. The same folder and file, with `shows = bar` and `every = 60s`.
+Built 2026-12-31. The same folder and file, with `bar = program` and `every = 60s`, and `extensions` as a part of the dock.
 
-- [ ] The program prints one line for the bar: text, and a color if something is wrong. A click or its letter runs an action
-      or opens its list
-- [ ] No more often than every 5 seconds; not while the bar is hidden or the screen is locked. One that fails three times
+- [x] The program prints one line for the dock: text, and a color. A click starts the extension or opens its list
+- [x] No more often than every 5 seconds; not while the dock is hidden or the screen is locked. One that fails three times
       is paused and says so
-- [ ] The settings show what each one costs: time per run, and how often
-- [ ] First ones: next event of the calendar, unread GitHub notifications, PC kept awake
-
-**Done when** the cost at rest is measured with none and with three of them.
+- [x] The settings show what each one costs: time per run, and how often
+- [x] First ones: unread GitHub notifications, PC kept awake
+- [ ] Next event of the calendar. Needs a way to the calendar: repeated events make a calendar file hard to read right
 
 ## Stage 38: without Raycast
 

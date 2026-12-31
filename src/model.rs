@@ -123,6 +123,10 @@ pub enum Run {
     /// A page of Windows' settings, by its number in `launcher::PAGES`.
     Page(usize),
     Power(Power),
+    /// One of the user's extensions, by its number in `extension_host`.
+    Extension(usize),
+    /// A line that the extension printed that is running.
+    Line(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +198,8 @@ pub enum Find {
     Palette,
     /// Apps, windows, pages of Windows' settings and wJump's own commands, by name.
     Launcher,
+    /// What an extension prints, line by line.
+    Extension,
     /// The entries of closed classic menus, to repeat one.
     Menus,
     /// The items of a menu that a click just opened.

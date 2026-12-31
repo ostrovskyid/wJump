@@ -39,10 +39,11 @@ const TYPING: [(&str, &str); 10] = [
 ];
 
 /// Commands that share a line, or the sheet would not fit on a small screen.
-const TOGETHER: [(&[Command], &str); 15] = [
+const TOGETHER: [(&[Command], &str); 17] = [
     (&[Command::Palette, Command::Launcher], "Find a window or action, start an app"),
     (&[Command::Hover, Command::MiddleClick], "Move the mouse to an item, middle-click"),
     (&[Command::Copy, Command::CopyLink], "Copy the text of an item, the address of a link"),
+    (&[Command::Back, Command::Waiting], "Go back to the last window or field, to the app that wants you"),
     (&[Command::Notifications, Command::History], "Click in a notification, in the last ones"),
     (&[Command::FocusLeft, Command::FocusDown, Command::FocusUp, Command::FocusRight], "Go to the window left, below, above, right"),
     (&[Command::SnapLeft, Command::SnapRight], "Left half, right half"),
@@ -55,6 +56,7 @@ const TOGETHER: [(&[Command], &str); 15] = [
     (&[Command::TakeLeft, Command::TakeRight], "Take this window to the left, right"),
     (&[Command::VolumeDown, Command::VolumeUp], "Quieter, louder"),
     (&[Command::PreviousTrack, Command::NextTrack], "Previous track, next track"),
+    (&[Command::PlayPause, Command::Mute], "Play or pause, sound off or on"),
 ];
 /// Their lists have a section each, whose title has the key.
 const LISTS: [Command; 3] = [Command::Windows, Command::Desktops, Command::Sound];
@@ -101,10 +103,6 @@ pub fn sections(c: &Config) -> Vec<Section> {
     let direct = c.desktop_keys.hotkey(1).map_or(String::new(), |k| format!(", as {}-9", shown(k)));
     desktops.rows.push(("1-9".into(), format!("Go to that desktop{direct}")));
     desktops.rows.push(("Shift+1-9".into(), "Take this window there".into()));
-    let mut leader = group("Leader".into(), Group::Main);
-    if c.dock != Shown::Never {
-        leader.rows.push(("1-9 Tab".into(), "Window on the dock (Shift: its menu), walk along it".into()));
-    }
     let mut list = vec![("a-z", "Go to that window"), ("Shift+a-z", "Close it"), ("1-9 a-z", "Send it to that desktop")];
     if c.alt_tab {
         list.push(("Alt+Tab", "Opens the list, too"));
@@ -132,7 +130,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
             &[("q w e a s d z x c", "Zoom in"), ("Space", "Click"), ("m", "Go on with the mouse")],
         ),
         desktops,
-        leader,
+        group("Leader".into(), Group::Main),
         group(format!("Leader, {}: windows", opens("key_windows")), Group::Windows),
         section("List of windows", &list),
         section(
@@ -148,10 +146,20 @@ pub fn sections(c: &Config) -> Vec<Section> {
         ),
         section(
             "Scroll",
-            &[("j k", "Down, up"), ("d u", "Page down, up"), ("h l", "Left, right"), ("g G", "Top, end"), ("Tab 1-9", "Another area")],
+            &[("j k h l", "Down, up, left, right"), ("d u g G", "Page down, up, top, end"), ("Tab 1-9", "Another area")],
         ),
         group(format!("Leader, {}: sound", opens("key_sound")), Group::Sound),
     ];
+    if c.dock != Shown::Never {
+        all.push(section(
+            "Leader: the dock",
+            &[
+                ("1-9", "Go to that window, with Shift its menu"),
+                ("Tab h l", "Walk along it, with Shift move the item"),
+                ("Tab Enter", "Open the item, with Shift its menu"),
+            ],
+        ));
+    }
     let own = c.sequences.iter().map(|s| (s.key.to_string(), s.name.clone()));
     if !c.sequences.is_empty() {
         all.push(Section { title: "Leader: your sequences".into(), rows: own.collect() });

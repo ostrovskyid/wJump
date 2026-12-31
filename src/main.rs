@@ -15,6 +15,8 @@ mod desktop;
 mod dock;
 mod dock_menu;
 mod dock_window;
+mod extension;
+mod extension_host;
 mod files;
 mod google;
 mod grid;
