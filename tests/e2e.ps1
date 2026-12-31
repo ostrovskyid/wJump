@@ -942,6 +942,32 @@ try {
     $n = ShownCount; Leader 'u'; Check 'leader, u shows all icons' (WaitFor { (ShownCount) -gt $n } 2500); Tap $ESC; Start-Sleep -Milliseconds 300
     Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"; FocusTarget
     #endregion
+    #region status
+    # What the dock says is not in the log, only which kind of thing was acted on.
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ndock = on"
+    function Acts($kind) { $n = @((Lines $log) -like "status *$kind*").Count; Leader 'I'; WaitFor { @((Lines $log) -like "status *$kind*").Count -gt $n } 1500 }
+    $caps = { [Windows.Forms.Control]::IsKeyLocked('CapsLock') }; $was = & $caps
+    if (-not $was) { Tap 0x14 }
+    Check 'leader, I turns CapsLock off' ((Acts 'CapsLock') -and (WaitFor { -not (& $caps) } 1500))
+    if ($was) { Tap 0x14 }
+    if ($canCopy) {
+        Set-Clipboard 'before'
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$here\toast.ps1"
+        Start-Sleep -Milliseconds 2500
+        Check 'a login code that came is copied' ((Acts 'Code') -and (WaitFor { (Get-Clipboard -Raw) -eq '482913' } 1500))
+        Check 'and is not in the log' (-not (Get-Content -Raw $log).Contains('482913'))
+    }
+    # A player without a sound. One of the user's that plays would come first, and must not be paused.
+    $player = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$here\player.ps1`"", "`"$dir\player.txt`""
+    if (-not (WaitFor { (Lines "$dir\player.txt") -contains 'Playing' } 8000)) { 'SKIP  the player, as it did not start' }
+    elseif ((Lines "$dir\player.txt") -contains 'others') { 'SKIP  the player, as another one plays' }
+    else {
+        Start-Sleep -Milliseconds 700
+        $paused = (Acts 'Playing') -and (WaitFor { @(Lines "$dir\player.txt")[-1] -eq 'Paused' } 2000); Start-Sleep -Milliseconds 700
+        Check 'what plays is paused, and goes on' ($paused -and (Acts 'Paused') -and (WaitFor { @(Lines "$dir\player.txt")[-1] -eq 'Playing' } 2000))
+    }
+    if (-not $player.HasExited) { $player.Kill() }
+    #endregion
     #region extensions
     # A list with input that was typed, a line that runs the extension again, and one that shows nothing, by its key.
     function Extension($id, $ini, $script) {
@@ -982,6 +1008,9 @@ try {
         $n = ShownCount; Leader 'u'; $icons = WaitFor { (ShownCount) -gt $n } 3000; Tap $ESC; Start-Sleep -Milliseconds 600
         Check 'its hidden icons still get hints' $icons
         FocusTarget; Check 'after that it is hidden again' (WaitFor { -not (Taskbar) } 2000)
+        Leader 'T'; $there = WaitFor { Taskbar } 2000; Tap 0x5B; Start-Sleep -Milliseconds 700; Tap $ESC; Start-Sleep -Milliseconds 400; FocusTarget; Start-Sleep -Milliseconds 300
+        Check 'leader, T shows it, also when another window becomes active' ($there -and (Taskbar))
+        Leader 'T'; Check 'and hides it again' (WaitFor { -not (Taskbar) } 2000)
     } finally { Reload $base }
     Check 'and it comes back' ((WaitFor { (Taskbar) -eq $had } 2000) -and -not (Test-Path "$dir\config.taskbar"))
     #endregion

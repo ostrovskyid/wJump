@@ -21,6 +21,8 @@ static NOTE: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub struct Hidden {
     /// It is there for a moment, see `lend`.
     lent: Cell<bool>,
+    /// The user wants to see it, until they say otherwise.
+    wanted: Cell<bool>,
 }
 
 impl Hidden {
@@ -38,7 +40,7 @@ impl Hidden {
             return Err(e);
         }
         *NOTE.lock().unwrap() = Some(note);
-        let hidden = Self { lent: Cell::new(false) };
+        let hidden = Self { lent: Cell::new(false), wanted: Cell::new(false) };
         hidden.start();
         Ok(hidden)
     }
@@ -46,8 +48,17 @@ impl Hidden {
     /// Also when Explorer was started again.
     pub fn start(&self) {
         // One that hides itself takes no strip of the screen.
+        self.wanted.set(false);
         set_state(state() | ABS_AUTOHIDE);
         self.look();
+    }
+
+    /// Shows it until this is called again. Returns whether it is there now.
+    pub fn toggle(&self) -> bool {
+        let wanted = !self.wanted.get();
+        self.wanted.set(wanted);
+        if wanted { self.lend() } else { self.look() }
+        wanted
     }
 
     pub fn is_lent(&self) -> bool {
@@ -56,6 +67,9 @@ impl Hidden {
 
     /// Windows shows it again now and then. This only looks, so it can be done often.
     pub fn look(&self) {
+        if self.wanted.get() {
+            return;
+        }
         if self.lent.take() {
             set_state(state() | ABS_AUTOHIDE);
         }

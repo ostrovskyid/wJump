@@ -7,9 +7,10 @@ use crate::dock::{self, Edge, Go, Item, Names, Numbers, Part, Placed, Shown};
 use crate::extension::Tone;
 use crate::icons::{Icons, Of};
 use crate::model::Rect;
+use crate::now::Now;
 use crate::overlay::{color, hint_of, present, text_size, to_windows, wide};
 use crate::virtual_desktop::{Desktops, Locator};
-use crate::{apps, desktop, extension_host, tray_icons};
+use crate::{apps, desktop, extension_host, now_host, tray_icons};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -130,6 +131,7 @@ fn wants_user(window: isize) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Status {
     desktops: (usize, usize),
+    now: Option<Now>,
     language: Option<String>,
     date: String,
     time: String,
@@ -427,6 +429,7 @@ impl Dock {
             Part::Desktops => (0..self.status.desktops.0)
                 .map(|d| Item { go: Go::Desktop(d), number: None, keys: String::new(), text: String::new(), active: d == self.status.desktops.1 })
                 .collect(),
+            Part::Status => self.status.now.map_or(vec![], |n| one(Go::Now, n.text())),
             Part::Language => self.status.language.as_deref().map_or(vec![], |l| one(Go::Language, l)),
             Part::Date => one(Go::Date, &self.status.date),
             Part::Clock => one(Go::Clock, &self.status.time),
@@ -717,6 +720,7 @@ impl Scene {
                 left += self.icon_size() + px(GAP);
             }
             let color = match p.item.go {
+                Go::Now => tone(now_host::current().map_or(Tone::Usual, Now::tone), look),
                 Go::Extension(i) => tone(extension_host::tone(i), look),
                 go if wants(go) && !p.item.active => look.bar_color,
                 _ => look.bar_text_color,
@@ -761,7 +765,7 @@ fn is_covered() -> bool {
 
 fn status() -> Status {
     let desktops = Desktops::read();
-    Status { desktops: (desktops.count(), desktops.current), language: language(), date: date(), time: time() }
+    Status { desktops: (desktops.count(), desktops.current), now: now_host::current(), language: language(), date: date(), time: time() }
 }
 
 /// The language that is typed in the active window, as "EN". None if there is only one.

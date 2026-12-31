@@ -62,7 +62,7 @@ try {
   const tips = () => js(`[...document.querySelectorAll('[data-tip]')].map(b => b.dataset.tip).join()`);
   check('tips wait until it is known what is used', (await text('tiplist')).includes('after 10 more') && await tips() === '', await text('tiplist'));
   // All but one are used, so the day does not matter.
-  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'waiting', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
+  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'waiting', 'now', 'taskbar', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
   writeFileSync(join(dir, 'config.usage'), used.map(n => `key_${n} 1\n`).join('') + 'hotkey key_hints 1\n');
   await js(`home()`);
   check('tips are about commands that are not used', await until(async () => await tips() === 'scroll_hotkey,Windows,key_drag'), await tips());
@@ -133,7 +133,7 @@ try {
   await does('lesson: grid', onStar); await does('lesson: mouse', onStar);
   await begin('windows');
   check('keys that were changed are named', (await text('task')).includes('Ctrl+K W Shift+Z'), await text('task'));
-  check('there is a lesson for the dock if it is on', await js(`LESSONS.find(l => l.id === 'dock').steps.filter(usable).length === 3`));
+  check('there is a lesson for the dock if it is on', await js(`LESSONS.find(l => l.id === 'dock').steps.filter(usable).length === 4`));
   await does('a step can be skipped', `document.getElementById('skip').click()`);
   await begin('items');
   await does('lesson: key of its own', `${button('Daily report')}.click()`);
@@ -156,6 +156,7 @@ try {
   await does('lesson: go to a window on the dock', `dispatchEvent(new Event('blur')); dispatchEvent(new Event('focus'))`);
   await does('lesson: menu on the dock', `dispatchEvent(new CustomEvent('practice', { detail: 'closed' }))`);
   await does('lesson: an app that wants you', `dispatchEvent(new Event('blur'))`);
+  await does('lesson: the status', pasteIt('482913'));
   await begin('arrange');
   const move = (...place) => `dispatchEvent(new CustomEvent('placed', { detail: [${place}] })); where = [${place}];`;
   await does('lesson: quarter', move(0, 0, 500, 500, 0));

@@ -359,6 +359,7 @@ wanted from it: glass, animations, live previews, weather, song words, a to-do l
 
 - [x] A window that wants the user turns amber on the dock, also the dot of its desktop. Leader, `W` goes to the last one
 - [x] A wrong, swapped or extra letter in the search still finds the name, if nothing else matches well
+- [x] Leader, `T` shows the hidden taskbar until it is pressed again
 - [ ] Maybe, as a setting: parts of the dock in rounded groups, a line under open apps, rings for processor and memory
 
 ## Stage 26: status
@@ -366,8 +367,12 @@ wanted from it: glass, animations, live previews, weather, song words, a to-do l
 One part of the dock that shows what matters now, and takes no space otherwise. The most important one if there are
 several; one key does what it is for.
 
-- [ ] Mode, keys typed so far, recording, CapsLock layer, paused
-- [ ] A login code: copy it. A timer: stop it. Music: pause it. The microphone is in use
+- [x] Recording: stop it. wJump is off in this app. CapsLock is on: turn it off
+- [x] A login code: copy it. Music: pause it. The microphone is in use: go to that app
+- [ ] A timer: stop it. Comes with the timer in stage 30
+
+Left out: the mode and the keys typed so far. They are on the screen already, and drawing the dock for each key would cost
+time while hints show.
 
 ## Stage 27: the palette in the bar
 

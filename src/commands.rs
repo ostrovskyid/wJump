@@ -18,6 +18,7 @@ pub enum Command {
     CopyCode,
     History,
     HiddenIcons,
+    Taskbar,
     CopyArea,
     DragTo,
     SelectText,
@@ -30,6 +31,8 @@ pub enum Command {
     Grid,
     FixLayout,
     Back,
+    /// What the dock shows as important right now.
+    Now,
     /// To the last window that flashed.
     Waiting,
     GiveKey,
@@ -129,6 +132,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::CopyCode, Group::Main, "key_code", 'C', "Copy the login code in a notification"),
     info(Command::History, Group::Main, "key_history", 'H', "Click in the list of last notifications"),
     info(Command::HiddenIcons, Group::Main, "key_icons", 'u', "Click an icon next to the clock"),
+    info(Command::Taskbar, Group::Main, "key_taskbar", 'T', "Show the hidden taskbar, or hide it again"),
     info(Command::SelectText, Group::Main, "key_select", 'v', "Select and copy text"),
     info(Command::CopyArea, Group::Main, "key_area", 'Y', "Copy text from a part of the screen"),
     info(Command::GoogleText, Group::Main, "key_google", 'q', "Select text and Google it"),
@@ -141,6 +145,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::Grid, Group::Main, "key_grid", 'g', "Click anywhere with a grid"),
     info(Command::FixLayout, Group::Main, "key_layout", 't', "Fix text typed in the wrong layout"),
     info(Command::Back, Group::Main, "key_back", 'o', "Go back to the last window or field"),
+    info(Command::Now, Group::Main, "key_now", 'I', "Act on the status on the dock"),
     info(Command::Waiting, Group::Main, "key_waiting", 'W', "Go to the app that wants you"),
     info(Command::GiveKey, Group::Main, "key_give", 'k', "Give an item a key of its own"),
     info(Command::ClickBack, Group::Main, "key_click_back", 'O', "Click something and come back"),

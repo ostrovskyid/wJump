@@ -296,8 +296,11 @@ fn tips(s: &State) -> String {
         if let Some((train, key)) = hotkey {
             return Some(fields([train, info.label, why, &help::shown(key)]));
         }
-        // Only the dock knows which app that is.
-        if info.setting == "key_waiting" && s.config.dock == crate::dock::Shown::Never {
+        if info.setting == "key_taskbar" && !s.config.hide_taskbar {
+            return None;
+        }
+        // Only the dock knows what these are about.
+        if matches!(info.setting, "key_waiting" | "key_now") && s.config.dock == crate::dock::Shown::Never {
             return None;
         }
         let keys = way_to(&s.config, info.setting)?;
@@ -386,6 +389,8 @@ fn setup(c: &Config, free: Option<char>) -> String {
     all.extend((c.launch_win && c.launch_hotkey.is_none()).then(|| ("launch".into(), "Win".into())));
     let on_dock = c.dock != Shown::Never && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Windows));
     all.extend(c.leader.filter(|_| on_dock).map(|k| ("dock".into(), help::shown(k))));
+    let has_status = c.dock != Shown::Never && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Status));
+    all.extend(has_status.then(|| ("status".into(), "1".into())));
     all.extend(c.alt_tab.then(|| ("alt_tab".into(), "Alt+Tab".into())));
     all.push(("names".into(), (c.type_names as u8).to_string()));
     let by = match c.select_by {

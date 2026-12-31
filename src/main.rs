@@ -35,6 +35,8 @@ mod letters;
 mod menus;
 mod model;
 mod mouse;
+mod now;
+mod now_host;
 mod ocr;
 mod opened;
 mod overlay;

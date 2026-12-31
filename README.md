@@ -155,7 +155,7 @@ dock_buttons = mute, sequence x: Mail, layout W: Work
 dock_tray    = Slack, OneDrive
 dock_left    = apps, windows
 dock_middle  = desktops
-dock_right   = buttons, extensions, tray, language, date, clock
+dock_right   = status, buttons, extensions, tray, language, date, clock
 ```
 
 **Pinned apps** come first and always have the same number: the first one is `1`, also after a restart. An app that isn't open is
@@ -173,8 +173,22 @@ names the icons but not their apps, so one whose app can't be found shows its na
 is on another one. `Shift+W` after the leader key goes to it, to the last one first. Whether an app asks for you is up to the app: it is the same
 sign that makes its button on the taskbar flash.
 
+**The status** is one place for what matters right now, and takes none otherwise. It needs `status` in one of the parts of the dock. `Shift+I`
+after the leader key or a click acts on it. If there are several, only the first of these shows:
+
+| It says | When | `Shift+I` |
+|---|---|---|
+| `REC` | your keys and clicks are recorded | stops it |
+| `off here` | wJump is off in this app | |
+| `code` | a notification with a login code came, up to three minutes ago. The code itself is not shown | copies it |
+| `CAPS` | CapsLock is on | turns it off |
+| `mic` | an app uses the microphone | goes to that app |
+| `playing`, `paused` | music or a video plays, or you paused it like this | pauses it, goes on |
+
 **Buttons** run commands, your sequences and saved window layouts, and show the keys that do the same after the leader key.
 Both can be chosen from lists in the settings.
+
+**To see the hidden taskbar for a while,** press `Shift+T` after the leader key. It stays until you press that again.
 
 **Without the taskbar:** *Hide the taskbar* in the same place hides that of Windows completely, with or without the dock. It is back
 when wJump quits, also after a crash. Meanwhile the Win key still opens the Start menu, the leader key and `u` the icons next to
@@ -267,6 +281,8 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `g` | click anywhere with a grid, see below |
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
 | `k`, hint, key | give an item a key of its own, see below |
+| `T` | show the hidden taskbar, or hide it again |
+| `I` | act on the status on the dock, see there |
 | `W` | go to the app that wants you, the one that is amber on the dock |
 | `O`, hint | click something, also in another window, and come back to the text you were typing |
 | `F`, then `Q W E` `A S D` `Z X C` or an arrow | short hints only in that ninth or half of the window |

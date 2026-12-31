@@ -132,6 +132,10 @@ pub enum Effect {
     /// Go to the window or text field from before.
     GoBack,
     GoToWaiting,
+    /// Shows the hidden taskbar, or hides it again.
+    ToggleTaskbar,
+    /// Does what the status on the dock is for.
+    ActOnNow,
     /// Give the element this key, or take it away.
     GiveKey(usize, Option<char>),
     Copy(String),
@@ -176,7 +180,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Extension(..) | Line(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
         )
     }
 }
@@ -378,6 +382,8 @@ impl Session {
             Command::Scene if self.scenes.is_empty() => Effect::Fail("No window layout is saved yet"),
             Command::Scene => self.show_mode(Mode::Letter { of: Slot::Scene, set: false }),
             Command::Back => Effect::GoBack,
+            Command::Taskbar => Effect::ToggleTaskbar,
+            Command::Now => Effect::ActOnNow,
             Command::Waiting => Effect::GoToWaiting,
             Command::Mouse => self.show_mode(Mode::Mouse),
             Command::Adjust => Effect::StartAdjusting,
@@ -1758,6 +1764,8 @@ mod tests {
         assert_eq!(after_leader("wmc").1, [Redraw, Redraw, SetMark('C')]);
         assert_eq!(after_leader("'c").1, [Redraw, GoToMark('C')]);
         assert_eq!(after_leader("o").1, [GoBack]);
+        assert_eq!(after_leader("I").1, [ActOnNow]);
+        assert_eq!(after_leader("T").1, [ToggleTaskbar]);
         assert_eq!(after_leader("W").1, [GoToWaiting]);
     }
 

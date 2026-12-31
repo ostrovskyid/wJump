@@ -17,13 +17,15 @@ pub enum Part {
     /// What extensions have to say.
     Extensions,
     Desktops,
+    /// What matters right now, one thing at most.
+    Status,
     Language,
     Date,
     Clock,
 }
 
 pub const PARTS: &[(&str, Part)] =
-    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("extensions", Part::Extensions), ("desktops", Part::Desktops), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
+    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("extensions", Part::Extensions), ("desktops", Part::Desktops), ("status", Part::Status), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
 
 /// When the dock is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +216,8 @@ pub enum Go {
     More,
     /// Counted from 0.
     Desktop(usize),
+    /// What matters right now.
+    Now,
     /// The next keyboard language.
     Language,
     /// These two open the calendar and the last notifications.

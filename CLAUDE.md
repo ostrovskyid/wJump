@@ -69,6 +69,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
 | `src/dock_menu.rs` | the menu of an app or window on the dock. No Windows code |
 | `src/tray_icons.rs` | icons next to the clock: which one a name means, and its program |
+| `src/now.rs`, `src/now_host.rs` | the status on the dock: what comes first, and the thread that watches microphone, players and notifications. The first has no Windows code |
 | `src/extension.rs` | extensions: `extension.ini`, the lines a program prints, which ones are allowed. No Windows code |
 | `src/extension_host.rs` | finds, checks and runs them; the lines for the dock |
 | `extensions/` | examples, built into the exe. For Windows PowerShell, in ASCII |
@@ -191,6 +192,9 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Windows that want the user** (`WAITING`): Windows tells the dock when one flashes, not when it stops, so it stays until the user
   goes there. The desktop of one that isn't here is asked for on a thread.
 - **Wrong letters in the search** (`slipped`) are only looked for if nothing matches well as typed, also not in another layout.
+- **Status on the dock** (`now_host.rs`): only while the dock has the part. Everything is told by Windows, never polled except CapsLock.
+  Codes, players and who listens never go to the log, and the code is never shown. The notes for the microphone are asked to tell
+  before they are read, or a change in between is missed.
 - **Pinned apps:** found by the name in the Start menu, as `apps::name_of` gives it for a window. They take the first numbers, so
   windows are numbered after them, whether the app is open or not. Buttons must show keys that work after the leader key.
 - **Places next to the dock** need the whole screen (`screen_at`): a dock that is always shown is not in the part that `screens` gives.
@@ -199,7 +203,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Shortcuts to desktops** are taken only for desktops that exist, and counted again when another window becomes active.
 - **Hidden taskbar:** the file `config.taskbar` says how it was before, for as long as it is hidden. Every way out must end in
   `restore`: quitting, shutting down, and the process `--guard-taskbar` after a crash. Windows shows it again now and then, so `look`
-  runs when another window becomes active. Tests must never leave it hidden.
+  runs when another window becomes active, but not while the user wants to see it (`toggle`). Tests must never leave it hidden.
 - **Dock that hides:** an invisible strip of one pixel stays at the edge, so Windows tells us when the mouse is there. Never watch the
   mouse for it. While it hides nothing is drawn and no timer runs. No animation: it has to be there at once.
 - **Repeat:** always finds the item again by name and type, menu entries by their path, not their number. Never click a remembered position: after

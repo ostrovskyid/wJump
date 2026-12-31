@@ -9,6 +9,8 @@ use crate::habits::{Habits, Known};
 use crate::letters::Letters;
 use crate::model::{Action, BarPlace, Element, Find, Found, Place, Rect, Run, BUTTON};
 use crate::picture::Picture;
+use crate::now::Now;
+use crate::now_host::{self, Watch};
 use crate::overlay::{scale, Icon, Item, Overlay, Row, MSG_CLICKED, MSG_TURNED};
 use crate::pointer::{self, Under};
 use crate::desktop::MouseInput;
@@ -210,6 +212,8 @@ struct App {
     playing: Option<Playing>,
     /// The user records a sequence.
     recording: Option<record_hook::Running>,
+    /// Only while the dock has a place for the status.
+    watch: Option<Watch>,
     /// It ended, and its steps are on their way.
     recorded: Option<Receiver<Recorded>>,
     /// Which hint letters items had before.
@@ -317,6 +321,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         opening: None,
         playing: None,
         recording: None,
+        watch: None,
         recorded: None,
         paused: false,
         off: false,
@@ -608,6 +613,13 @@ impl App {
     }
 
     fn set_up_dock(&mut self) {
+        let c = &self.base;
+        let has_status = c.dock != Shown::Never && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Status));
+        if !has_status {
+            self.watch = None;
+        } else if self.watch.is_none() {
+            self.watch = Watch::new().ok();
+        }
         match &mut self.dock {
             _ if self.base.dock == Shown::Never => self.dock = None,
             Some(dock) => dock.set_look(&self.base),
@@ -681,9 +693,33 @@ impl App {
                 }
             }
             Go::Desktop(number) => self.desktop_done(desktop::active(), virtual_desktop::go(virtual_desktop::To::Number(number))),
+            Go::Now => self.act_on_now(desktop::active()),
             Go::Language => self.report("language", action::with_win(VK_SPACE)),
             Go::Date | Go::Clock => self.report("calendar", action::with_win(VK_N)),
         }
+    }
+
+    /// What the status on the dock is for: stop, copy, turn off, go there or pause.
+    fn act_on_now(&mut self, target: HWND) {
+        let now = now_host::current();
+        self.log(&format!("status {now:?}"));
+        match now {
+            Some(Now::Recording) => self.stop_recording(),
+            Some(Now::Off) => self.message(target, "wJump is off in this app, as the settings say"),
+            Some(Now::Code) => {
+                let result = now_host::copy_code(self.overlay.hwnd);
+                self.message(target, if result.is_ok() { "Copied" } else { "The clipboard is in use" });
+            }
+            Some(Now::CapsLock) => self.report("capslock", action::toggle_capslock()),
+            Some(Now::Microphone) => match now_host::listener() {
+                Some(window) => self.report("listener", desktop::focus(window)),
+                None => self.message(target, "The app that listens has no window here"),
+            },
+            Some(Now::Playing | Now::Paused) => now_host::play_or_pause(),
+            None if self.watch.is_none() => self.message(target, "The dock has no place for the status. Add it in the settings"),
+            None => self.message(target, "Nothing needs you right now"),
+        }
+        self.look_at_dock(true);
     }
 
     /// The name of the app of something on the dock, empty if it is not known, and its windows here.
@@ -845,6 +881,7 @@ impl App {
             self.places.arrived(desktop::active());
         }
         self.off = self.is_off_here();
+        now_host::set_off(self.off);
     }
 
     fn is_off_here(&self) -> bool {
@@ -863,6 +900,8 @@ impl App {
         }
         if off != self.off {
             self.off = off;
+            now_host::set_off(off);
+            self.look_at_dock(true);
             self.log(if off { "off in this app" } else { "on again" });
             if !self.paused {
                 self.register_hotkeys();
@@ -1676,6 +1715,17 @@ impl App {
                 self.places.back(target);
                 self.log("back");
             }
+            Effect::ToggleTaskbar => {
+                self.end();
+                match self.taskbar.as_ref().map(Hidden::toggle) {
+                    Some(shown) => self.log(if shown { "taskbar shown" } else { "taskbar hidden" }),
+                    None => self.message(target, "The taskbar is not hidden by wJump. You can choose that in the settings, under Dock"),
+                }
+            }
+            Effect::ActOnNow => {
+                self.end();
+                self.act_on_now(target);
+            }
             Effect::GoToWaiting => {
                 self.end();
                 match dock_window::waiting() {
@@ -1898,6 +1948,8 @@ impl App {
             Ok(running) => {
                 self.recording = Some(running);
                 self.tray.set_recording(true);
+                now_host::set_recording(true);
+                self.look_at_dock(true);
                 unsafe { SetTimer(Some(self.overlay.hwnd), RECORD_TIMER, RECORD_MS, None) };
                 self.log("recording");
                 self.message(target, "Recording. The same keys stop it");
@@ -1914,6 +1966,8 @@ impl App {
         if let Some(running) = self.recording.take() {
             self.recorded = running.finish();
             self.tray.set_recording(false);
+            now_host::set_recording(false);
+            self.look_at_dock(true);
         }
     }
 

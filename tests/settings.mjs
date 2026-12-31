@@ -200,7 +200,8 @@ try {
   await js(`document.getElementById('discard').click()`);
   check('Discard brings the saved settings back', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w' && await js(`document.getElementById('save').disabled`));
   await js(`document.getElementById('find').value = 'taskbar'; document.getElementById('find').dispatchEvent(new Event('input', { bubbles: true }))`);
-  check('settings can be searched', await js(`all('main .row').filter(r => r.offsetParent).map(r => r.querySelector('label').htmlFor).join()`) === 'dock_place,hide_taskbar,dock_tray,taskbar');
+  const listed = await js(`all('main .row').filter(r => r.offsetParent).map(r => r.querySelector('label').htmlFor).sort().join()`);
+  check('settings can be searched', listed === 'dock_buttons,dock_place,dock_tray,hide_taskbar,key_taskbar,taskbar', listed);
   const search = async words => { await set('find', words); return js(`all('main .row').filter(r => r.offsetParent).map(r => r.textContent.trim()).join('; ')`); };
   check('by other words', (await search('startup')).startsWith('Start with Windows') && (await search('transparent')).startsWith('Opacity'), await search('startup'));
   check('with typing mistakes', (await search('opasity')).startsWith('Opacity') && (await search('tasbkar')).includes('; Taskbar'), await search('opasity'));
