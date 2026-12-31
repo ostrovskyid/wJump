@@ -376,9 +376,11 @@ time while hints show.
 
 ## Stage 27: the palette in the bar
 
-- [ ] After the leader key the commands drop down from the bar; single letters work as before
-- [ ] Leader, `p` turns the bar into the search field for windows, tabs and actions
-- [ ] With the bar off, both look as they do today
+- [x] After the leader key the commands drop down from the bar; single letters work as before
+- [x] Leader, `p` turns the bar into the search field for windows, tabs and actions
+- [x] With the bar off, both look as they do today
+
+It is a setting (`list_place`), as the middle of the screen was wanted for these lists before.
 
 ## Stage 28: pinned apps and own buttons
 
@@ -389,11 +391,11 @@ time while hints show.
 
 ## Stage 29: control panel
 
-A letter selects a line, `h` `l` turn it down or up, a number sets it exactly.
+A letter selects a line, `h` `l` turn it down or up, a number sets it exactly. Leader, `J`.
 
-- [ ] Volume, also of each app; microphone; music; battery; dark mode
-- [ ] Brightness, Wi-Fi and Bluetooth, where the hardware allows it
-- [ ] Sound output and night light only open the page of Windows: there is no official way to change them
+- [x] Volume, also of each app; microphone; music; battery; dark mode
+- [x] Brightness, Wi-Fi and Bluetooth, where the hardware allows it
+- [x] Sound output and night light only open the page of Windows: there is no official way to change them
 
 ## Stage 30: resource monitor and timer
 

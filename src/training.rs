@@ -220,6 +220,17 @@ const DOCK: Fixed = &[
     ("sort_right", "Move this window to the right", "shift+l shift+right"),
     ("sort_left", "Move this window to the left", "shift+h shift+left"),
 ];
+/// The control panel.
+const CONTROLS: Fixed = &[
+    ("less", "Turn it down", "h left"),
+    ("more", "Turn it up", "l right"),
+    ("mute", "Mute it", "m"),
+    ("exact", "Set it to 30 percent", "3"),
+    ("next", "Go to the next line", "j down"),
+    ("dark", "Choose dark mode", "d"),
+    ("wifi", "Choose Wi-Fi", "w"),
+    ("bluetooth", "Choose Bluetooth", "t"),
+];
 const STEPS: Fixed = &[
     ("left", "Move the window left", "h left"),
     ("down", "Move it down", "j down"),
@@ -276,6 +287,7 @@ pub fn cards(c: &Config) -> Vec<Card> {
     }
     let modes = [
         ("Dock", "dock", if has_dock { DOCK } else { &[] }),
+        ("Control panel", "controls", CONTROLS),
         ("While hints show", "hints", if c.type_names { HINTS_BY_NAME } else { HINTS }),
         ("List of windows", "list", SWITCHER),
         ("Choosing text", "text", TEXT),

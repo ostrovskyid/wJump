@@ -7,6 +7,7 @@ use crate::commands::{Command, Group, Keys};
 use crate::grid::{self, Area, Grid};
 use crate::habits::Known;
 use crate::dock::{self, Go};
+use crate::controls::{self, Panel, Value, What};
 use crate::dock_menu::{self, Menu};
 use crate::help;
 use crate::hints::{self, HintMode};
@@ -59,6 +60,8 @@ pub enum Mode {
     Dock(Go),
     /// The menu of something on the dock.
     DockMenu(Menu),
+    /// The control panel.
+    Controls(Panel),
     /// Making sure that the user wants this.
     Ask(Power),
     /// The cheat sheet, and what was showing before.
@@ -134,6 +137,10 @@ pub enum Effect {
     GoToWaiting,
     /// Shows the hidden taskbar, or hides it again.
     ToggleTaskbar,
+    OpenControls,
+    SetControl(What, Value),
+    /// Opens this page of the settings of Windows.
+    WindowsPage(&'static str),
     /// Does what the status on the dock is for.
     ActOnNow,
     /// Give the element this key, or take it away.
@@ -180,7 +187,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Extension(..) | Line(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | WindowsPage(_) | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
         )
     }
 }
@@ -382,6 +389,7 @@ impl Session {
             Command::Scene if self.scenes.is_empty() => Effect::Fail("No window layout is saved yet"),
             Command::Scene => self.show_mode(Mode::Letter { of: Slot::Scene, set: false }),
             Command::Back => Effect::GoBack,
+            Command::Controls => Effect::OpenControls,
             Command::Taskbar => Effect::ToggleTaskbar,
             Command::Now => Effect::ActOnNow,
             Command::Waiting => Effect::GoToWaiting,
@@ -1047,6 +1055,13 @@ impl Session {
                 dock::Outcome::Menu(go) => Some(Effect::DockMenu(go)),
                 dock::Outcome::Move { right } => Some(Effect::MoveOnDock { go: selected, right }),
             },
+            Mode::Controls(panel) => match panel.key(press) {
+                controls::Outcome::Ignore => None,
+                controls::Outcome::Redraw => Some(Effect::Redraw),
+                controls::Outcome::Cancel => Some(Effect::End),
+                controls::Outcome::Set(what, value) => Some(Effect::SetControl(what, value)),
+                controls::Outcome::Page(page) => Some(Effect::WindowsPage(page)),
+            },
             Mode::DockMenu(menu) => match menu.key(press) {
                 dock_menu::Outcome::Ignore => None,
                 dock_menu::Outcome::Redraw => Some(Effect::Redraw),
@@ -1560,7 +1575,7 @@ mod tests {
         assert!(matches!(s.mode, Mode::Help(_)));
         // Right goes into a list, Left comes back.
         let mut s = new();
-        keys(&mut s, "↑↑↑↑↑→");
+        keys(&mut s, "↑↑↑↑↑↑→");
         assert!(matches!(s.mode, Mode::Leader(Group::Desktops)) && s.row.is_none());
         keys(&mut s, "←");
         assert!(matches!(s.mode, Mode::Leader(Group::Main)));
@@ -1765,6 +1780,7 @@ mod tests {
         assert_eq!(after_leader("'c").1, [Redraw, GoToMark('C')]);
         assert_eq!(after_leader("o").1, [GoBack]);
         assert_eq!(after_leader("I").1, [ActOnNow]);
+        assert_eq!(after_leader("J").1, [OpenControls]);
         assert_eq!(after_leader("T").1, [ToggleTaskbar]);
         assert_eq!(after_leader("W").1, [GoToWaiting]);
     }

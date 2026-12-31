@@ -182,6 +182,15 @@ pub enum BarPlace {
     Bottom,
 }
 
+/// Where lists to choose from open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListPlace {
+    /// In the middle of the screen.
+    Center,
+    /// They drop down from the dock, if there is one.
+    Dock,
+}
+
 /// What a scan looks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Find {

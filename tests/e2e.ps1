@@ -968,6 +968,21 @@ try {
     }
     if (-not $player.HasExited) { $player.Kill() }
     #endregion
+    #region controls
+    # Only the volume, by one percent and back, and only if it is on: a change ends mute.
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
+    function Volume { $l = & $Exe --controls | Where-Object { $_ -like '*Volume*Level*' } | Select-Object -First 1; if ($l -match 'at: (\d+), muted: false') { [int]$Matches[1] } }
+    $before = Volume
+    if ($null -eq $before) { 'SKIP  the control panel, as the sound is off' }
+    else {
+        $there, $back = if ($before -ge 50) { 'H', 'L' } else { 'L', 'H' }; $step = if ($before -ge 50) { -1 } else { 1 }
+        Leader 'J'; $open = WaitFor { OverlayVisible } 1500
+        Down $SHIFT; Tap ([byte][char]$there); Up $SHIFT; Start-Sleep -Milliseconds 200; $changed = Volume
+        Down $SHIFT; Tap ([byte][char]$back); Up $SHIFT; Start-Sleep -Milliseconds 200; $after = Volume
+        Check 'leader, J shows the control panel, and Shift+H and L change the volume' ($open -and $changed -eq $before + $step -and $after -eq $before)
+        Tap $ESC; Check 'Esc closes it' (WaitFor { -not (OverlayVisible) } 1000)
+    }
+    #endregion
     #region extensions
     # A list with input that was typed, a line that runs the extension again, and one that shows nothing, by its key.
     function Extension($id, $ini, $script) {

@@ -113,7 +113,7 @@ In windows of apps that run as administrator you still get the one of Windows.
 Press `Ctrl+Shift+Space` (or the leader key, `Shift+A`) and type a few letters of an app. The list also finds windows, browser
 tabs, pages of Windows' settings (`night light`, `bluetooth`), wJump's own commands, and lock, sleep, sign out, restart and
 shut down. The last three ask first. It shows 15 results; `launch_rows` changes that. Like all lists
-to choose from, it opens in the middle of the screen.
+to choose from, it opens in the middle of the screen, or at the dock if you choose that in the settings under *Look* (`list_place = dock`).
 
 To open it with a tap on the **Win key**, turn on *Tapping the Win key starts an app, too* in the settings under *Shortcuts*. The
 Start menu still opens with `Ctrl+Esc`, or when you hold Win for a moment, and `Win+E` and all others work as always. While this
@@ -193,6 +193,22 @@ Both can be chosen from lists in the settings.
 **Without the taskbar:** *Hide the taskbar* in the same place hides that of Windows completely, with or without the dock. It is back
 when wJump quits, also after a crash. Meanwhile the Win key still opens the Start menu, the leader key and `u` the icons next to
 the clock, and "wJump settings" is in the list of apps.
+
+### Control panel
+
+`Shift+J` after the leader key shows what usually needs the mouse: the volume, also of each app that uses the speakers, the
+microphone, brightness, dark mode, Wi-Fi and Bluetooth, and how full the battery is. Each line has a letter.
+
+| Key | Does |
+|---|---|
+| a letter, or `J` `K` | choose a line. The letter again flips a switch |
+| `H` `L` | less, more. With `Shift` in small steps |
+| `1` to `9`, `0` | 10 to 90 percent, 100 percent |
+| `M` | mute, also the microphone and single apps |
+| `Enter` | flip a switch, mute |
+
+It shows only what this PC can do: other screens need DDC/CI, which some have turned off in their own menu. The sound output and
+night light open the settings of Windows, as there is no official way to change them.
 
 ### Extensions
 
@@ -281,6 +297,7 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `g` | click anywhere with a grid, see below |
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
 | `k`, hint, key | give an item a key of its own, see below |
+| `J` | the control panel: volume, brightness, dark mode, see below |
 | `T` | show the hidden taskbar, or hide it again |
 | `I` | act on the status on the dock, see there |
 | `W` | go to the app that wants you, the one that is amber on the dock |

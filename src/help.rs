@@ -44,7 +44,7 @@ const TOGETHER: [(&[Command], &str); 18] = [
     (&[Command::Hover, Command::MiddleClick], "Move the mouse to an item, middle-click"),
     (&[Command::Copy, Command::CopyLink], "Copy the text of an item, the address of a link"),
     (&[Command::Back, Command::Waiting], "Go back to the last window or field, to the app that wants you"),
-    (&[Command::HiddenIcons, Command::Taskbar], "Click an icon next to the clock, show the hidden taskbar"),
+    (&[Command::HiddenIcons, Command::Taskbar, Command::Controls], "Icons next to the clock, the hidden taskbar, control panel"),
     (&[Command::Notifications, Command::History], "Click in a notification, in the last ones"),
     (&[Command::FocusLeft, Command::FocusDown, Command::FocusUp, Command::FocusRight], "Go to the window left, below, above, right"),
     (&[Command::SnapLeft, Command::SnapRight], "Left half, right half"),

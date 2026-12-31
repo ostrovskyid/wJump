@@ -7,7 +7,7 @@ use crate::config::{Config, DesktopKeys, Hotkey};
 use crate::keyboard::{self, Keyboard};
 use crate::habits::{Habits, Known};
 use crate::letters::Letters;
-use crate::model::{Action, BarPlace, Element, Find, Found, Place, Rect, Run, BUTTON};
+use crate::model::{Action, BarPlace, Element, Find, Found, ListPlace, Place, Rect, Run, BUTTON};
 use crate::picture::Picture;
 use crate::now::Now;
 use crate::now_host::{self, Watch};
@@ -24,7 +24,9 @@ use crate::search::Search;
 use crate::select::{Purpose, Select, Target};
 use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session, Slot};
-use crate::dock::{self, Does, Go, Part, Shown};
+use crate::dock::{self, Edge, Does, Go, Part, Shown};
+use crate::controls::{self, Panel as Controls, Value, What};
+use crate::controls_host::{self, Host, MSG_CONTROLS};
 use crate::dock_menu::{self, About, Menu};
 use crate::dock_window::{self, Dock, MSG_DOCK_CLICKED, MSG_DOCK_DRAGGED, MSG_DOCK_NAMES, MSG_DOCK_TOUCHED};
 use crate::switcher::{self, Switcher, Wanted};
@@ -231,6 +233,8 @@ struct App {
     habits: Rc<Habits>,
     /// The one whose list was opened last.
     extension: Option<Arc<Extension>>,
+    /// While the control panel is showing.
+    controls: Option<Host>,
     /// The settings window is recording a hotkey, so ours are off.
     paused: bool,
     /// The active app is one where wJump is off, so our hotkeys are off too.
@@ -306,6 +310,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         usage: files::load_usage(&config_path),
         habits: Rc::new(files::load_habits(&config_path)),
         extension: None,
+        controls: None,
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -442,6 +447,7 @@ impl App {
             }
             MSG_SCANNED => self.scanned(),
             MSG_TABS => self.tabs_found(),
+            MSG_CONTROLS => self.controls_found(),
             MSG_ICONS => self.icons_found(),
             MSG_EXTENSION => self.extension_told(),
             // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
@@ -603,6 +609,23 @@ impl App {
         let at_icons = self.running.as_ref().is_some_and(|r| matches!(r.panel, Some(Panel::Icons)));
         if self.taskbar.is_some() && !at_icons && desktop::hidden_icons().is_none() {
             self.taskbar.iter().for_each(Hidden::look);
+        }
+    }
+
+    fn controls_found(&mut self) {
+        let found = self.controls.as_ref().map(Host::found).unwrap_or_default();
+        let Some(Mode::Controls(panel)) = self.running.as_mut().map(|r| &mut r.session.mode) else { return };
+        if !found.is_empty() {
+            let count = found.len();
+            panel.add(found);
+            let early = panel.take_early();
+            self.log(&format!("{count} controls"));
+            self.redraw();
+            for press in early {
+                if let Some(effect) = self.running.as_mut().and_then(|r| r.session.key(press, self.config.scroll_step)) {
+                    self.apply(effect);
+                }
+            }
         }
     }
 
@@ -1715,6 +1738,22 @@ impl App {
                 self.places.back(target);
                 self.log("back");
             }
+            // Nothing is shown until something was read, which takes a moment.
+            Effect::OpenControls => {
+                if let Some(r) = &mut self.running {
+                    r.session.mode = Mode::Controls(Controls::new(controls_host::battery()));
+                    self.controls = Some(Host::new(unsafe { GetCurrentThreadId() }));
+                }
+            }
+            Effect::SetControl(What::Play, _) => self.report("sound", action::sound(Command::PlayPause)),
+            Effect::SetControl(what, value) => {
+                self.controls.iter().for_each(|c| c.set(what, value));
+                self.redraw();
+            }
+            Effect::WindowsPage(page) => {
+                self.end();
+                apps::open_with_windows(page.into());
+            }
             Effect::ToggleTaskbar => {
                 self.end();
                 match self.taskbar.as_ref().map(Hidden::toggle) {
@@ -2273,7 +2312,7 @@ impl App {
         } else {
             c.bar_rows as usize
         };
-        let from_below = c.bar_place == BarPlace::Bottom && !centered;
+        let from_below = if centered { c.list_place == ListPlace::Dock && c.dock != Shown::Never && c.dock_place == Edge::Bottom } else { c.bar_place == BarPlace::Bottom };
         let first = selected.saturating_sub(shown - 1);
         let mut rows: Vec<_> = matches
             .iter()
@@ -2290,7 +2329,7 @@ impl App {
                     Some(Run::App { index, .. }) => self.icon(Of::App(index), target),
                     Some(Run::Page(_) | Run::Power(_)) => self.icon(Of::Settings, target),
                 },
-                note: s.note(m),
+                note: s.note(m).into(),
                 text: s.item_name(m).to_string(),
                 pick: Some(Under::Match(i)),
                 selected: i == selected,
@@ -2593,7 +2632,7 @@ impl App {
                 };
                 let free = ('A'..='Z').find(|l| set && known.iter().all(|k| k.0 != *l));
                 let blank = known.iter().any(|k| !matches!(k.1, Icon::None));
-                rows.extend(known.into_iter().map(|(letter, icon, text)| Row { line: false, note: "",
+                rows.extend(known.into_iter().map(|(letter, icon, text)| Row { line: false, note: "".into(), level: None,
                     key: letter.to_string(),
                     icon,
                     pick: Some(Under::Key(Key::Letter(letter), false)),
@@ -2618,6 +2657,32 @@ impl App {
                 self.overlay.sheet(target, vec![vec![Row { text, ..Default::default() }]]).unwrap_or_default()
             }
             Mode::Dock(_) => self.overlay.line(target, dock::HELP).into_iter().collect(),
+            Mode::Controls(panel) => {
+                let row = |c: &controls::Control| {
+                    let key = controls::letter(c.what);
+                    let (note, level) = match c.value {
+                        Value::Level { muted: true, at } => ("muted".into(), Some((at, false))),
+                        Value::Level { at, .. } => (format!("{at}%").into(), Some((at, true))),
+                        Value::Switch(on) => (if on { "on" } else { "off" }.into(), None),
+                        Value::Button => ("".into(), None),
+                        Value::Page(_) => ("settings".into(), None),
+                    };
+                    Row {
+                        key: key.map(String::from).unwrap_or_default(),
+                        text: c.name.chars().take(40).collect(),
+                        note,
+                        level,
+                        selected: c.what == panel.selected,
+                        pick: key.map(|k| Under::Key(Key::Letter(k), false)),
+                        ..Default::default()
+                    }
+                };
+                let about = Some(&panel.about).filter(|a| !a.is_empty());
+                let title = about.map(|a| Row { text: a.clone(), dim: true, line: true, ..Default::default() });
+                let help = Row { text: controls::HELP.into(), dim: true, ..Default::default() };
+                let rows = title.into_iter().chain(panel.controls.iter().map(row)).chain([help]).collect();
+                self.overlay.columns(target, rows).unwrap_or_default()
+            }
             Mode::DockMenu(menu) => {
                 let title = Row { text: menu.name.chars().take(50).collect(), dim: true, line: true, ..Default::default() };
                 let entry = |(i, e): (usize, &dock_menu::Entry)| Row {
@@ -2638,7 +2703,7 @@ impl App {
                 let first = switcher.selected.saturating_sub(SHOWN - 1);
                 let windows = switcher.windows.iter().enumerate().skip(first).take(SHOWN);
                 let help = Row { text: switcher.help(), dim: true, ..Default::default() };
-                let rows = windows.map(|(i, w)| Row { line: false, note: "",
+                let rows = windows.map(|(i, w)| Row { line: false, note: "".into(), level: None,
                     key: w.letter.unwrap_or('-').to_string(),
                     icon: self.icon(Of::window(w.id), target),
                     pick: Some(Under::Window(i)),
@@ -2791,6 +2856,7 @@ impl App {
         self.let_go();
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;
+        self.controls = None;
         self.opening = None;
         self.look_at_taskbar();
         if std::mem::take(&mut self.watching_mouse) {

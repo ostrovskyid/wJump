@@ -14,6 +14,8 @@ mod config;
 mod desktop;
 mod dock;
 mod dock_menu;
+mod controls;
+mod controls_host;
 mod dock_window;
 mod extension;
 mod extension_host;
@@ -97,6 +99,7 @@ const USAGE: &str = "wJump - click anything with the keyboard
   wjump --links HWND       list the addresses of links, with timing
   wjump --menus HWND       list the entries of closed classic menus
   wjump --tabs HWND        list the tabs of a browser window, with timing
+  wjump --controls         list what the control panel shows, with timing
   wjump --apps             list the apps for the launcher, with timing
   wjump --ocr HWND         list the text read from a window";
 
@@ -168,6 +171,16 @@ fn main() -> Result<()> {
             let found = tabs::Reader::new()?.tabs(window(hwnd))?;
             println!("ms={:.1} tabs={}", start.elapsed().as_secs_f64() * 1000.0, found.len());
             found.iter().for_each(|(name, _)| println!("{name}"));
+            Ok(())
+        }
+        ["--controls"] => {
+            let start = Instant::now();
+            let host = controls_host::Host::new(0);
+            println!("{}", controls_host::battery());
+            while start.elapsed().as_secs() < 2 {
+                host.found().iter().for_each(|c| println!("ms={:.0}\t{:?}\t{}\t{:?}", start.elapsed().as_secs_f64() * 1000.0, c.what, c.name, c.value));
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
             Ok(())
         }
         ["--apps"] => {

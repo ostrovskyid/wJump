@@ -4,7 +4,7 @@
 use crate::commands::{Group, Keys};
 use crate::dock::{self, Button, Edge, Names, Part, Shown};
 use crate::layer;
-use crate::model::{BarPlace, Place};
+use crate::model::{BarPlace, ListPlace, Place};
 use crate::select::By;
 use crate::sequence::Sequence;
 use std::fmt::Write;
@@ -58,6 +58,7 @@ pub struct Config {
     pub outline_width: i32,
     pub outline_corners: i32,
     pub bar_place: BarPlace,
+    pub list_place: ListPlace,
     pub bar_width: i32,
     pub bar_rows: i32,
     /// The same for the launcher and the palette, in the middle of the screen.
@@ -175,6 +176,7 @@ impl Default for Config {
             outline_width: 1,
             outline_corners: 0,
             bar_place: BarPlace::Bottom,
+            list_place: ListPlace::Center,
             bar_width: 460,
             bar_rows: 8,
             launch_rows: 15,
@@ -240,6 +242,7 @@ const SELECT_BY: &[(&str, By)] = &[("line", By::Line), ("letters", By::Letters),
 const DOCK: &[(&str, Shown)] = &[("off", Shown::Never), ("on", Shown::Always), ("auto", Shown::Auto), ("leader", Shown::Leader)];
 const DOCK_PLACES: &[(&str, Edge)] = &[("top", Edge::Top), ("bottom", Edge::Bottom)];
 const DOCK_NAMES: &[(&str, Names)] = &[("app", Names::App), ("title", Names::Title), ("none", Names::Nothing)];
+const LIST_PLACES: &[(&str, ListPlace)] = &[("center", ListPlace::Center), ("dock", ListPlace::Dock)];
 const BAR_PLACES: &[(&str, BarPlace)] =
     &[("top", BarPlace::Top), ("center", BarPlace::Center), ("bottom", BarPlace::Bottom)];
 
@@ -588,6 +591,7 @@ impl Config {
             "outline_color" => self.outline_color = parse_color(v)?,
             "outline_width" => self.outline_width = parse_number(v, 1, 4)?,
             "outline_corners" => self.outline_corners = parse_number(v, 0, 12)?,
+            "list_place" => self.list_place = parse_choice(v, LIST_PLACES)?,
             "bar_place" => self.bar_place = parse_choice(v, BAR_PLACES)?,
             "bar_width" => self.bar_width = parse_number(v, 250, 1200)?,
             "launch_rows" => self.launch_rows = parse_number(v, 3, 30)?,
@@ -662,6 +666,7 @@ impl std::fmt::Display for Config {
         writeln!(f, "outline_color = #{:06X}", self.outline_color)?;
         writeln!(f, "outline_width = {}\noutline_corners = {}\n", self.outline_width, self.outline_corners)?;
         writeln!(f, "bar_place = {}", choice_name(self.bar_place, BAR_PLACES))?;
+        writeln!(f, "list_place = {}", choice_name(self.list_place, LIST_PLACES))?;
         writeln!(f, "bar_width = {}\nbar_rows = {}\nlaunch_rows = {}", self.bar_width, self.bar_rows, self.launch_rows)?;
         writeln!(f, "bar_font = {}\nbar_font_size = {}", self.bar_font, self.bar_font_size)?;
         writeln!(f, "bar_color = #{:06X}\nbar_text_color = #{:06X}", self.bar_color, self.bar_text_color)?;
@@ -752,11 +757,11 @@ mod tests {
 
     #[test]
     fn the_look_survives_a_round_trip() {
-        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nlaunch_rows = 20\nbar_corners = 9\nhint_padding = 5\nhint_border = 0\nhint_shadow = on\nhint_lowercase = yes\noutline_width = 2\noutline_corners = 4\nbar_border = 2\nbar_border_color = #123456\nbar_spacing = 20\nbar_shadow = on\nbar_key_caps = on\nbar_icons = off";
+        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nlist_place = dock\nbar_width = 700\nbar_rows = 12\nlaunch_rows = 20\nbar_corners = 9\nhint_padding = 5\nhint_border = 0\nhint_shadow = on\nhint_lowercase = yes\noutline_width = 2\noutline_corners = 4\nbar_border = 2\nbar_border_color = #123456\nbar_spacing = 20\nbar_shadow = on\nbar_key_caps = on\nbar_icons = off";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!((c.hint_font.as_str(), c.hint_bold, c.hint_corners), ("Segoe UI Black", false, 6));
-        assert_eq!((c.hint_place, c.bar_place), (Place::BottomRight, BarPlace::Top));
+        assert_eq!((c.hint_place, c.bar_place, c.list_place), (Place::BottomRight, BarPlace::Top, ListPlace::Dock));
         assert_eq!((c.bar_rows, c.launch_rows), (12, 20));
         assert_eq!((c.hint_padding, c.hint_border, c.hint_shadow, c.hint_lowercase), (5, 0, true, true));
         assert_eq!((c.outline_width, c.outline_corners, c.bar_border, c.bar_border_color), (2, 4, 2, 0x123456));

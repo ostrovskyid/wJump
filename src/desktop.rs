@@ -327,6 +327,16 @@ pub fn app_ids(hwnd: HWND) -> Vec<String> {
     ids.into_iter().flatten().filter(|id| !id.is_empty()).collect()
 }
 
+/// The program of a process, as `app_name`.
+pub fn program_name(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let name = name_of(process);
+        let _ = CloseHandle(process);
+        Some(name)
+    }
+}
+
 fn name_of(process: HANDLE) -> String {
     let path = path_of(process).to_lowercase();
     let file = path.rsplit('\\').next().unwrap_or_default();
@@ -558,12 +568,15 @@ pub fn screen_at((x, y): (i32, i32)) -> Result<Rect> {
 
 /// The usable parts of all screens.
 pub fn screens() -> Vec<Rect> {
+    monitors().into_iter().filter_map(|m| work_area(m).ok()).collect()
+}
+
+pub fn monitors() -> Vec<HMONITOR> {
     unsafe extern "system" fn visit(screen: HMONITOR, _: HDC, _: *mut RECT, param: LPARAM) -> BOOL {
-        let found = &mut *(param.0 as *mut Vec<Rect>);
-        found.extend(work_area(screen));
+        (*(param.0 as *mut Vec<HMONITOR>)).push(screen);
         true.into()
     }
-    let mut found: Vec<Rect> = vec![];
+    let mut found: Vec<HMONITOR> = vec![];
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(visit), LPARAM(&mut found as *mut _ as isize)) };
     found
 }

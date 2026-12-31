@@ -5,7 +5,9 @@
 use crate::canvas::{shadow_reach, Canvas, Image};
 use crate::config::Config;
 use crate::hints::{place_badges, Sizes, Spot};
-use crate::model::{BarPlace, Place, Rect};
+use crate::dock::{Edge, Shown};
+use crate::model::{BarPlace, ListPlace, Place, Rect};
+use std::borrow::Cow;
 use crate::picture::Picture;
 use crate::pointer::{self, Under};
 use crate::desktop;
@@ -71,7 +73,9 @@ pub struct Row {
     pub icon: Icon,
     pub text: String,
     /// Shown dim at the end of the line.
-    pub note: &'static str,
+    pub note: Cow<'static, str>,
+    /// A bar before the note, in percent. False if it has no effect now.
+    pub level: Option<(u8, bool)>,
     pub selected: bool,
     pub dim: bool,
     /// A line below it, before other rows.
@@ -314,7 +318,7 @@ impl Overlay {
         let height = |rows: usize| scale(target, row) * rows as i32 + scale(target, 2 * EDGE);
         let w = scale(target, width).min(screen.width());
         let left = screen.center().0 - w / 2;
-        let top = (screen.center().1 - height(most.max(rows.len())) / 2).max(screen.top);
+        let top = list_top(target, &screen, height(rows.len()), height(most.max(rows.len())));
         Ok(Item::Panel { rect: Rect::new(left, top, left + w, top + height(rows.len())), rows, keys: 0 })
     }
 
@@ -347,7 +351,9 @@ impl Overlay {
             let keys = rows.iter().filter(|r| !r.key.is_empty()).map(|r| text_size(dc, &wide(&r.key)).cx + gap);
             let keys = keys.max().unwrap_or(0).max(scale(target, s.look.bar_font_size * 2));
             let widths = rows.iter().map(|r| {
-                text_size(dc, &wide(&r.text)).cx + scale(target, r.icon.room(&s.look)) + if r.key.is_empty() { 0 } else { keys }
+                let note = if r.note.is_empty() { 0 } else { note_width(dc, r) + scale(target, 2 * INDENT) };
+                let bar = if r.level.is_some() { scale(target, BAR + 2 * INDENT) } else { 0 };
+                text_size(dc, &wide(&r.text)).cx + note + bar + scale(target, r.icon.room(&s.look)) + if r.key.is_empty() { 0 } else { keys }
             });
             let width = widths.max().unwrap_or(0);
             SelectObject(dc, old);
@@ -397,7 +403,7 @@ impl Overlay {
         let (width, height) = sizes.fold((0, 0), |(w, h), size| (w + size.0, h.max(size.1)));
         let screen = desktop::screen_of(target)?;
         let mut left = (screen.center().0 - width / 2).max(screen.left);
-        let top = (screen.center().1 - height / 2).max(screen.top);
+        let top = list_top(target, &screen, height, height);
         for item in &mut items {
             if let Item::Panel { rect, .. } = item {
                 *rect = Rect::new(left, top, left + rect.width(), top + height);
@@ -441,6 +447,8 @@ impl Overlay {
 
 /// Space between the edge of a panel and its rows, and between a row and its text.
 const EDGE: i32 = 4;
+/// How long the bar of a level is.
+const BAR: i32 = 110;
 const INDENT: i32 = 8;
 /// Space around the text of a key that is drawn as a key cap.
 const CAP: i32 = 5;
@@ -675,6 +683,27 @@ fn key_at(s: &Scene, text: &str, line: &Rect, x: i32) -> Option<(Under, Rect)> {
     }
 }
 
+/// The top of a list to choose from that is as high as this. In the middle of the screen it keeps room for `most`, at the dock it
+/// starts there.
+fn list_top(target: HWND, screen: &Rect, height: i32, most: i32) -> i32 {
+    SCENE.with_borrow(|s| {
+        let look = &s.look;
+        if look.list_place == ListPlace::Center || look.dock == Shown::Never {
+            return (screen.center().1 - most / 2).max(screen.top);
+        }
+        // Other windows make room only for a dock that is always there.
+        let gap = scale(target, if look.dock == Shown::Always { 6 } else { look.dock_height + 6 });
+        let top = if look.dock_place == Edge::Top { screen.top + gap } else { screen.bottom - gap - height };
+        top.min(screen.bottom - height).max(screen.top)
+    })
+}
+
+/// Next to a bar all notes are equally wide, so the bars are below each other.
+unsafe fn note_width(dc: HDC, row: &Row) -> i32 {
+    let widest = if row.level.is_some() { "muted" } else { "" };
+    text_size(dc, &wide(&row.note)).cx.max(if widest.is_empty() { 0 } else { text_size(dc, &wide(widest)).cx })
+}
+
 /// The halfway mix of two colours, used to dim letters already typed.
 fn blend(a: u32, b: u32) -> u32 {
     ((a >> 1) & 0x7F7F7F) + ((b >> 1) & 0x7F7F7F)
@@ -780,6 +809,19 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                         canvas().fill(cap, px(look.bar_corners.min(5)), hint_of(look.bar_text_color, below));
                     }
                 }
+                for (row, line) in rows.iter().zip(&lines) {
+                    if let Some((at, counts)) = row.level {
+                        let below = if row.selected { look.bar_selected_color } else { look.bar_color };
+                        let right = line.right - px(3 * INDENT) - note_width(dc, row);
+                        let (middle, half) = (line.center().1, px(2).max(1));
+                        let whole = Rect::new(right - px(BAR), middle - half, right, middle + half);
+                        canvas().fill(&whole, half, hint_of(look.bar_text_color, below));
+                        let filled = Rect { right: whole.left + px(BAR) * at as i32 / 100, ..whole };
+                        if filled.width() >= 2 * half {
+                            canvas().fill(&filled, half, if counts { look.outline_color } else { blend(look.bar_text_color, below) });
+                        }
+                    }
+                }
                 let before = canvas().copy(&r);
                 let single = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
                 let mut icons = vec![];
@@ -800,7 +842,7 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                     text.left += px(row.icon.room(look));
                     SetTextColor(dc, color(if row.dim { blend(look.bar_text_color, look.bar_color) } else { look.bar_text_color }));
                     if !row.note.is_empty() {
-                        let (mut note, below) = (wide(row.note), if row.selected { look.bar_selected_color } else { look.bar_color });
+                        let (mut note, below) = (wide(&row.note), if row.selected { look.bar_selected_color } else { look.bar_color });
                         let named = SetTextColor(dc, color(blend(look.bar_text_color, below)));
                         DrawTextW(dc, &mut note, &mut text, single | DT_RIGHT);
                         SetTextColor(dc, named);

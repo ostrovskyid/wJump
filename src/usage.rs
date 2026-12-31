@@ -43,6 +43,7 @@ const TIPS: &[(&str, &str)] = &[
     ("key_google", "Look up words where you read them"),
     ("key_middle", "Open a link in a new tab, or close a tab"),
     ("key_desktops", "Go to another desktop, or take the window there"),
+    ("key_controls", "Turn down one loud app, or the brightness"),
     ("key_sound", "Pause the music without leaving your work"),
     ("key_notifications", "Answer or dismiss a message while it shows"),
     ("key_history", "Open a message you missed"),

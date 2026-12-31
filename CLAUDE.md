@@ -27,6 +27,7 @@ target\release\wjump.exe --links HWND     # addresses of links, with timing
 target\release\wjump.exe --menus HWND     # entries of closed classic menus
 target\release\wjump.exe --tabs HWND      # tabs of a browser window, with timing
 target\release\wjump.exe --apps           # apps for the launcher, with timing
+target\release\wjump.exe --controls       # what the control panel shows, with timing
 target\release\wjump.exe --ocr HWND       # text read from a window, with timing
 target\release\wjump.exe --quit
 ```
@@ -67,6 +68,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/habits.rs` | what was started: how often, when last, with which letters. No Windows code |
 | `src/dock.rs` | the dock: what is on it, numbers of windows, places, walking along it. No Windows code |
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
+| `src/controls.rs`, `src/controls_host.rs` | the control panel: its lines and keys, and the threads that read and set them. The first has no Windows code |
 | `src/dock_menu.rs` | the menu of an app or window on the dock. No Windows code |
 | `src/tray_icons.rs` | icons next to the clock: which one a name means, and its program |
 | `src/now.rs`, `src/now_host.rs` | the status on the dock: what comes first, and the thread that watches microphone, players and notifications. The first has no Windows code |
@@ -289,6 +291,9 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Containers** (`without_containers`) get no hint. In a browser only if a click would reach an item inside anyway:
   a card there can be clicked itself. After changing it, compare `--scan` of several apps.
 - **Hotkeys are counted apart** from the leader commands, or they would push all others out of the list.
+- **Control panel:** its three threads (sound, apps, devices, so none waits for a slower one) live as long as `App.controls`, so whatever ends the session ends them. Lines come in parts, the slow ones
+  last, so a letter belongs to a kind of line (`letter`), never to its place. Letters alone never turn Wi-Fi or Bluetooth off: with a
+  Bluetooth keyboard there would be no way back. Names of apps never go to the log. Tests must put back every level they change.
 - **Extensions** run any program, so `Program::start` compares the checksum of the folder with the allowed one before every start.
   Never start one in another way, and never put input into a command line. The settings allow the checksum the user saw.
   Their names, lines and input never go to the log. A list ends its program, with all that it started, through a job.
