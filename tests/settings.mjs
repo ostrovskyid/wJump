@@ -146,6 +146,11 @@ try {
   check('installed apps can be chosen for the dock', await until(() => js(`all('#installed option').length > 5`), 8000));
   await js(`(() => { const p = document.getElementById('pin'); p.value = all('#installed option')[0].value.toLowerCase(); p.dispatchEvent(new Event('input', { bubbles: true })); const b = document.getElementById('button'); b.onfocus(); b.value = 'mute'; b.dispatchEvent(new Event('change', { bubbles: true })); b.value = 'mute'; b.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   check('they and buttons go to the list, once', await js(`document.getElementById('dock_apps').value + '|' + document.getElementById('dock_buttons').value`) === await js(`all('#installed option')[0].value`) + '|mute', await js(`document.getElementById('dock_buttons').value`));
+  await js(`icon.onfocus()`);
+  check('icons next to the clock can be chosen', await until(() => js(`icon.children.length > 1`), 3000));
+  await js(`icon.value = icon.children[1].value; icon.onchange()`);
+  check('and go to their list', await js(`$('dock_tray').value !== '' && icon.value === ''`));
+  await set('dock_tray', 'Mail, Cloud');
   await set('desktop_keys', 'ctrl+alt'); await set('dock_right', 'language'); await set('dock_names', 'none');
   await set('font_size', 20); await set('taskbar', false); await set('click_color', '#ff8800');
   await set('key_hints', 'z'); await set('off_in', 'Game.exe, mstsc'); await set('layer_keys', 'h=left\n  x=ctrl+w'); await set('apps', '[chrome.exe]\nfont_size = 16');
@@ -195,7 +200,7 @@ try {
   await js(`document.getElementById('discard').click()`);
   check('Discard brings the saved settings back', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w' && await js(`document.getElementById('save').disabled`));
   await js(`document.getElementById('find').value = 'taskbar'; document.getElementById('find').dispatchEvent(new Event('input', { bubbles: true }))`);
-  check('settings can be searched', await js(`all('main .row').filter(r => r.offsetParent).map(r => r.querySelector('label').htmlFor).join()`) === 'dock_place,hide_taskbar,taskbar');
+  check('settings can be searched', await js(`all('main .row').filter(r => r.offsetParent).map(r => r.querySelector('label').htmlFor).join()`) === 'dock_place,hide_taskbar,dock_tray,taskbar');
   const search = async words => { await set('find', words); return js(`all('main .row').filter(r => r.offsetParent).map(r => r.textContent.trim()).join('; ')`); };
   check('by other words', (await search('startup')).startsWith('Start with Windows') && (await search('transparent')).startsWith('Opacity'), await search('startup'));
   check('with typing mistakes', (await search('opasity')).startsWith('Opacity') && (await search('tasbkar')).includes('; Taskbar'), await search('opasity'));

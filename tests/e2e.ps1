@@ -848,7 +848,7 @@ try {
     Leader '1'; Start-Sleep -Milliseconds 500; Check 'and so does dragging it, which is no click' ($noClick -and (Active) -ne $first)
     $hwnd = $first; FocusTarget
     $all = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $place = [int[]]::new(4); [void][W.U]::GetWindowRect($first, $place)
-    [void][W.U]::SetWindowPos($first, 0, $all.X - 20, $all.Y - 20, $all.Width + 40, $all.Height + 40, 0x14)
+    [void][W.U]::SetWindowPos($first, 0, $all.X - 14, $all.Y - 14, $all.Width + 28, $all.Height + 28, 0x14)
     $hwnd = $other; FocusTarget; Start-Sleep -Milliseconds 200; $hwnd = $first; FocusTarget
     Check 'it hides while a window fills the screen' (WaitFor { -not (BarShows) } 2000)
     [void][W.U]::SetWindowPos($first, 0, $place[0], $place[1], $place[2] - $place[0], $place[3] - $place[1], 0x14)
@@ -889,6 +889,37 @@ try {
     Reload "$base`ndock = on"; Check 'and moves to the top while it runs' (WaitFor { (WorkTop) -gt $before -and (WorkBottom) -eq $end } 2000); Reload $base
     Check 'turned off, it is gone and the strip is given back' ((WaitFor { (WorkTop) -eq $before } 2000) -and (Bar) -eq 0)
     $second.Kill(); [void]$second.WaitForExit(2000); $second = $null; FocusTarget
+    #endregion
+    #region tray
+    # The menus of windows on the dock, and the icon of wJump next to the clock.
+    function Shifted($vk) { Guard; Down $CTRL; Tap $SPACE; Up $CTRL; Start-Sleep -Milliseconds 80; Down $SHIFT; Tap $vk; Up $SHIFT; Start-Sleep -Milliseconds 150 }
+    function Bar { [W.U]::FindWindow('wJumpDock', [NullString]::Value) }
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ndock = on`ndock_left = tray, windows`ndock_middle =`ndock_right = clock`ndock_tray = Quokka icon"
+    [void](WaitFor { $b = Bar; $b -ne 0 -and [W.U]::IsWindowVisible($b) } 2000); Start-Sleep -Milliseconds 800
+    $r = [int[]]::new(4); [void][W.U]::GetWindowRect((Bar), $r)
+    $hwnd = $first; FocusTarget
+    Shifted 0x31; $open = OverlayVisible; Tap $ESC; Check 'Shift and a number open the menu of a window on the dock, Esc closes it' ($open -and (WaitFor { -not (OverlayVisible) } 1000) -and (Active) -eq $first)
+    Shifted 0x31; Tap 0x58; Check 'X maximizes it' (WaitFor { [W.U]::IsZoomed($first) } 1500)
+    Shifted 0x31; Tap 0x58; Check 'and X again brings its size back' (WaitFor { -not [W.U]::IsZoomed($first) } 1500)
+    # The first item is the icon of another test window. Its menu belongs to no window that was active before.
+    $owner = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$here\target.ps1`"", '-Icon', '-Out', "`"$dir\icon.txt`"", '-Title', '"Quokka icon"'
+    if (-not (WaitFor { (Lines "$dir\icon.txt") -like 'hwnd:*' } 15000)) { throw 'the window with an icon did not open' }
+    Start-Sleep -Milliseconds 500; FocusTarget
+    function Opened { @(Lines $log) -like 'shown Opened*' }
+    function OnIcon($down, $up) {
+        [void][W.U]::SetCursorPos($r[0] + 20, ($r[1] + $r[3]) / 2); Start-Sleep -Milliseconds 100
+        [W.U]::mouse_event($down, 0, 0, 0, 0); [W.U]::mouse_event($up, 0, 0, 0, 0)
+    }
+    try {
+        OnIcon 2 4; Check 'a click on an icon on the dock clicks the real one' (WaitFor { (Lines "$dir\icon.txt") -contains 'icon' } 3000)
+        FocusTarget; $n = @(Opened).Count; OnIcon 8 16
+        $hints = WaitFor { @(Opened).Count -gt $n } 4000; Start-Sleep -Milliseconds 200
+        Check 'a right-click opens its menu, with hints' ($hints -and (OverlayVisible))
+        if ($hints) { Tap 0x53; Check 'and a letter chooses from it' (WaitFor { @(Lines "$dir\icon.txt") -like 'context:*' } 1500) }
+    } finally { Tap $ESC; [void]$owner.CloseMainWindow(); if (-not $owner.WaitForExit(3000)) { $owner.Kill() } }
+    Start-Sleep -Milliseconds 300; $hwnd = $first; FocusTarget
+    $n = ShownCount; Leader 'u'; Check 'leader, u shows all icons' (WaitFor { (ShownCount) -gt $n } 2500); Tap $ESC; Start-Sleep -Milliseconds 300
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"; FocusTarget
     #endregion
     #region taskbar
     function Taskbar { [W.U]::IsWindowVisible([W.U]::FindWindow('Shell_TrayWnd', [NullString]::Value)) }

@@ -22,7 +22,8 @@ use crate::search::Search;
 use crate::select::{Purpose, Select, Target};
 use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session, Slot};
-use crate::dock::{self, Does, Go, Shown};
+use crate::dock::{self, Does, Go, Part, Shown};
+use crate::dock_menu::{self, About, Menu};
 use crate::dock_window::{self, Dock, MSG_DOCK_CLICKED, MSG_DOCK_DRAGGED, MSG_DOCK_NAMES, MSG_DOCK_TOUCHED};
 use crate::switcher::{self, Switcher, Wanted};
 use crate::taskbar::{self, Hidden};
@@ -102,6 +103,10 @@ const COME_BACK_TIMER: usize = 8;
 const COME_BACK_MS: u32 = 200;
 /// Nobody records for so long, so it was forgotten.
 const RECORD_TIMER: usize = 9;
+/// How long a hidden taskbar stays after a click on one of its icons.
+const LENT_TIMER: usize = 10;
+const LENT_MS: u32 = 250;
+const LENT: Duration = Duration::from_millis(1000);
 const RECORD_MS: u32 = 5 * 60 * 1000;
 /// How long to wait for a notification to close after its button was clicked.
 const RETURN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -175,7 +180,8 @@ impl Running {
 /// Waiting for a menu after a click. Nothing is shown and no keys are taken meanwhile.
 struct Opening {
     scan: u32,
-    target: HWND,
+    /// None if it can be any window.
+    target: Option<HWND>,
     window: Rect,
     started: Instant,
     before: Vec<Element>,
@@ -210,6 +216,8 @@ struct App {
     /// The pinned apps have another order than in the file.
     sorted: bool,
     taskbar: Option<Hidden>,
+    /// When one of its icons was clicked while it is hidden otherwise.
+    lent: Cell<Option<Instant>>,
     /// How many desktops have a shortcut.
     desktop_hotkeys: Cell<usize>,
     /// What was started in the launcher.
@@ -283,6 +291,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         hint_letters: files::load_letters(&config_path),
         sorted: false,
         taskbar: None,
+        lent: Cell::new(None),
         desktop_hotkeys: Cell::new(0),
         scenes: files::load_scenes(&config_path),
         usage: files::load_usage(&config_path),
@@ -387,6 +396,12 @@ impl App {
                 self.open_dock_item(Go::Desktop((msg.wParam.0 as i32 - HOTKEY_DESKTOP - 1) as usize));
             }
             WM_HOTKEY => self.start(Find::Clickable, Command::Hints),
+            WM_TIMER if msg.wParam.0 == LENT_TIMER => {
+                self.look_at_taskbar();
+                if !self.taskbar.as_ref().is_some_and(Hidden::is_lent) {
+                    let _ = unsafe { KillTimer(Some(self.overlay.hwnd), LENT_TIMER) };
+                }
+            }
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
             WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
             WM_TIMER if msg.wParam.0 == PLAY_TIMER => self.next_step(),
@@ -476,7 +491,11 @@ impl App {
             MSG_DOCK_CLICKED => {
                 if let Some(go) = self.dock.as_ref().and_then(Dock::take_click) {
                     self.end();
-                    self.open_dock_item(go);
+                    if msg.wParam.0 == 1 {
+                        self.after_leader(|_| Effect::DockMenu(go));
+                    } else {
+                        self.open_dock_item(go);
+                    }
                 }
             }
             MSG_TURNED => self.turned(msg.wParam.0 == 1),
@@ -548,9 +567,21 @@ impl App {
         }
     }
 
+    /// Before a click on an icon next to the clock: the taskbar must not go before that arrives.
+    fn end_for_click(&self) {
+        if self.taskbar.is_some() && self.running.as_ref().is_some_and(|r| r.session.find() == Find::HiddenIcons) {
+            self.lent.set(Some(Instant::now()));
+        }
+    }
+
     /// Hides it again if Windows showed it, but not while the user is at its hidden icons.
     fn look_at_taskbar(&self) {
-        let at_icons = self.running.as_ref().is_some_and(|r| r.session.find() == Find::HiddenIcons);
+        if self.lent.get().is_some_and(|since| since.elapsed() < LENT) {
+            return;
+        }
+        self.lent.set(None);
+        // Also while they are still being read.
+        let at_icons = self.running.as_ref().is_some_and(|r| matches!(r.panel, Some(Panel::Icons)));
         if self.taskbar.is_some() && !at_icons && desktop::hidden_icons().is_none() {
             self.taskbar.iter().for_each(Hidden::look);
         }
@@ -599,6 +630,12 @@ impl App {
                 self.log(&format!("dock window {result:?}"));
             }
             Go::More => self.start_switcher(),
+            Go::AllIcons => self.after_leader(|s| s.command(Command::HiddenIcons)),
+            Go::Tray(number) => {
+                if let Some(name) = self.base.dock_tray.get(number).cloned() {
+                    self.after_leader(|s| s.click_icon(name, Action::Click));
+                }
+            }
             Go::App(pin) => match self.base.dock_apps.get(pin).and_then(|name| apps::find(name)) {
                 Some(app) => {
                     apps::start(app, crate::model::How::Usual);
@@ -622,6 +659,77 @@ impl App {
             Go::Language => self.report("language", action::with_win(VK_SPACE)),
             Go::Date | Go::Clock => self.report("calendar", action::with_win(VK_N)),
         }
+    }
+
+    /// The name of the app of something on the dock, empty if it is not known, and its windows here.
+    fn app_on_dock(&self, go: Go) -> (String, Vec<isize>) {
+        match go {
+            Go::Window(window) => self.dock.as_ref().map(|d| d.app_and_windows(window)).unwrap_or_default(),
+            Go::App(pin) => (self.base.dock_apps.get(pin).cloned().unwrap_or_default(), vec![]),
+            _ => Default::default(),
+        }
+    }
+
+    fn dock_menu(&self, go: Go) -> Menu {
+        let (app, windows) = self.app_on_dock(go);
+        let installed = apps::find(&app).and_then(apps::get);
+        let c = &self.base;
+        let mut about = About {
+            installed: installed.is_some(),
+            has_folder: installed.as_ref().is_some_and(|a| a.program.is_some()),
+            pinned: c.dock_apps.iter().any(|a| a.eq_ignore_ascii_case(&app)),
+            // A comma ends the name in the file.
+            can_pin: !app.contains(',') && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Apps)),
+            windows: windows.len(),
+            ..Default::default()
+        };
+        let mut name = app;
+        if let Go::Window(window) = go {
+            let (hwnd, desktops) = (HWND(window as _), Desktops::read());
+            (about.minimized, about.maximized) = (desktop::is_minimized(hwnd), desktop::is_maximized(hwnd));
+            about.desktops = (desktops.count(), desktops.current);
+            name = desktop::title(hwnd);
+        }
+        Menu::new(go, name, about)
+    }
+
+    fn run_dock_menu(&mut self, go: Go, does: dock_menu::Does) {
+        use crate::model::How;
+        use dock_menu::Does as D;
+        let (app, windows) = self.app_on_dock(go);
+        let start = |how| {
+            apps::find(&app).into_iter().for_each(|a| apps::start(a, how));
+            Ok(None)
+        };
+        let hwnd = if let Go::Window(window) = go { HWND(window as _) } else { HWND::default() };
+        let result = match does {
+            D::Start => start(How::Usual),
+            D::StartAsAdmin => start(How::Admin),
+            D::ShowFolder => start(How::Folder),
+            D::Minimize if desktop::is_minimized(hwnd) => desktop::focus(hwnd).map(|_| None),
+            D::Minimize => desktop::command(hwnd, Command::Minimize),
+            D::Maximize => desktop::command(hwnd, Command::Maximize),
+            D::Send(number) => virtual_desktop::move_window(hwnd, virtual_desktop::To::Number(number)),
+            D::Close => desktop::close(hwnd),
+            // Each can ask to save first.
+            D::CloseAll => windows.iter().map(|&w| desktop::close(HWND(w as _))).try_fold(None, |why, one| Ok(why.or(one?))),
+            D::Pin => {
+                let mut pins = self.base.dock_apps.clone();
+                let before = pins.len();
+                pins.retain(|p| !p.eq_ignore_ascii_case(&app));
+                if pins.len() == before {
+                    pins.push(app);
+                }
+                self.pins_sorted(Some(pins));
+                self.dock.iter_mut().for_each(|d| d.set_look(&self.base));
+                Ok(None)
+            }
+        };
+        self.log(&format!("dock menu {does:?} {result:?}"));
+        if let Ok(Some(why)) = result {
+            self.message(desktop::active(), why);
+        }
+        self.look_at_dock(true);
     }
 
     fn take_hotkeys(&mut self) {
@@ -1009,7 +1117,11 @@ impl App {
         // Taking it needs as long as a frame, so it is done while the scan is under way.
         let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Launcher | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_) | Find::Place(..));
         if find == Find::HiddenIcons {
-            self.taskbar.iter().for_each(Hidden::lend);
+            self.taskbar.iter().for_each(|t| {
+                t.lend();
+                // Nobody tells when its list closes, so that is looked at until the taskbar can go.
+                unsafe { SetTimer(Some(self.overlay.hwnd), LENT_TIMER, LENT_MS, None) };
+            });
         }
         r.panel = match find {
             Find::HiddenIcons => Some(Panel::Icons),
@@ -1028,7 +1140,7 @@ impl App {
         self.send(target, find, None);
     }
 
-    fn send(&mut self, target: HWND, find: Find, click: Option<MenuClick>) {
+    fn send(&mut self, target: HWND, find: Find, click: Option<Box<MenuClick>>) {
         self.next_scan += 1;
         if matches!(find, Find::Palette | Find::Launcher) {
             self.tabs.find(self.next_scan, target);
@@ -1051,36 +1163,42 @@ impl App {
 
     /// Clicks, then has the worker look for the menu this opens.
     fn open_menu(&mut self, action: Action, at: (i32, i32)) {
+        // The menu of an icon next to the clock is a window of its app.
+        let icon = self.running.as_ref().is_some_and(|r| r.session.find() == Find::HiddenIcons);
+        let windows = icon.then(desktop::all_windows);
+        self.end_for_click();
         let Some(mut r) = self.running.take() else { return };
         self.end();
         let result = action::click(action, at);
         self.log(&format!("{action:?} {result:?}"));
-        let Ok(window) = window_rect(r.target) else { return };
+        let Ok(window) = (if icon { desktop::screen_of(r.target) } else { window_rect(r.target) }) else { return };
         if result.is_err() || !self.config.menu_hints {
             return;
         }
         let mut before = r.behind;
         before.append(&mut r.session.elements);
-        let click = MenuClick { at, before: before.clone(), strict: action == Action::RightClick };
-        self.send(r.target, Find::Opened, Some(click));
+        let click = MenuClick { at, before: before.clone(), strict: action == Action::RightClick && !icon, windows };
+        self.send(r.target, Find::Opened, Some(Box::new(click)));
         self.opening =
-            Some(Opening { scan: self.next_scan, target: r.target, window, started: Instant::now(), before });
+            Some(Opening { scan: self.next_scan, target: (!icon).then_some(r.target), window, started: Instant::now(), before });
     }
 
     /// The menu is open: starts a session for its items.
     fn opened(&mut self, scan: u32, empty: bool) {
         let Some(o) = self.opening.take_if(|o| o.scan == scan) else { return };
-        if empty || self.running.is_some() || !desktop::is_active(o.target) {
+        // Such an app mostly gave the focus to a window that nobody sees.
+        let target = o.target.unwrap_or_else(desktop::active);
+        if empty || self.running.is_some() || !desktop::is_active(target) || desktop::is_out_of_reach(target) {
             return;
         }
         if let Err(e) = self.keyboard.capture(&[]) {
             return self.log(&format!("keyboard hook failed: {e}"));
         }
         let mut session = Session::new(o.window);
-        self.set_up(&mut session, o.target);
+        self.set_up(&mut session, target);
         session.wait_for(scan);
         self.running =
-            Some(Running::new(session, o.target, o.started, o.before));
+            Some(Running::new(session, target, o.started, o.before));
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
     }
 
@@ -1221,6 +1339,7 @@ impl App {
                     s.find() == Find::Notifications && s.elements.iter().any(|e| e.kind == BUTTON && e.rect.center() == at)
                 });
                 let come_back = self.running.as_ref().is_some_and(|r| r.session.come_back);
+                self.end_for_click();
                 self.end();
                 let mouse = desktop::mouse();
                 let result = action::click(action, at);
@@ -1359,6 +1478,24 @@ impl App {
                     Change::Size(x, y) => Change::Size(scale(target, x), scale(target, y)),
                 };
                 self.report("window", desktop::adjust(target, change));
+            }
+            Effect::DockMenu(Go::Tray(number)) => {
+                let name = self.base.dock_tray.get(number).cloned();
+                if let Some((r, name)) = self.running.as_mut().zip(name) {
+                    let effect = r.session.click_icon(name, Action::RightClick);
+                    self.apply(effect);
+                }
+            }
+            Effect::DockMenu(go) => {
+                let menu = self.dock_menu(go);
+                if let Some(r) = &mut self.running {
+                    r.session.mode = Mode::DockMenu(menu);
+                }
+                self.redraw();
+            }
+            Effect::RunDockMenu(go, does) => {
+                self.end();
+                self.run_dock_menu(go, does);
             }
             Effect::MoveOnDock { go, right } => {
                 let Some((go, apps)) = self.dock.as_mut().and_then(|d| d.shift(go, right, &self.icons)) else { return };
@@ -2058,7 +2195,7 @@ impl App {
             return self.overlay.hide();
         }
         self.draw_mode();
-        let marked = self.running.as_ref().and_then(|r| if let Mode::Dock(go) = r.session.mode { Some(go) } else { None });
+        let marked = self.running.as_ref().and_then(|r| if let Mode::Dock(go) | Mode::DockMenu(Menu { go, .. }) = r.session.mode { Some(go) } else { None });
         self.dock.iter().for_each(|d| d.select(marked));
         if self.running.is_some() {
             self.watch_mouse();
@@ -2296,6 +2433,21 @@ impl App {
                 self.overlay.sheet(target, vec![vec![Row { text, ..Default::default() }]]).unwrap_or_default()
             }
             Mode::Dock(_) => self.overlay.line(target, dock::HELP).into_iter().collect(),
+            Mode::DockMenu(menu) => {
+                let title = Row { text: menu.name.chars().take(50).collect(), dim: true, line: true, ..Default::default() };
+                let entry = |(i, e): (usize, &dock_menu::Entry)| Row {
+                    key: e.key.label().map(String::from).unwrap_or_default(),
+                    text: e.text.clone(),
+                    selected: menu.selected == Some(i),
+                    pick: Some(Under::Key(e.key, false)),
+                    ..Default::default()
+                };
+                let rows = [title].into_iter().chain(menu.entries.iter().enumerate().map(entry)).collect();
+                match self.dock.as_ref().and_then(|d| d.place_of(menu.go)) {
+                    Some(place) => self.overlay.beside(target, rows, place).unwrap_or_default(),
+                    None => self.overlay.columns(target, rows).unwrap_or_default(),
+                }
+            }
             Mode::Switch(switcher) => {
                 const SHOWN: usize = 20;
                 let first = switcher.selected.saturating_sub(SHOWN - 1);

@@ -248,34 +248,39 @@ impl Scanner {
         }
     }
 
-    /// Opens the list of icons that the taskbar hides, and returns them. Empty if it hides none.
-    pub fn hidden_icons(&mut self) -> Result<Vec<Element>> {
+    /// The icons next to the clock. Opens the list of those that the taskbar hides, if there are any.
+    pub fn tray_icons(&mut self) -> Result<Vec<Element>> {
         const WAIT: Duration = Duration::from_millis(800);
         const TASKBAR: Duration = Duration::from_millis(1500);
-        if desktop::hidden_icons().is_none() {
-            unsafe {
-                let id = |name: &str| {
-                    self.uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from(name)))
-                };
-                let icon = self.uia.CreateOrCondition(&id("SystemTrayIcon")?, &id("NotifyItemIcon")?)?;
-                // The arrow is before all icons. Its name depends on the language of Windows.
-                let bar = self.uia.ElementFromHandle(desktop::main_taskbar()?)?;
-                // A taskbar that was hidden until now has nothing in it at first.
-                let start = Instant::now();
-                let first = loop {
-                    match bar.FindFirst(TreeScope_Descendants, &icon) {
-                        Ok(first) => break first,
-                        Err(_) if start.elapsed() < TASKBAR => std::thread::sleep(Duration::from_millis(20)),
-                        Err(_) => return Ok(vec![]),
-                    }
-                };
-                if first.CurrentAutomationId()? != "SystemTrayIcon" {
-                    return Ok(vec![]);
+        unsafe {
+            let icon = self.uia.CreateOrCondition(&self.id("SystemTrayIcon")?, &self.id("NotifyItemIcon")?)?;
+            let desktop = self.uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(BSTR::from("SystemTray.ShowDesktopButton")))?;
+            let icon = self.uia.CreateAndCondition(&icon, &self.uia.CreateNotCondition(&desktop)?)?;
+            let taskbar = desktop::main_taskbar()?;
+            let bar = self.uia.ElementFromHandle(taskbar)?;
+            // A taskbar that was hidden until now has nothing in it at first.
+            let start = Instant::now();
+            let first = loop {
+                match bar.FindFirst(TreeScope_Descendants, &icon) {
+                    Ok(first) => break first,
+                    Err(_) if start.elapsed() < TASKBAR => std::thread::sleep(Duration::from_millis(20)),
+                    Err(_) => return Ok(vec![]),
                 }
+            };
+            // The arrow is before all icons. Its name depends on the language of Windows.
+            let arrow = first.CurrentAutomationId()? == "SystemTrayIcon";
+            if arrow && desktop::hidden_icons().is_none() {
                 first.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke()?;
             }
+            Ok(once_settled(WAIT, || {
+                let mut found = if arrow { self.scan(desktop::hidden_icons()?).ok()? } else { vec![] };
+                let area = window_rect(taskbar).ok()?;
+                let all = bar.FindAllBuildCache(TreeScope_Descendants, &icon, &self.cache).ok()?;
+                let ones = (arrow as i32..all.Length().ok()?).filter_map(|i| read(&all.GetElement(i).ok()?, &area));
+                found.extend(ones);
+                Some(found)
+            }))
         }
-        Ok(once_settled(WAIT, || desktop::hidden_icons().and_then(|h| self.scan(h).ok())))
     }
 
     /// What can be clicked in Windows' list of the last notifications, which is just opening.

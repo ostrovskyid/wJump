@@ -12,6 +12,8 @@ pub enum Part {
     Windows,
     /// Commands and the like, with their keys.
     Buttons,
+    /// Icons of apps that are next to the clock of the taskbar.
+    Tray,
     Desktops,
     Language,
     Date,
@@ -19,7 +21,7 @@ pub enum Part {
 }
 
 pub const PARTS: &[(&str, Part)] =
-    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("desktops", Part::Desktops), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
+    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("desktops", Part::Desktops), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
 
 /// When the dock is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +176,13 @@ pub fn buttons(buttons: &[Button], keys: &Keys, sequences: &[(char, &str)]) -> V
     buttons.iter().enumerate().filter_map(item).collect()
 }
 
+/// The icons that the user picked, and what shows all of them. Without a picture the name is there.
+pub fn tray(picked: &[String], has_picture: impl Fn(&str) -> bool, keys: &Keys) -> Vec<Item> {
+    let item = |go, keys, text| Item { go, number: None, keys, text, active: false };
+    let one = |(i, name): (usize, &String)| item(Go::Tray(i), String::new(), if has_picture(name) { String::new() } else { name.clone() });
+    picked.iter().enumerate().map(one).chain([item(Go::AllIcons, way(keys, Command::HiddenIcons), "...".into())]).collect()
+}
+
 /// Which window stands for each pinned app: the same as before, or else the last used one of that app.
 /// `windows` have the name of their app, the last used first.
 pub fn hold(held: &mut Vec<Option<isize>>, apps: &[String], windows: &[(isize, String)]) {
@@ -193,6 +202,10 @@ pub enum Go {
     App(usize),
     /// By its place among the buttons.
     Button(usize),
+    /// One of the icons next to the clock, by its place among those the user picked.
+    Tray(usize),
+    /// All of them.
+    AllIcons,
     /// Windows that found no room: the list of all.
     More,
     /// Counted from 0.
@@ -320,8 +333,8 @@ pub fn drag_step(items: &[Placed], dragged: Go, x: i32) -> Option<bool> {
 }
 
 /// Below the list after the leader key.
-pub const HELP_LEADER: &str = "Dock:  1-9  go to a window    Tab  walk along it";
-pub const HELP: &str = "Dock:  H L  walk    Shift+H Shift+L  sort    1-9  window    Enter  open    Esc";
+pub const HELP_LEADER: &str = "Dock:  1-9  go to a window    Shift+1-9  its menu    Tab  walk along it";
+pub const HELP: &str = "Dock:  H L  walk    Shift+H Shift+L  sort    1-9  window    Enter  open    Shift+Enter  menu    Esc";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -329,8 +342,15 @@ pub enum Outcome {
     Cancel,
     Select(Go),
     Open(Go),
+    /// Shows what else can be done with it.
+    Menu(Go),
     /// Changes places with the one on its right, or else on its left.
     Move { right: bool },
+}
+
+/// True if there is a menu for it.
+pub fn has_menu(go: Go) -> bool {
+    matches!(go, Go::Window(_) | Go::App(_) | Go::Tray(_))
 }
 
 /// The window with this number.
@@ -357,8 +377,9 @@ pub fn key(items: &[Item], selected: Go, press: Press) -> Outcome {
         Key::Letter('H') | Key::Left => to(back),
         Key::Letter('L') | Key::Right | Key::Tab => to(1),
         _ if press.repeat => Outcome::Ignore,
+        Key::Enter | Key::Space if press.mods.shift => if at.is_some() && has_menu(selected) { Outcome::Menu(selected) } else { Outcome::Ignore },
         Key::Enter | Key::Space if at.is_some() => Outcome::Open(selected),
-        Key::Digit(n) => numbered(items, n).map_or(Outcome::Ignore, Outcome::Open),
+        Key::Digit(n) => numbered(items, n).map_or(Outcome::Ignore, if press.mods.shift { Outcome::Menu } else { Outcome::Open }),
         Key::Escape => Outcome::Cancel,
         _ => Outcome::Ignore,
     }
@@ -381,6 +402,13 @@ mod tests {
     }
     fn press(key: Key) -> Press {
         Press { key, text: None, mods: Mods::default(), repeat: false }
+    }
+
+    #[test]
+    fn picked_icons_have_a_picture_or_their_name() {
+        let items = tray(&["Mail".into(), "Cloud".into()], |n| n == "Mail", &Keys::default());
+        assert_eq!(items.iter().map(|i| (i.go, i.text.as_str())).collect::<Vec<_>>(), [(Go::Tray(0), ""), (Go::Tray(1), "Cloud"), (Go::AllIcons, "...")]);
+        assert_eq!(items[2].keys, "u");
     }
 
     #[test]
@@ -500,6 +528,10 @@ mod tests {
         assert_eq!(key(&items, Go::Clock, press(Key::Enter)), Outcome::Open(Go::Clock));
         assert_eq!(key(&items, Go::Clock, press(Key::Digit(1))), Outcome::Open(Go::Window(1)));
         assert_eq!(key(&items, Go::Clock, press(Key::Digit(7))), Outcome::Ignore);
+        let shift = |key| Press { mods: Mods { shift: true, ..Mods::default() }, ..press(key) };
+        assert_eq!(key(&items, Go::Window(1), shift(Key::Enter)), Outcome::Menu(Go::Window(1)));
+        assert_eq!(key(&items, Go::Clock, shift(Key::Enter)), Outcome::Ignore, "it has none");
+        assert_eq!(key(&items, Go::Clock, shift(Key::Digit(1))), Outcome::Menu(Go::Window(1)));
         assert_eq!(key(&items, Go::Clock, press(Key::Escape)), Outcome::Cancel);
         let shift = |key| Press { mods: Mods { shift: true, ..Mods::default() }, ..press(key) };
         assert_eq!(key(&items, Go::Window(1), shift(Key::Letter('L'))), Outcome::Move { right: true });

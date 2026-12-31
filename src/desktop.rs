@@ -132,6 +132,18 @@ fn on_screen() -> Vec<HWND> {
     found
 }
 
+/// Windows that came since then, also menus. Not ours.
+pub fn new_windows(before: &[isize]) -> Vec<HWND> {
+    let ours = std::process::id();
+    let mut found = open_windows();
+    found.retain(|&h| !before.contains(&(h.0 as isize)) && process_id(h) != ours || class_name(h) == "#32768");
+    found
+}
+
+pub fn all_windows() -> Vec<isize> {
+    open_windows().into_iter().map(|h| h.0 as isize).collect()
+}
+
 /// True for application windows, false for invisible helpers and overlays.
 fn is_app_window(h: HWND) -> bool {
     unsafe {
@@ -353,6 +365,10 @@ pub fn active() -> HWND {
         let active = GetForegroundWindow();
         if active.is_invalid() { GetShellWindow() } else { active }
     }
+}
+
+pub fn is_maximized(hwnd: HWND) -> bool {
+    unsafe { IsZoomed(hwnd) }.as_bool()
 }
 
 pub fn is_minimized(hwnd: HWND) -> bool {

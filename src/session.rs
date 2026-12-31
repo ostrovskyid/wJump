@@ -7,6 +7,7 @@ use crate::commands::{Command, Group, Keys};
 use crate::grid::{self, Area, Grid};
 use crate::habits::Known;
 use crate::dock::{self, Go};
+use crate::dock_menu::{self, Menu};
 use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Mods, Press};
@@ -21,6 +22,7 @@ use crate::search::{self, Search};
 use crate::scroll;
 use crate::select::{self, By, Purpose, Select};
 use crate::switcher::{self, Switcher, Wanted};
+use crate::tray_icons;
 use crate::virtual_desktop::To;
 use std::rc::Rc;
 
@@ -55,6 +57,8 @@ pub enum Mode {
     Switch(Switcher),
     /// Walking along the dock, with this item marked.
     Dock(Go),
+    /// The menu of something on the dock.
+    DockMenu(Menu),
     /// Making sure that the user wants this.
     Ask(Power),
     /// The cheat sheet, and what was showing before.
@@ -153,6 +157,9 @@ pub enum Effect {
     /// Close everything and do what this item of the dock is for.
     Dock(Go),
     /// An item of the dock changes places with its neighbour.
+    /// Show the menu of something on the dock.
+    DockMenu(Go),
+    RunDockMenu(Go, dock_menu::Does),
     MoveOnDock { go: Go, right: bool },
     /// Close everything and let the app have this key.
     HandOver(Key),
@@ -164,7 +171,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
         )
     }
 }
@@ -221,6 +228,8 @@ pub struct Session {
     pub repeat: Option<Done>,
     /// The scan under way looks for the item to repeat.
     repeating: bool,
+    /// The icon next to the clock that the scan under way looks for, and what to do with it.
+    icon: Option<(String, Action)>,
     /// The last scan shown.
     find: Find,
     /// What was just done, to be remembered.
@@ -269,6 +278,7 @@ impl Session {
             reported: None,
             repeat: None,
             repeating: false,
+            icon: None,
             find: Find::Clickable,
             done: None,
             picked: None,
@@ -282,6 +292,12 @@ impl Session {
 
     pub fn leader(window: Rect, keys: Keys, sequences: Vec<char>) -> Self {
         Self { keys, sequences, mode: Mode::Leader(Group::Main), ..Self::new(window) }
+    }
+
+    /// Clicks an icon next to the clock, by the start of its name.
+    pub fn click_icon(&mut self, name: String, action: Action) -> Effect {
+        self.icon = Some((name, action));
+        Effect::Scan(Find::HiddenIcons)
     }
 
     /// Carries out what was chosen after the leader key or in the palette.
@@ -634,7 +650,12 @@ impl Session {
                 None => Effect::Fail("No text found there"),
             },
             Find::History if self.elements.is_empty() => Effect::Fail("There are no notifications"),
-            Find::HiddenIcons if self.elements.is_empty() => Effect::Fail("No hidden icons here"),
+            Find::HiddenIcons if self.elements.is_empty() => Effect::Fail("No icons next to the clock"),
+            Find::HiddenIcons if self.icon.is_some() => {
+                let names: Vec<_> = self.elements.iter().map(|e| e.name.as_str()).collect();
+                let icon = self.icon.take().and_then(|(name, action)| Some((tray_icons::find(&names, &name)?, action)));
+                icon.and_then(|(i, action)| self.run(i, action)).unwrap_or(Effect::Fail("This icon is not next to the clock now"))
+            }
             Find::Text | Find::Words if self.elements.is_empty() => Effect::Fail("No text found here"),
             Find::Place(..) => {
                 let there = self.elements.first().map_or("", |e| &e.name);
@@ -971,7 +992,7 @@ impl Session {
             Mode::Leader(group) => {
                 match (*group, press.key) {
                     (Group::Desktops, Key::Digit(n)) => return Some(go_to_desktop(n as usize - 1, press)),
-                    (Group::Main, Key::Digit(n)) => return dock::numbered(&self.dock, n).map(Effect::Dock),
+                    (Group::Main, Key::Digit(n)) => return dock::numbered(&self.dock, n).map(if press.mods.shift { Effect::DockMenu } else { Effect::Dock }),
                     (Group::Main, Key::Tab) => return dock::first(&self.dock).map(|go| self.show_mode(Mode::Dock(go))),
                     _ => {}
                 }
@@ -1011,7 +1032,14 @@ impl Session {
                 dock::Outcome::Cancel => Some(Effect::End),
                 dock::Outcome::Select(go) => Some(self.show_mode(Mode::Dock(go))),
                 dock::Outcome::Open(go) => Some(Effect::Dock(go)),
+                dock::Outcome::Menu(go) => Some(Effect::DockMenu(go)),
                 dock::Outcome::Move { right } => Some(Effect::MoveOnDock { go: selected, right }),
+            },
+            Mode::DockMenu(menu) => match menu.key(press) {
+                dock_menu::Outcome::Ignore => None,
+                dock_menu::Outcome::Redraw => Some(Effect::Redraw),
+                dock_menu::Outcome::Cancel => Some(Effect::End),
+                dock_menu::Outcome::Run(does) => Some(Effect::RunDockMenu(menu.go, does)),
             },
             Mode::Grid(grid) => match grid.key(press) {
                 grid::Outcome::Ignore => None,
@@ -1127,7 +1155,12 @@ impl Session {
             // With several clicks the whole window gets hints again anyway.
             // Some things only show up while the mouse is on an item.
             let opens = matches!(action, Action::RightClick | Action::Hover) || (action == Action::Click && e.opens_menu);
-            let menu = opens && !self.several && !(self.come_back && action == Action::Click) && !matches!(self.find, Find::Notifications | Find::History | Find::HiddenIcons);
+            let elsewhere = match self.find {
+                Find::Notifications | Find::History => true,
+                Find::HiddenIcons => action != Action::RightClick,
+                _ => false,
+            };
+            let menu = opens && !self.several && !(self.come_back && action == Action::Click) && !elsewhere;
             let effect = if menu { Effect::OpenMenu } else { Effect::Click };
             return Some(effect(action, e.rect.center()));
         }
@@ -1425,7 +1458,13 @@ mod tests {
     #[test]
     fn hidden_icons_open_their_own_menus() {
         let icons = || found(&["Cloud", "Updates"], &[]);
-        assert!(matches!(leader_then("u", Find::HiddenIcons, icons(), "S").last(), Some(Click(Action::RightClick, _))));
+        assert!(matches!(leader_then("u", Find::HiddenIcons, icons(), "S").last(), Some(OpenMenu(Action::RightClick, _))));
+        let mut s = waiting();
+        s.click_icon("cloud".into(), Action::Click);
+        assert!(matches!(s.scanned(1, Find::HiddenIcons, Some(icons()), &mut labels, STEP)[..], [Click(Action::Click, _)]), "one that was picked");
+        let mut s = waiting();
+        s.click_icon("Mail".into(), Action::Click);
+        assert!(matches!(s.scanned(1, Find::HiddenIcons, Some(icons()), &mut labels, STEP)[..], [Fail(_)]));
         assert!(matches!(showing(Find::HiddenIcons, Found::default()).1[..], [Fail(_)]));
     }
 

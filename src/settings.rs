@@ -4,6 +4,7 @@
 use crate::app::{MSG_PAUSE, MSG_RELOAD};
 use crate::config::Config;
 use crate::{apps, files};
+use crate::tray_icons;
 use crate::webview::{self, reply, tell_app, Page};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -140,6 +141,7 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), MSG_APPS, WPARAM(0), LPARAM(0)) };
             });
         }
+        "icons" => reply("icons", &tray_icons::names().join("\n")),
         "layouts" => reply("layouts", &files::load_scenes(&path).letters().iter().collect::<String>()),
         "dirty" => STATE.with_borrow_mut(|s| s.unsaved = body == "1"),
         "pause" => {

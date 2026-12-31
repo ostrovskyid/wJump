@@ -50,6 +50,10 @@ impl Hidden {
         self.look();
     }
 
+    pub fn is_lent(&self) -> bool {
+        self.lent.get()
+    }
+
     /// Windows shows it again now and then. This only looks, so it can be done often.
     pub fn look(&self) {
         if self.lent.take() {

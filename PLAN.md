@@ -420,11 +420,17 @@ tray icons of other apps.
 
 A comes first. B is only tried if A is too slow or shows too much, and only as a setting of its own.
 
-- [ ] Trial: does A find, click and right-click every icon, also hidden ones, also while the taskbar hides itself?
-- [ ] A list with a letter for each icon: `Enter` clicks, `Shift+Enter` opens its menu, and the menu gets hints
-- [ ] Icons the user picks are always on the bar
-- [ ] Read when the list is opened, never all the time. Names of icons can be private: not in the log
+- [x] Trial: A finds all icons, hidden ones about 50 ms after Windows' list opens. With a hidden taskbar it takes about 1.4 s
+- [x] A letter on each icon in place, instead of a list of our own: the pictures say more than the names. With `Shift` its menu,
+  which gets hints
+- [x] Icons the user picks are on the dock (`dock_tray`)
+- [x] Read when asked for, never all the time. Names of icons can be private: not in the log
 - [ ] Network, volume and battery open the quick settings of Windows
+
+Asked for on 2026-12-31, in the same step:
+
+- [x] A menu for apps and windows on the dock, by right-click and `Shift` with the number
+- [ ] Maybe: the recent files that the taskbar shows in its menu. Windows has no official way to read those of other apps
 
 **Done when** a week goes by without reaching for the tray icons of Windows.
 

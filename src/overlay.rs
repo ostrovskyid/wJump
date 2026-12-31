@@ -373,6 +373,21 @@ impl Overlay {
         self.sheet(target, columns)
     }
 
+    /// Something to choose from, next to this place at the edge of a screen.
+    pub fn beside(&self, target: HWND, rows: Vec<Row>, place: Rect) -> Result<Vec<Item>> {
+        let mut item = self.sized(target, rows, true)?;
+        let (x, y) = place.center();
+        let screen = desktop::screens().into_iter().find(|s| (s.left..s.right).contains(&x) && (s.top..s.bottom).contains(&y));
+        if let (Item::Panel { rect, .. }, Some(screen)) = (&mut item, screen) {
+            let gap = scale(target, 6);
+            let (w, h) = (rect.width(), rect.height());
+            let left = place.left.min(screen.right - w - gap).max(screen.left);
+            let top = if y < screen.center().1 { place.bottom + gap } else { place.top - gap - h };
+            *rect = Rect::new(left, top, left + w, top + h);
+        }
+        Ok(vec![item])
+    }
+
     /// Lists side by side in the middle of the screen, all of the same height.
     pub fn sheet(&self, target: HWND, columns: Vec<Vec<Row>>) -> Result<Vec<Item>> {
         let mut items = columns.into_iter().map(|rows| self.sized(target, rows, true)).collect::<Result<Vec<_>>>()?;

@@ -142,6 +142,8 @@ and come at once when the mouse touches the edge of the screen; or come only aft
 |---|---|
 | `1` to `9` | go to that window, or start the pinned app. A window keeps its number for as long as it is open |
 | `Tab` | walk along the dock: `H` and `L` go to the next one, `Enter` opens, `Esc` leaves |
+| `Shift+1` to `Shift+9` | the menu of that window or app |
+| `Tab`, then `Shift+Enter` | the menu of the one you are at |
 | `Tab`, then `Shift+H` or `Shift+L` | move the window or pinned app to the left or right |
 
 The language opens the next one, the clock and the date open the calendar and the last notifications. Everything on it can be
@@ -150,14 +152,22 @@ clicked, too. What is on it, on which side and in which order comes from the set
 ```
 dock_apps    = Microsoft Edge, Telegram
 dock_buttons = mute, sequence x: Mail, layout W: Work
+dock_tray    = Slack, OneDrive
 dock_left    = apps, windows
 dock_middle  = desktops
-dock_right   = buttons, language, date, clock
+dock_right   = buttons, tray, language, date, clock
 ```
 
 **Pinned apps** come first and always have the same number: the first one is `1`, also after a restart. An app that isn't open is
 faint. **To sort** them or the windows, drag them with the mouse or use the keys above. The number goes with the place. The order of
 pinned apps is kept in the settings; that of windows lasts until wJump quits.
+
+**The menu** of a window or app opens with a right-click, too. Each line has its key: `N` new window, `A` start as administrator,
+`F` its folder, `M` minimize, `X` maximize, `P` pin or unpin, `C` close, `W` close all its windows, and a number to send it to that desktop.
+
+**Icons next to the clock:** the dots, or `u` after the leader key, put a letter on all of them, also on those Windows hides. With
+`Shift` the menu of the icon opens, and its entries get letters. The ones you pick in the settings are always on the dock. Windows
+names the icons but not their apps, so one whose app can't be found shows its name.
 
 **Buttons** run commands, your sequences and saved window layouts, and show the keys that do the same after the leader key.
 Both can be chosen from lists in the settings.
@@ -199,7 +209,7 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `n`, hint | click in a notification that is showing: open it, press its buttons or dismiss it. The hints are in a list next to it |
 | `H`, hint | open the list of the last notifications (`Win+N`) with hints: open one, dismiss it, or clear all |
 | `C` | copy the login code in a notification that is showing, or else in the last ones |
-| `u`, hint | click a hidden icon, one behind the arrow next to the clock. With `Shift` its menu |
+| `u`, hint | click an icon next to the clock, also a hidden one. With `Shift` its menu |
 | `j`, then `j` `k` | quieter, louder; the list stays, and a held key goes on |
 | `j`, then `h` `l` / `p` / `m` | previous, next track / play or pause / sound off or on |
 | `v`, line, first word, last word | select text and copy it, see below |

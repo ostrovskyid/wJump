@@ -67,6 +67,8 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/habits.rs` | what was started: how often, when last, with which letters. No Windows code |
 | `src/dock.rs` | the dock: what is on it, numbers of windows, places, walking along it. No Windows code |
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
+| `src/dock_menu.rs` | the menu of an app or window on the dock. No Windows code |
+| `src/tray_icons.rs` | icons next to the clock: which one a name means, and its program |
 | `src/scenes.rs` | saved window layouts, and which open window is which. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
 | `src/codes.rs` | finds a login code in the texts of a notification. No Windows code |
@@ -243,8 +245,10 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   first layouts of `Win+Z`: they can have windows of the user in them.
 - **Dragging to another window** (`carry`): from the button going down until it goes up nothing may return early.
 - **A part of the screen that is read** can have anything private in it. Its text is never logged.
-- **Hidden icons** (`Find::HiddenIcons`): opening their list gives it the focus, so `watch` goes by the list being open,
-  not by the active window. Nothing there is for `repeat`.
+- **Icons next to the clock** (`Find::HiddenIcons`): opening their list gives it the focus, so `watch` goes by the list being open,
+  not by the active window. Nothing there is for `repeat`. Their menu belongs to any app, so it is looked for in windows that
+  weren't there before (`new_windows`). A taskbar that slid off the screen has no icons: `lend` first, and not back before the click.
+  Names of icons can be private.
 - **Closing from the switcher:** `watch` takes windows out once they are gone, as one may ask to save first. The active
   window is never in the list.
 - **Volume and music keys** pass the hook for hints, also our own.

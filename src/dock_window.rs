@@ -8,7 +8,7 @@ use crate::icons::{Icons, Of};
 use crate::model::Rect;
 use crate::overlay::{color, hint_of, present, text_size, to_windows, wide};
 use crate::virtual_desktop::Desktops;
-use crate::{apps, desktop};
+use crate::{apps, desktop, tray_icons};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -27,6 +27,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Posted to the UI thread: an item was clicked, see `Dock::take_click`.
+/// `wParam` is 1 for the right button.
 pub const MSG_DOCK_CLICKED: u32 = WM_APP + 71;
 /// Posted to the UI thread: names of apps were found.
 pub const MSG_DOCK_NAMES: u32 = WM_APP + 72;
@@ -295,6 +296,7 @@ impl Dock {
             };
             let icon = |i: &Item| match i.go {
                 Go::Window(id) => icons.get(Of::window(id), s.icon_size()),
+                Go::Tray(n) if i.text.is_empty() => icons.get(Of::tray(s.look.dock_tray.get(n)?), s.icon_size()),
                 Go::App(pin) => icons.get(Of::App(apps::find(s.look.dock_apps.get(pin)?)?), s.icon_size()),
                 _ => None,
             };
@@ -373,6 +375,7 @@ impl Dock {
                 let ordered = self.numbers.order(&others, pinned.len() + 1, |id| desktop::exists(HWND(id as _)));
                 ordered.into_iter().map(|(id, number)| self.window(id, number, names)).collect()
             }
+            Part::Tray => SCENE.with_borrow(|s| dock::tray(&s.look.dock_tray, |name| tray_icons::program(name).is_some(), &s.look.keys)),
             Part::Buttons => SCENE.with_borrow(|s| {
                 let own: Vec<_> = s.look.sequences.iter().map(|s| (s.key, s.name.as_str())).collect();
                 dock::buttons(&s.look.dock_buttons, &s.look.keys, &own)
@@ -518,6 +521,27 @@ impl Dock {
     pub fn take_click(&self) -> Option<Go> {
         SCENE.with_borrow_mut(|s| s.click.take())
     }
+
+    /// Where an item is on the screen.
+    pub fn place_of(&self, go: Go) -> Option<Rect> {
+        SCENE.with_borrow(|s| {
+            let p = s.items.iter().map(|i| &i.0).find(|p| p.item.go == go)?;
+            Some(Rect::new(s.area.left + p.left, s.area.top, s.area.left + p.left + p.width, s.area.bottom))
+        })
+    }
+
+    /// The name of the app of a window, empty if it is not known, and all windows here that belong to it.
+    pub fn app_and_windows(&self, window: isize) -> (String, Vec<isize>) {
+        let name = self.app_of(window);
+        let mut all: Vec<_> = desktop::window_list().into_iter().map(|h| h.0 as isize).collect();
+        all.retain(|&w| w == window || !name.is_empty() && self.app_of(w) == name);
+        (name, all)
+    }
+}
+
+/// One without a picture has its name instead.
+fn has_icon(go: Go, text: &str) -> bool {
+    matches!(go, Go::Window(_) | Go::App(_)) || matches!(go, Go::Tray(_)) && text.is_empty()
 }
 
 impl Drop for Dock {
@@ -540,7 +564,7 @@ impl Scene {
         let text = if item.text.is_empty() { 0 } else { text_size(dc, &wide(&item.text)).cx };
         match item.go {
             Go::Desktop(_) => self.px(DOT_SPACE),
-            Go::Window(_) | Go::App(_) => {
+            go if has_icon(go, &item.text) => {
                 let most = self.px(if self.look.dock_names == Names::Title { TITLE_WIDTH } else { APP_WIDTH });
                 let number = item.number.map(|n| text_size(dc, &wide(&n.to_string())).cx);
                 let icon = Some(self.icon_size());
@@ -549,7 +573,7 @@ impl Scene {
                 let gaps = parts.iter().flatten().count().max(1) as i32 - 1;
                 parts.iter().flatten().sum::<i32>() + gaps * self.px(GAP) + 2 * self.px(PAD)
             }
-            Go::Button(_) => {
+            Go::Button(_) | Go::AllIcons => {
                 let keys = if item.keys.is_empty() { 0 } else { text_size(dc, &wide(&item.keys)).cx };
                 let gap = if text > 0 && keys > 0 { self.px(GAP) } else { 0 };
                 keys + gap + text.min(self.px(APP_WIDTH)) + 2 * self.px(PAD)
@@ -627,7 +651,7 @@ impl Scene {
                 write(&text, left, look.outline_color);
                 left += text_size(dc, &wide(&text)).cx + px(GAP);
             }
-            if matches!(p.item.go, Go::Window(_) | Go::App(_)) {
+            if has_icon(p.item.go, &p.item.text) {
                 if let Some(image) = image {
                     // One that is not open is fainter.
                     let opacity = if matches!(p.item.go, Go::App(_)) { 45 } else { 100 };
@@ -767,6 +791,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             if go.is_none() {
                 // Nobody told that the mouse left while the button was down.
                 SetTimer(Some(hwnd), LEFT_TIMER, LEFT_MS, None);
+            }
+        }
+        WM_RBUTTONUP => {
+            let go = at().filter(|&go| dock::has_menu(go));
+            if go.is_some() {
+                SCENE.with(|s| s.try_borrow_mut().iter_mut().for_each(|s| s.click = go));
+                let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_DOCK_CLICKED, WPARAM(1), LPARAM(0));
             }
         }
         WM_LBUTTONDOWN => {

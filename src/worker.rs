@@ -41,7 +41,7 @@ pub struct Request {
     /// Names of the user's own sequences, for the palette.
     pub sequences: Vec<String>,
     /// For `Find::Opened`.
-    pub click: Option<MenuClick>,
+    pub click: Option<Box<MenuClick>>,
 }
 
 /// A click that may open a menu.
@@ -50,6 +50,8 @@ pub struct MenuClick {
     pub before: Vec<Element>,
     /// Accept only items marked as a menu.
     pub strict: bool,
+    /// If the menu can belong to any app: the windows that were there before.
+    pub windows: Option<Vec<isize>>,
 }
 
 pub struct Reply {
@@ -121,7 +123,13 @@ fn wait_for_menu(
             Err(RecvTimeoutError::Timeout) => {}
         }
         // The app may be busy opening the menu; the next look can work.
-        let now = scanner.scan(target).unwrap_or_default();
+        let now = match &click.windows {
+            None => scanner.scan(target).unwrap_or_default(),
+            Some(before) => {
+                let new = desktop::new_windows(before).into_iter().filter_map(|w| scanner.scan(w).ok());
+                new.flatten().collect()
+            }
+        };
         let (items, wait) = match opened::change(&click.before, now, click.at) {
             Change::Menu(items) => (items, Duration::ZERO),
             Change::Maybe(items) if !click.strict => (items, MAYBE_WAIT),
@@ -245,7 +253,7 @@ fn find(
             return Ok(Found { elements: text.map(only_text).into_iter().collect(), menu: vec![] });
         }
         Find::Place(x, y) => return Ok(Found { elements: vec![only_text(scanner.describe((x, y))?)], menu: vec![] }),
-        Find::HiddenIcons => return Ok(Found { elements: scanner.hidden_icons()?, menu: vec![] }),
+        Find::HiddenIcons => return Ok(Found { elements: scanner.tray_icons()?, menu: vec![] }),
         Find::Code => {
             let texts = desktop::notifications().into_iter().filter_map(|h| scanner.texts(h).ok());
             let code = texts.into_iter().find_map(|t| codes::find(&t));

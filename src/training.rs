@@ -216,6 +216,7 @@ const DOCK: Fixed = &[
     ("right", "Go right", "l right tab"),
     ("left", "Go left", "h left shift+tab"),
     ("open", "Open it", "enter space"),
+    ("menu", "Open the menu of this window", "shift+enter"),
     ("sort_right", "Move this window to the right", "shift+l shift+right"),
     ("sort_left", "Move this window to the left", "shift+h shift+left"),
 ];
@@ -692,10 +693,10 @@ mod tests {
         ]);
         let on_dock = |p| {
             let item = |go| dock::Item { go, number: None, keys: String::new(), text: String::new(), active: false };
-            dock::key(&[Go::Language, Go::Date, Go::Clock].map(item), Go::Date, p)
+            dock::key(&[Go::Language, Go::Window(1), Go::Clock].map(item), Go::Window(1), p)
         };
         check(DOCK, on_dock, &[
-            ("right", dock::Outcome::Select(Go::Clock)), ("left", dock::Outcome::Select(Go::Language)), ("open", dock::Outcome::Open(Go::Date)),
+            ("right", dock::Outcome::Select(Go::Clock)), ("left", dock::Outcome::Select(Go::Language)), ("open", dock::Outcome::Open(Go::Window(1))), ("menu", dock::Outcome::Menu(Go::Window(1))),
             ("sort_right", dock::Outcome::Move { right: true }), ("sort_left", dock::Outcome::Move { right: false }),
         ]);
         let count = |file| cards(&config(file)).iter().filter(|c| c.topic == "Dock").count();

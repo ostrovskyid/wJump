@@ -87,6 +87,8 @@ pub struct Config {
     pub dock_names: Names,
     /// Names of pinned apps, as in the Start menu.
     pub dock_apps: Vec<String>,
+    /// Icons next to the clock of the taskbar that are on the dock, by the start of their names.
+    pub dock_tray: Vec<String>,
     pub dock_buttons: Vec<Button>,
     pub dock_left: Vec<Part>,
     pub dock_middle: Vec<Part>,
@@ -119,7 +121,7 @@ pub struct AppRules {
 /// These work outside of any app.
 const NOT_PER_APP: &[&str] = &[
     "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "launch_hotkey", "launch_win", "alt_tab", "desktop_keys", "start_with_windows", "off_in", "layer", "layer_keys",
-    "hide_taskbar", "dock", "dock_place", "dock_height", "dock_names", "dock_apps", "dock_buttons", "dock_left", "dock_middle", "dock_right",
+    "hide_taskbar", "dock", "dock_place", "dock_height", "dock_names", "dock_apps", "dock_buttons", "dock_tray", "dock_left", "dock_middle", "dock_right",
 ];
 
 /// "Chrome.exe" -> "chrome"
@@ -195,10 +197,11 @@ impl Default for Config {
             dock_height: 24,
             dock_names: Names::App,
             dock_apps: vec![],
+            dock_tray: vec![],
             dock_buttons: vec![],
             dock_left: vec![Part::Apps, Part::Windows],
             dock_middle: vec![Part::Desktops],
-            dock_right: vec![Part::Buttons, Part::Language, Part::Clock],
+            dock_right: vec![Part::Buttons, Part::Tray, Part::Language, Part::Clock],
             taskbar: true,
             other_windows: false,
             menus_in_search: true,
@@ -607,6 +610,7 @@ impl Config {
             "dock_place" => self.dock_place = parse_choice(v, DOCK_PLACES)?,
             "dock_height" => self.dock_height = parse_number(v, 20, 40)?,
             "dock_names" => self.dock_names = parse_choice(v, DOCK_NAMES)?,
+            "dock_tray" => self.dock_tray = dock::parse_apps(v),
             "dock_apps" => self.dock_apps = dock::parse_apps(v),
             "dock_buttons" => self.dock_buttons = dock::parse_buttons(v)?,
             "dock_left" => self.dock_left = dock::parse_parts(v)?,
@@ -672,6 +676,7 @@ impl std::fmt::Display for Config {
         writeln!(f, "dock_names = {}", choice_name(self.dock_names, DOCK_NAMES))?;
         let buttons: Vec<_> = self.dock_buttons.iter().map(Button::to_string).collect();
         writeln!(f, "dock_apps = {}\ndock_buttons = {}", self.dock_apps.join(", "), buttons.join(", "))?;
+        writeln!(f, "dock_tray = {}", self.dock_tray.join(", "))?;
         for (side, parts) in [("left", &self.dock_left), ("middle", &self.dock_middle), ("right", &self.dock_right)] {
             writeln!(f, "dock_{side} = {}", dock::part_names(parts))?;
         }
@@ -715,14 +720,14 @@ mod tests {
 
     #[test]
     fn the_dock_survives_a_round_trip() {
-        let text = "dock = on\ndock_place = bottom\ndock_height = 30\ndock_names = title\ndock_apps = Edge, My mail\ndock_buttons = mute: Quiet, sequence x\ndock_left = desktops, windows\ndock_middle =\ndock_right = date, clock";
+        let text = "dock = on\ndock_place = bottom\ndock_height = 30\ndock_names = title\ndock_apps = Edge, My mail\ndock_buttons = mute: Quiet, sequence x\ndock_tray = Mail, Cloud\ndock_left = desktops, windows\ndock_middle =\ndock_right = date, clock";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!((c.dock, c.dock_place, c.dock_height, c.dock_names), (Shown::Always, Edge::Bottom, 30, Names::Title));
         assert_eq!((c.dock_left.as_slice(), c.dock_middle.len()), (&[Part::Desktops, Part::Windows][..], 0));
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
         let (c, problems) = Config::parse("dock = leader\ndock_left = clock");
-        assert_eq!((c.dock, c.dock_right.as_slice()), (Shown::Leader, &[Part::Buttons, Part::Language][..]));
+        assert_eq!((c.dock, c.dock_right.as_slice()), (Shown::Leader, &[Part::Buttons, Part::Tray, Part::Language][..]));
         assert_eq!(problems, ["dock_right: clock is on another side, too"]);
         assert_eq!(Config::parse("dock = auto").0.dock, Shown::Auto);
         assert_eq!(Config::parse("[chrome]\ndock = on").1.len(), 1);

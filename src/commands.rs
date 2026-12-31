@@ -126,7 +126,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::Notifications, Group::Main, "key_notifications", 'n', "Click in a notification"),
     info(Command::CopyCode, Group::Main, "key_code", 'C', "Copy the login code in a notification"),
     info(Command::History, Group::Main, "key_history", 'H', "Click in the list of last notifications"),
-    info(Command::HiddenIcons, Group::Main, "key_icons", 'u', "Click a hidden icon next to the clock"),
+    info(Command::HiddenIcons, Group::Main, "key_icons", 'u', "Click an icon next to the clock"),
     info(Command::SelectText, Group::Main, "key_select", 'v', "Select and copy text"),
     info(Command::CopyArea, Group::Main, "key_area", 'Y', "Copy text from a part of the screen"),
     info(Command::GoogleText, Group::Main, "key_google", 'q', "Select text and Google it"),

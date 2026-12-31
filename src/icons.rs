@@ -2,11 +2,11 @@
 //! until an icon is there, its place stays empty. The app itself is never asked, it could hang.
 
 use crate::canvas::Image;
-use crate::{apps, desktop};
+use crate::{apps, desktop, tray_icons};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -32,9 +32,23 @@ pub enum Of {
     App(usize),
     /// Windows' settings.
     Settings,
+    /// Of the app that has an icon with this name next to the clock.
+    Tray(&'static str),
 }
 
 impl Of {
+    /// The names are kept forever, but there are only as many as the user picks.
+    pub fn tray(name: &str) -> Self {
+        static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+        let mut names = NAMES.lock().unwrap();
+        let known = names.get(name).copied();
+        Self::Tray(known.unwrap_or_else(|| {
+            let name = Box::leak(name.to_string().into_boxed_str());
+            names.insert(name);
+            name
+        }))
+    }
+
     pub fn window(id: isize) -> Self {
         Self::Window(id, desktop::process_id(HWND(id as _)))
     }
@@ -110,6 +124,7 @@ fn sources(of: Of) -> Vec<HSTRING> {
             return ids.chain(desktop::program(hwnd)).map(HSTRING::from).collect();
         }
         Of::App(index) => return apps::get(index).map(|a| HSTRING::from(format!("shell:AppsFolder\\{}", a.id))).into_iter().collect(),
+        Of::Tray(name) => return tray_icons::program(name).map(HSTRING::from).into_iter().collect(),
         Of::Settings => return vec![HSTRING::from(SETTINGS)],
         Of::Ours => std::env::current_exe(),
     };

@@ -1,5 +1,5 @@
 # Test window: appends every interaction it receives to $Out.
-param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$Page, [switch]$TwoAreas, [switch]$Secret, [string]$Title = 'wJump test target', [string]$First = 'Alpha')
+param([string]$Out, [switch]$Empty, [switch]$Painted, [switch]$Words, [switch]$Page, [switch]$TwoAreas, [switch]$Secret, [switch]$Icon, [string]$Title = 'wJump test target', [string]$First = 'Alpha')
 Add-Type -AssemblyName System.Windows.Forms
 if ($env:WJUMP_SHARP) { [void][Windows.Forms.Application]::SetHighDpiMode('PerMonitorV2') }
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives @'
@@ -42,6 +42,11 @@ $notes.add_MouseWheel({ Note "notes:$([Math]::Sign($_.Delta))" })
 $context = [Windows.Forms.ContextMenuStrip]::new()
 foreach ($name in 'First', 'Second') { $context.Items.Add($name).add_Click({ Note "context:$($this.Text)" }) }
 $button.ContextMenuStrip = $context
+if ($Icon) {
+    $tray = [Windows.Forms.NotifyIcon]@{ Text = "$Title - 3 new"; Icon = [Drawing.SystemIcons]::Information; Visible = $true; ContextMenuStrip = $context }
+    $tray.add_MouseClick({ if ($_.Button -eq 'Left') { Note 'icon' } })
+    $form.add_FormClosed({ $tray.Dispose() })
+}
 $list = [Windows.Forms.ListBox]@{ Left = 20; Top = 130; Width = 200; Height = 100 }
 [void]$list.Items.AddRange(@('One', 'Two', 'Three') + (4..40 | ForEach-Object { "Item$_" }))
 $list.add_MouseDoubleClick({ Note "double:$($list.Items[$list.IndexFromPoint($_.Location)])" })

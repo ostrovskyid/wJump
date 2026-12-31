@@ -103,7 +103,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
     desktops.rows.push(("Shift+1-9".into(), "Take this window there".into()));
     let mut leader = group("Leader".into(), Group::Main);
     if c.dock != Shown::Never {
-        leader.rows.push(("1-9 Tab".into(), "Window on the dock, walk along it".into()));
+        leader.rows.push(("1-9 Tab".into(), "Window on the dock (Shift: its menu), walk along it".into()));
     }
     let mut list = vec![("a-z", "Go to that window"), ("Shift+a-z", "Close it"), ("1-9 a-z", "Send it to that desktop")];
     if c.alt_tab {
