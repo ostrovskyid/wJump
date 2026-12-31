@@ -192,6 +192,11 @@ impl Window {
     }
 }
 
+/// All application windows of this desktop, the last used first.
+pub fn window_list() -> Vec<HWND> {
+    open_windows().into_iter().filter(|&h| is_app_window(h)).collect()
+}
+
 /// All application windows besides `target`, the last used first. Never waits for an app.
 pub fn windows(target: HWND) -> Vec<Window> {
     open_windows().into_iter().filter(|&h| h != target && is_app_window(h)).map(Window::new).collect()
@@ -218,14 +223,34 @@ pub fn take_along(hwnd: HWND, to: To) -> Result<Option<&'static str>> {
         return Ok(Some("No window is active"));
     }
     match virtual_desktop::move_window(hwnd, to)? {
-        // It is still the topmost window, so it gets the focus there. Focusing it here would do
+        // It is still the topmost window, so it mostly gets the focus there. Focusing it here would do
         // nothing: it has the focus already.
-        None => virtual_desktop::go(to),
+        None => {
+            let done = virtual_desktop::go(to)?;
+            keep_focus(hwnd);
+            Ok(done)
+        }
         why => Ok(why),
     }
 }
 
-fn is_shell(hwnd: HWND) -> bool {
+/// Windows sometimes gives the focus to its hidden search window instead of one that came along. Looks for a moment,
+/// on a thread of its own, and gives it back. If the user went to another app meanwhile, that one keeps it.
+fn keep_focus(hwnd: HWND) {
+    const LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+    let window = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let hwnd = HWND(window as _);
+        for _ in 0..16 {
+            std::thread::sleep(LOOK);
+            if !is_cloaked(hwnd) && !is_active(hwnd) && !window_list().contains(&active()) {
+                let _ = focus(hwnd);
+            }
+        }
+    });
+}
+
+pub fn is_shell(hwnd: HWND) -> bool {
     hwnd == unsafe { GetShellWindow() } || matches!(class_name(hwnd).as_str(), "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 }
 
@@ -495,10 +520,19 @@ pub fn screen_of(hwnd: HWND) -> Result<Rect> {
 }
 
 pub fn work_area(screen: HMONITOR) -> Result<Rect> {
+    Ok(screen_info(screen)?.1)
+}
+
+/// A screen with the taskbar and other bars.
+pub fn whole_area(screen: HMONITOR) -> Result<Rect> {
+    Ok(screen_info(screen)?.0)
+}
+
+fn screen_info(screen: HMONITOR) -> Result<(Rect, Rect)> {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe { GetMonitorInfoW(screen, &mut info).ok()? };
-    let r = info.rcWork;
-    Ok(Rect::new(r.left, r.top, r.right, r.bottom))
+    let rect = |r: RECT| Rect::new(r.left, r.top, r.right, r.bottom);
+    Ok((rect(info.rcMonitor), rect(info.rcWork)))
 }
 
 /// The usable parts of all screens.

@@ -12,6 +12,8 @@ mod codes;
 mod commands;
 mod config;
 mod desktop;
+mod dock;
+mod dock_window;
 mod files;
 mod google;
 mod grid;
@@ -52,6 +54,7 @@ mod settings;
 mod strategy;
 mod switcher;
 mod tabs;
+mod taskbar;
 mod training;
 mod tray;
 mod tutor;
@@ -105,6 +108,10 @@ fn main() -> Result<()> {
         // Starting it again is the natural way to look for its settings.
         [] if running.is_ok() => settings::run(config),
         [] => app::run(config, log.as_deref()),
+        [taskbar::GUARD, process, note] => {
+            taskbar::guard(process.parse().unwrap_or(0), note.as_ref());
+            Ok(())
+        }
         ["--settings"] => settings::run(config),
         ["--tutor"] => tutor::run(config),
         ["--quit"] => match running {

@@ -298,26 +298,27 @@ extensions), but tiny and for the keyboard. The taskbar can then hide itself; wh
 It is made of parts. The settings say which ones, in what order, and on which side:
 
 ```
-bar_left  = apps, windows
-bar_mid   = desktops
-bar_right = status, buttons, extensions, tray, language, clock
+dock_left   = apps, windows
+dock_middle = desktops
+dock_right  = status, buttons, extensions, tray, language, date, clock
 ```
 
 | Part | Shows | Stage |
 |---|---|---|
 | `apps` | pinned apps as icons; one that is open is only shown once, with its window | 28 |
 | `windows` | open windows: icon and number, the name if there is room | 25 |
-| `desktops`, `language`, `clock` | the clock opens the calendar and notifications of Windows | 25 |
+| `desktops`, `language`, `date`, `clock` | the clock opens the calendar and notifications of Windows | 25 |
 | `tray` | one sign with the number of icons; opened, a list with letters | 39 |
 | `status`, `buttons`, `monitor` | | 26, 28, 30 |
 | `extensions` | one line from each | 37 |
 
-**Order, decided 2026-12-30: the bar comes before files (34) and clipboard history (35).** 25, 28 and 39 give a bar that can be used all day. Then 36 and 37 for extensions, then
-26, 27, 29 and 30, and the two weeks of daily use (31) with the decision (32). After that 34, 35 and 38.
+**Order, decided 2026-12-30: the bar comes before files (34) and clipboard history (35).** 25, 28 and 39 give a bar that
+can be used all day. Then 36 and 37 for extensions, then 26, 27, 29 and 30, and the two weeks of daily use (31) with the
+decision (32). After that 34, 35 and 38.
 
 Rules for all of its stages:
 
-- **Compact:** about 24 px high, at the top, in the colors of the theme. What has nothing to show takes no space. When
+- **Compact:** about 24 px high, at the top or bottom, in the colors of the theme. What has nothing to show takes no space. When
   space runs out, names shrink to numbers and buttons to letters.
 - **Speed:** hints don't get slower. It is redrawn only when something changed, the clock once a minute.
 - **Memory:** 6.7 MB before (2026-12-29), below 10 MB with the bar itself. The control panel and the monitor are measured
@@ -338,13 +339,15 @@ Keys, not final:
 
 ## Stage 25: basic bar
 
-- [ ] A window of its own that reserves its strip of the screen; a setting shows it only after the leader key
-- [ ] Open windows with numbers, the active one highlighted
-- [ ] Virtual desktops, keyboard language, clock
-- [ ] Parts and their order come from the settings
-- [ ] Walk along it with keys; everything on it can be clicked too
-- [ ] It hides for full-screen apps
-- [ ] The strip is given back when wJump quits or crashes
+- [x] A window of its own that reserves its strip of the screen; a setting shows it only after the leader key
+- [x] Open windows with numbers, the active one highlighted
+- [x] Virtual desktops, keyboard language, clock
+- [x] Parts and their order come from the settings
+- [x] It can hide, and comes at once when the mouse touches the edge
+- [x] At the top or the bottom; windows as icons only, with app names or with titles
+- [x] Walk along it with keys; everything on it can be clicked too
+- [x] It hides for full-screen apps
+- [x] The strip is given back when wJump quits or crashes
 - [ ] Saved window layouts and snapping still fit with the strip taken
 
 **Done when** it can stay on all day, no window lies under it, and hints are as fast as without it.
@@ -361,8 +364,10 @@ Keys, not final:
 
 ## Stage 28: pinned apps and own buttons
 
-- [ ] Pinned apps with their icons, from the list of the launcher. The same key goes to the app or starts it
-- [ ] Sequences, window layouts and commands, chosen in the settings, each with its letter
+- [x] Pinned apps with their icons, from the list of the launcher. The same key goes to the app or starts it
+- [x] Sequences, window layouts and commands, chosen in the settings, each with its letter
+- [x] Pinned apps and windows can be sorted, with keys and by dragging
+- [x] Shortcuts straight to a desktop (`desktop_keys`), off by default as apps use Alt and a number, too
 
 ## Stage 29: control panel
 
@@ -392,6 +397,11 @@ The user is not sure about replacing it, and surely not before stage 31. In thre
 1. The taskbar stays, the bar is above it
 2. The taskbar hides itself, with the setting Windows has for it. Probably enough
 3. wJump hides it completely. Needs way B for the tray icons, and a sure way to bring the taskbar back after a crash
+
+The user asked for the third one on 2026-12-31, ahead of the order:
+
+- [x] `hide_taskbar`, off by default. It is back when wJump quits or crashes; a small process of its own waits for that
+- [x] Its hidden icons still open with leader, `u`. A list of all icons is stage 39
 
 **Later, maybe:** the number of notifications and login codes all the time (needs a constant watch, so measure first),
 several screens.
@@ -450,6 +460,8 @@ Built 2026-12-30. `Ctrl+Shift+Space`, or leader, `Shift+A`.
 - [ ] `Enter` switches to an app that is open. Built, but still to be tried with real keys (`e2e.ps1 -Only launcher`)
 - [x] It opens with the three last used and the favorites. The letters typed for something before bring it to the top
 - [x] The letters it learned count in every keyboard layout
+- [x] In the middle of the screen, with a longer list than the search has (`launch_rows`, 15). So are all lists to choose
+      from: windows, actions, the leader key, marks and layouts
 - [ ] A tap on the Win key opens it, off by default. Built, still to be tried with real keys
 - [x] Show in File Explorer
 - [ ] Start as administrator. Built, not tried: Windows asks on a screen that no test can reach

@@ -129,7 +129,7 @@ pub struct Overlay {
     takes_mouse: Cell<bool>,
 }
 
-fn color(rgb: u32) -> COLORREF {
+pub fn color(rgb: u32) -> COLORREF {
     COLORREF((rgb & 0xFF) << 16 | (rgb & 0xFF00) | rgb >> 16)
 }
 
@@ -138,7 +138,7 @@ fn shown(label: &str, look: &Config) -> Vec<u16> {
     wide(&if look.hint_lowercase { label.to_lowercase() } else { label.into() })
 }
 
-fn wide(s: &str) -> Vec<u16> {
+pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
@@ -306,6 +306,25 @@ impl Overlay {
         self.panel(target, rows, scale(target, width), 0, false)
     }
 
+    /// The launcher and the palette: a search bar in the middle of the screen, wherever the window is. It has room for `most` rows, so
+    /// the first line stays in place while the list below it grows and shrinks.
+    pub fn finder(&self, target: HWND, rows: Vec<Row>, most: usize) -> Result<Item> {
+        let (width, row) = SCENE.with_borrow(|s| (s.look.bar_width, row_height(&s.look)));
+        let screen = desktop::screen_of(target)?;
+        let height = |rows: usize| scale(target, row) * rows as i32 + scale(target, 2 * EDGE);
+        let w = scale(target, width).min(screen.width());
+        let left = screen.center().0 - w / 2;
+        let top = (screen.center().1 - height(most.max(rows.len())) / 2).max(screen.top);
+        Ok(Item::Panel { rect: Rect::new(left, top, left + w, top + height(rows.len())), rows, keys: 0 })
+    }
+
+    /// How many rows fit on the screen below each other.
+    pub fn rows_that_fit(&self, target: HWND) -> usize {
+        let row = SCENE.with_borrow(|s| row_height(&s.look));
+        let room = desktop::screen_of(target).map_or(0, |s| s.height()) - scale(target, 2 * EDGE);
+        (room / scale(target, row).max(1)).max(1) as usize
+    }
+
     /// One line of text, as wide as it needs.
     pub fn line(&self, target: HWND, text: &str) -> Result<Item> {
         self.list(target, vec![Row { text: text.into(), ..Default::default() }])
@@ -315,6 +334,11 @@ impl Overlay {
     pub fn list(&self, target: HWND, rows: Vec<Row>) -> Result<Item> {
         // A line of help must be there to its end, where it says how to leave.
         let whole = rows.len() == 1;
+        self.sized(target, rows, whole)
+    }
+
+    /// `whole` ones can be wider than the window.
+    fn sized(&self, target: HWND, rows: Vec<Row>, whole: bool) -> Result<Item> {
         prepare_fonts(target);
         let (width, keys) = SCENE.with_borrow(|s| unsafe {
             let dc = GetDC(None);
@@ -333,13 +357,11 @@ impl Overlay {
         self.panel(target, rows, width + scale(target, 2 * (EDGE + INDENT) + 8), keys, whole)
     }
 
-    /// Lines of text, in several columns if they don't fit on the screen below each other.
+    /// Something to choose from, in the middle of the screen. In several columns if the lines don't fit below each other.
     pub fn columns(&self, target: HWND, mut rows: Vec<Row>) -> Result<Vec<Item>> {
-        let row = SCENE.with_borrow(|s| row_height(&s.look));
-        let room = desktop::screen_of(target)?.height() - scale(target, 2 * EDGE);
-        let most = (room / scale(target, row).max(1)).max(1) as usize;
+        let most = self.rows_that_fit(target);
         if rows.len() <= most {
-            return Ok(vec![self.list(target, rows)?]);
+            return self.sheet(target, vec![rows]);
         }
         let each = rows.len().div_ceil(rows.len().div_ceil(most));
         let mut columns = vec![];
@@ -353,7 +375,7 @@ impl Overlay {
 
     /// Lists side by side in the middle of the screen, all of the same height.
     pub fn sheet(&self, target: HWND, columns: Vec<Vec<Row>>) -> Result<Vec<Item>> {
-        let mut items = columns.into_iter().map(|rows| self.list(target, rows)).collect::<Result<Vec<_>>>()?;
+        let mut items = columns.into_iter().map(|rows| self.sized(target, rows, true)).collect::<Result<Vec<_>>>()?;
         let sizes = items.iter().filter_map(|i| match i {
             Item::Panel { rect, .. } => Some((rect.width(), rect.height())),
             _ => None,
@@ -443,7 +465,7 @@ fn prepare_fonts(target: HWND) {
     });
 }
 
-fn text_size(dc: HDC, text: &[u16]) -> SIZE {
+pub fn text_size(dc: HDC, text: &[u16]) -> SIZE {
     let mut size = SIZE::default();
     let _ = unsafe { GetTextExtentPoint32W(dc, text, &mut size) };
     size
@@ -453,6 +475,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
     match msg {
         WM_DESTROY => {
             PostQuitMessage(0);
+            LRESULT(0)
+        }
+        // Windows shuts down, and ends us without another word.
+        WM_ENDSESSION if w.0 != 0 => {
+            crate::taskbar::come_back();
             LRESULT(0)
         }
         // The app keeps the focus, or its menus would close.
@@ -517,9 +544,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
     }
 }
 
-/// Draws the scene in memory and hands it to Windows, which mixes it with what is below.
 unsafe fn show(hwnd: HWND, s: &Scene) -> Result<()> {
-    let (width, height) = s.size;
+    present(hwnd, s.origin, s.size, |dc, bits| paint(dc, bits, s.size, s))?;
+    let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE;
+    SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)
+}
+
+/// Has something drawn in memory and hands it to Windows, which mixes it with what is below the window.
+pub unsafe fn present(hwnd: HWND, at: (i32, i32), (width, height): (i32, i32), paint: impl FnOnce(HDC, *mut u32)) -> Result<()> {
     let mut bits = std::ptr::null_mut();
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -536,14 +568,14 @@ unsafe fn show(hwnd: HWND, s: &Scene) -> Result<()> {
     let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
     let dc = CreateCompatibleDC(None);
     let old = SelectObject(dc, bitmap.into());
-    paint(dc, bits.cast(), (width, height), s);
+    paint(dc, bits.cast());
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         SourceConstantAlpha: 255,
         AlphaFormat: AC_SRC_ALPHA as u8,
         ..Default::default()
     };
-    let (at, size) = (POINT { x: s.origin.0, y: s.origin.1 }, SIZE { cx: width, cy: height });
+    let (at, size) = (POINT { x: at.0, y: at.1 }, SIZE { cx: width, cy: height });
     let from = POINT::default();
     let result = UpdateLayeredWindow(
         hwnd, None, Some(&at), Some(&size), Some(dc), Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA,
@@ -551,9 +583,7 @@ unsafe fn show(hwnd: HWND, s: &Scene) -> Result<()> {
     SelectObject(dc, old);
     let _ = DeleteDC(dc);
     let _ = DeleteObject(bitmap.into());
-    result?;
-    let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE;
-    SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)
+    result
 }
 
 /// Highlights what is under the mouse.
@@ -637,11 +667,11 @@ fn blend(a: u32, b: u32) -> u32 {
 }
 
 /// A little of one colour in another.
-fn hint_of(of: u32, on: u32) -> u32 {
+pub fn hint_of(of: u32, on: u32) -> u32 {
     blend(blend(blend(of, on), on), on)
 }
 
-fn to_windows(r: &Rect) -> RECT {
+pub fn to_windows(r: &Rect) -> RECT {
     RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
 }
 

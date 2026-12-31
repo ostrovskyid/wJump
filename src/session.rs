@@ -6,6 +6,7 @@ use crate::arrange::Change;
 use crate::commands::{Command, Group, Keys};
 use crate::grid::{self, Area, Grid};
 use crate::habits::Known;
+use crate::dock::{self, Go};
 use crate::help;
 use crate::hints::{self, HintMode};
 use crate::input::{Key, Mods, Press};
@@ -52,6 +53,8 @@ pub enum Mode {
     /// Choosing the part of the window that gets hints.
     Part,
     Switch(Switcher),
+    /// Walking along the dock, with this item marked.
+    Dock(Go),
     /// Making sure that the user wants this.
     Ask(Power),
     /// The cheat sheet, and what was showing before.
@@ -147,6 +150,10 @@ pub enum Effect {
     /// Open this page of Windows' settings.
     OpenPage(usize),
     Power(Power),
+    /// Close everything and do what this item of the dock is for.
+    Dock(Go),
+    /// An item of the dock changes places with its neighbour.
+    MoveOnDock { go: Go, right: bool },
     /// Close everything and let the app have this key.
     HandOver(Key),
 }
@@ -157,7 +164,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | Power(_) | Dock(_) | HandOver(_)
         )
     }
 }
@@ -181,6 +188,8 @@ pub struct Session {
     pub marks: Vec<char>,
     /// The letters of saved window layouts.
     pub scenes: Vec<char>,
+    /// What is on the dock, if it is there.
+    pub dock: Vec<dock::Item>,
     /// The usable part of the screen the window is on.
     pub screen: Rect,
     pub keys: Keys,
@@ -242,6 +251,7 @@ impl Session {
             desktops: 0,
             marks: vec![],
             scenes: vec![],
+            dock: vec![],
             screen: window,
             keys: Keys::default(),
             sequences: vec![],
@@ -959,8 +969,11 @@ impl Session {
                 Some(self.show_mode(Mode::Leader(Group::Main)))
             }
             Mode::Leader(group) => {
-                if let (Group::Desktops, Key::Digit(n)) = (*group, press.key) {
-                    return Some(go_to_desktop(n as usize - 1, press));
+                match (*group, press.key) {
+                    (Group::Desktops, Key::Digit(n)) => return Some(go_to_desktop(n as usize - 1, press)),
+                    (Group::Main, Key::Digit(n)) => return dock::numbered(&self.dock, n).map(Effect::Dock),
+                    (Group::Main, Key::Tab) => return dock::first(&self.dock).map(|go| self.show_mode(Mode::Dock(go))),
+                    _ => {}
                 }
                 let key = press.command_key()?;
                 if let Some(command) = self.keys.find(*group, key) {
@@ -993,6 +1006,13 @@ impl Session {
                 let outcome = switcher.key(press);
                 self.switch(outcome)
             }
+            &mut Mode::Dock(selected) => match dock::key(&self.dock, selected, press) {
+                dock::Outcome::Ignore => None,
+                dock::Outcome::Cancel => Some(Effect::End),
+                dock::Outcome::Select(go) => Some(self.show_mode(Mode::Dock(go))),
+                dock::Outcome::Open(go) => Some(Effect::Dock(go)),
+                dock::Outcome::Move { right } => Some(Effect::MoveOnDock { go: selected, right }),
+            },
             Mode::Grid(grid) => match grid.key(press) {
                 grid::Outcome::Ignore => None,
                 grid::Outcome::Redraw => Some(Effect::Redraw),
@@ -1680,6 +1700,29 @@ mod tests {
         assert_eq!(after_leader("wmc").1, [Redraw, Redraw, SetMark('C')]);
         assert_eq!(after_leader("'c").1, [Redraw, GoToMark('C')]);
         assert_eq!(after_leader("o").1, [GoBack]);
+    }
+
+    #[test]
+    fn the_dock_is_used_after_the_leader_key() {
+        let window = |id: isize| dock::Item { go: Go::Window(id), number: Some(id as u8), keys: String::new(), text: String::new(), active: id == 2 };
+        let start = || {
+            let mut s = after_leader("").0;
+            s.dock = vec![window(1), window(2), dock::Item { go: Go::Clock, number: None, ..window(3) }];
+            s
+        };
+        let press = |key| Press { key, text: None, mods: Mods::default(), repeat: false };
+        assert_eq!(start().key(press(Key::Digit(1)), STEP), Some(Effect::Dock(Go::Window(1))));
+        assert_eq!(start().key(press(Key::Digit(9)), STEP), None);
+        let mut s = start();
+        assert_eq!(s.key(press(Key::Tab), STEP), Some(Redraw));
+        assert!(matches!(s.mode, Mode::Dock(Go::Window(2))));
+        s.key(press(Key::Letter('L')), STEP);
+        let sort = Press { mods: Mods { shift: true, ..Mods::default() }, ..press(Key::Left) };
+        assert_eq!(s.key(sort, STEP), Some(Effect::MoveOnDock { go: Go::Clock, right: false }));
+        assert_eq!(s.key(press(Key::Enter), STEP), Some(Effect::Dock(Go::Clock)));
+        assert_eq!(s.key(press(Key::Escape), STEP), Some(End));
+        let mut without = after_leader("").0;
+        assert_eq!((without.key(press(Key::Tab), STEP), without.key(press(Key::Digit(1)), STEP)), (None, None));
     }
 
     #[test]

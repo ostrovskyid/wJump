@@ -31,6 +31,7 @@ h2{font-size:14px;font-weight:600;margin:0 0 8px}h2:empty{display:none}
 .row{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:54px}
 .row:not([hidden])~.row{border-top:1px solid var(--line)}
 .row>label,.row>.label{flex:1;min-width:0}
+.adding{display:flex;gap:8px}.adding>:first-child{flex:1;min-width:0}.adding>:last-child{width:190px}
 .row.stack{flex-direction:column;align-items:stretch;padding:16px}
 .row.bare{padding:0;min-height:0}
 .row.fixed{min-height:40px;padding:6px 16px}.keys{width:170px;color:var(--dim)}
@@ -124,6 +125,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><label for="launch_win">Tapping the Win key starts an app, too<small>Instead of the Start menu, which still opens with Ctrl+Esc or when you hold Win a moment. Win with another key works as always</small></label><input type="checkbox" id="launch_win"></div>
   <div class="row"><div class="label" id="l-switch_hotkey">Switch windows<small>With Alt it works like Alt+Tab: hold Alt, press the key again to go on, with Shift to go back, and let go to switch. Without Alt, press it twice for the previous window</small></div><button class="quiet" data-off="switch_hotkey">Turn off</button><button class="key" data-key="switch_hotkey" aria-labelledby="l-switch_hotkey"></button></div>
   <div class="row"><label for="alt_tab">Alt+Tab opens this list<small>Instead of the one of Windows, which can't have letters. Hold Alt and type a letter, or let go to switch</small></label><input type="checkbox" id="alt_tab"></div>
+  <div class="row"><label for="desktop_keys">Go to desktop 1 to 9<small>Only as many keys are taken as you have desktops. Some apps use Alt and a number themselves, such as Android Studio, VS Code and Office</small></label><select id="desktop_keys"><option value="none">After the leader key only</option><option value="alt">Alt + number</option><option value="ctrl+alt">Ctrl + Alt + number</option></select></div>
   <div class="row"><div class="label" id="l-leader">Leader key<small>Press it, then a key from the Leader keys page</small></div><button class="quiet" data-off="leader">Turn off</button><button class="key" data-key="leader" aria-labelledby="l-leader"></button></div>
   <div class="row"><label for="leader_first">Most used commands on top<small>So many come first in the leader list. 0 keeps the usual order</small></label><input type="number" id="leader_first" min="0" max="10"></div>
   <div class="row"><div class="label" id="l-scroll_hotkey">Scroll with the keyboard</div><button class="quiet" data-off="scroll_hotkey">Turn off</button><button class="key" data-key="scroll_hotkey" aria-labelledby="l-scroll_hotkey"></button></div>
@@ -169,9 +171,10 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><div class="label">Colors</div><div class="colors"><label><input type="color" id="click_color">Click</label><label><input type="color" id="double_color">Double</label><label><input type="color" id="right_color">Right</label><label><input type="color" id="drag_color">Drag</label><label><input type="color" id="text_color">Text</label><label><input type="color" id="border_color">Border</label></div></div>
 </div></section>
 <section class="group"><h2>Search bar</h2><div class="card">
-  <div class="row"><label for="bar_place">Position in the window<small>Messages and the scroll bar appear here too</small></label><select id="bar_place"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select></div>
+  <div class="row"><label for="bar_place">Position in the window<small>Of the search, messages and help. Lists to choose from open in the middle of the screen</small></label><select id="bar_place"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select></div>
   <div class="row"><label for="bar_width">Width</label><input type="number" id="bar_width" min="250" max="1200"></div>
   <div class="row"><label for="bar_rows">Results shown</label><input type="number" id="bar_rows" min="1" max="20"></div>
+  <div class="row"><label for="launch_rows">Results shown in the middle of the screen<small>When you start an app, or find a window or action</small></label><input type="number" id="launch_rows" min="3" max="30"></div>
   <div class="row"><label for="bar_font">Font</label><input type="text" class="font" id="bar_font" list="fonts" maxlength="31" spellcheck="false" autocomplete="off"></div>
   <div class="row"><label for="bar_font_size">Size</label><input type="number" id="bar_font_size" min="10" max="32"></div>
   <div class="row"><label for="bar_spacing">Space between lines</label><input type="range" id="bar_spacing" min="4" max="24"><output data-for="bar_spacing" data-unit=""></output></div>
@@ -187,6 +190,26 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
   <div class="row"><label for="outline_width">Thickness<small>The chosen item gets a thicker one</small></label><input type="range" id="outline_width" min="1" max="4"><output data-for="outline_width" data-unit=""></output></div>
   <div class="row"><label for="outline_corners">Round corners</label><input type="range" id="outline_corners" min="0" max="12"><output data-for="outline_corners" data-unit=""></output></div>
   <div class="row"><div class="label">Color<small>Also for the keys in lists</small></div><div class="colors"><label><input type="color" id="outline_color">Outline</label></div></div>
+</div></section>
+</article>
+<article class="page" id="page-dock" data-title="Dock" hidden><h1>Dock</h1><p class="lead">A slim bar at the edge of the main screen. After the leader key, <b>1</b> to <b>9</b> go to a window on it, and <b>Tab</b> walks along it. It has the colors of the search bar.</p>
+<section class="group"><h2></h2><div class="card">
+  <div class="row"><label for="dock">Show it<small>It hides while an app fills the whole screen</small></label><select id="dock"><option value="off">Never</option><option value="on">All the time, other windows make room</option><option value="auto">When the mouse touches the edge, or after the leader key</option><option value="leader">Only after the leader key</option></select></div>
+  <div class="row"><label for="dock_place">Position<small>At the bottom it is above the taskbar</small></label><select id="dock_place"><option value="top">Top</option><option value="bottom">Bottom</option></select></div>
+  <div class="row"><label for="dock_height">Height<small>The text and icons follow</small></label><input type="range" id="dock_height" min="20" max="40"><output data-for="dock_height" data-unit=""></output></div>
+  <div class="row"><label for="dock_names">Windows<small>Names are left out when there is no room. Titles can be private, for example when you share your screen</small></label><select id="dock_names"><option value="none">Icons only</option><option value="app">Icons and app names</option><option value="title">Icons and window titles</option></select></div>
+</div></section>
+<section class="group"><h2>Windows' own</h2><div class="card">
+  <div class="row"><label for="hide_taskbar">Hide the taskbar<small>Completely, until wJump quits. The Win key still opens the Start menu, and the leader key, U the icons next to the clock. These settings are in the list of apps, too</small></label><input type="checkbox" id="hide_taskbar"></div>
+</div></section>
+<section class="group"><h2>Pinned apps and buttons</h2><div class="card">
+  <div class="row stack"><label for="dock_apps">Pinned apps<small>They come first and always keep their number: the first one is 1. The same key starts the app, or goes to its window if it is open. Drag them on the dock to sort them</small></label><div class="adding"><input type="text" class="font" id="dock_apps" spellcheck="false" autocomplete="off" placeholder="None"><input type="text" id="pin" list="installed" placeholder="Add an app" aria-label="Add an app" spellcheck="false" autocomplete="off"></div></div>
+  <div class="row stack"><label for="dock_buttons">Buttons<small>Each shows the keys that do the same after the leader key. For a shorter name write it after a colon, as in <b>mute: Quiet</b></small></label><div class="adding"><input type="text" class="font" id="dock_buttons" spellcheck="false" autocomplete="off" placeholder="None"><select id="button" aria-label="Add a button"></select></div></div>
+</div></section>
+<section class="group"><h2>What is where</h2><p class="path">Any of: apps, windows, buttons, desktops, language, date, clock. With commas between them, each only once.</p><div class="card">
+  <div class="row"><label for="dock_left">Left</label><input type="text" class="font" id="dock_left" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><label for="dock_middle">Middle<small>Desktops are there if you have more than one</small></label><input type="text" class="font" id="dock_middle" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><label for="dock_right">Right<small>The language is there if you have more than one</small></label><input type="text" class="font" id="dock_right" spellcheck="false" autocomplete="off"></div>
 </div></section>
 </article>
 <article class="page" id="page-layer" data-title="CapsLock layer" hidden><h1>CapsLock layer</h1><p class="lead">Hold CapsLock to give other keys a second meaning. Tap it for Esc. Insert + CapsLock is the usual CapsLock.</p>
@@ -233,13 +256,14 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 </article>
 <p id="nothing" hidden></p>
 </main>
+<datalist id="installed"></datalist>
 <datalist id="fonts"><option value="Consolas"><option value="Cascadia Mono"><option value="Cascadia Code"><option value="Courier New"><option value="Segoe UI"><option value="Segoe UI Semibold"><option value="Segoe UI Black"><option value="Arial"><option value="Bahnschrift"><option value="Calibri"><option value="Tahoma"><option value="Trebuchet MS"><option value="Verdana"></datalist>
 <footer><div id="status" role="status"></div><button id="discard" disabled>Discard</button><button id="save" class="main" disabled>Save</button></footer>
 <script>
 const $ = id => document.getElementById(id), all = (what, from = document) => [...from.querySelectorAll(what)];
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','leader_first','switch_hotkey','launch_hotkey','launch_win','alt_tab','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_padding','hint_border','hint_shadow','hint_lowercase','hint_place','outline_color','outline_width','outline_corners','bar_place','bar_width','bar_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','bar_border','bar_border_color','bar_spacing','bar_shadow','bar_key_caps','bar_icons','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
+const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','leader_first','switch_hotkey','launch_hotkey','launch_win','alt_tab','desktop_keys','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_padding','hint_border','hint_shadow','hint_lowercase','hint_place','outline_color','outline_width','outline_corners','bar_place','bar_width','bar_rows','launch_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','bar_border','bar_border_color','bar_spacing','bar_shadow','bar_key_caps','bar_icons','hide_taskbar','dock','dock_place','dock_height','dock_names','dock_apps','dock_buttons','dock_left','dock_middle','dock_right','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
 const keys = {};
 // The same list as in commands.rs. A capital means with Shift.
 const commands = {
@@ -513,10 +537,11 @@ const alsoCalled = {
   start_with_windows: 'autostart startup boot login launch', off_in: 'disable exclude ignore blacklist block games', apps: 'per app rules override',
   hint_opacity: 'transparent transparency', bar_opacity: 'transparent transparency', font_size: 'font bigger smaller text zoom', bar_font_size: 'font bigger smaller text zoom',
   hint_padding: 'size margin padding', bar_spacing: 'line height margin padding compact', hint_lowercase: 'lowercase uppercase capital case', hint_shadow: 'depth', bar_shadow: 'depth', bar_key_caps: 'kbd keyboard button', bar_icons: 'logo picture image symbol switcher', hint_border: 'frame edge line none', bar_border: 'frame edge line none', outline_width: 'frame border match highlight', outline_corners: 'radius rounded',
-  hint_corners: 'radius rounded', bar_corners: 'radius rounded', bar_rows: 'number of lines', click_color: 'colour theme', bar_color: 'colour theme',
+  hint_corners: 'radius rounded', bar_corners: 'radius rounded', bar_rows: 'number of lines', launch_rows: 'number of lines launcher palette app length', click_color: 'colour theme', bar_color: 'colour theme',
   letters: 'alphabet characters labels home row', type_names: 'homerow type names immediately instant filter', ocr_when_empty: 'ocr recognize image', menu_hints: 'popup dropdown submenu context',
-  other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', launch_win: 'windows key launcher super start menu', launch_hotkey: 'launcher raycast start menu open program run favorites', alt_tab: 'switcher replace task view', key_history: 'action center win n', key_area: 'ocr recognize image screenshot region snip', key_drag: 'drop move file', key_beside: 'split side by side tile', key_layouts: 'snap layouts win z zones', key_on_top: 'pin always on top topmost', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
+  other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', desktop_keys: 'virtual workspace switch shortcut', launch_win: 'windows key launcher super start menu', launch_hotkey: 'launcher raycast start menu open program run favorites', alt_tab: 'switcher replace task view', key_history: 'action center win n', key_area: 'ocr recognize image screenshot region snip', key_drag: 'drop move file', key_beside: 'split side by side tile', key_layouts: 'snap layouts win z zones', key_on_top: 'pin always on top topmost', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
   key_layout: 'keyboard language ukrainian russian english', key_mouse: 'cursor pointer', key_copy: 'yank clipboard', key_link: 'url clipboard', key_notifications: 'toast popup message alert dismiss reply', key_code: 'otp sms 2fa verification password clipboard', key_icons: 'tray systray notification area overflow', key_sound: 'audio media', key_volume_down: 'sound audio lower', key_volume_up: 'sound audio higher', key_play: 'media', key_mute: 'silent audio', key_select: 'clipboard mark', key_google: 'search look up web internet', key_replace: 'overwrite edit change paste', key_cursor: 'caret insert edit type', key_back: 'previous return jump last', key_click_back: 'return stay focus other window pause video', key_part: 'area region short letters crowded', key_record: 'macro sequence automation steps own', key_report: 'bug problem bad feedback', key_give: 'fixed hint permanent assign shortcut number', key_save_windows: 'window layout arrangement workspace store', key_put_windows: 'window layout arrangement workspace restore', key_adjust: 'size bigger smaller wider nudge position', key_palette: 'command palette launcher tabs',
+  dock: 'autohide auto-hide hide show panel menu bar strip', dock_height: 'size bigger smaller', dock_place: 'edge screen side top bottom', dock_apps: 'favourites favorites pin launcher start programs', dock_buttons: 'sequence layout command shortcut custom own', dock_names: 'labels app name', dock_left: 'order parts side', dock_middle: 'order parts side', dock_right: 'order parts side',
   export: 'backup file share', import: 'restore file load', reset: 'defaults', add: 'macro sequence snippet custom automation',
 };
 // All that a setting can be found by, with what is chosen now.
@@ -622,6 +647,35 @@ addEventListener('keydown', e => {
 });
 
 document.addEventListener('input', () => { status(''); refresh(); });
+// What is chosen goes to the end of the list beside it.
+let layouts = [];
+function append(list, one) {
+  const all = $(list).value.split(',').map(s => s.trim()).filter(Boolean);
+  if (!all.some(a => a.split(':')[0].trim().toLowerCase() === one.toLowerCase())) all.push(one);
+  $(list).value = all.join(', '); $(list).dispatchEvent(new Event('input', { bubbles: true }));
+}
+const pinChosen = () => {
+  const typed = $('pin').value.trim().toLowerCase(), app = typed && all('#installed option').find(o => o.value.toLowerCase() === typed);
+  if (app) { append('dock_apps', app.value); $('pin').value = ''; }
+  return app;
+};
+$('pin').onfocus = () => { if (!$('installed').children.length) send('apps'); };
+$('pin').oninput = e => { e.stopPropagation(); if (e.inputType === 'insertReplacementText' || !e.inputType) pinChosen(); };
+$('pin').onkeydown = e => { if (e.key === 'Enter' && !pinChosen()) status('Choose an app from the list', 'bad'); };
+const button = $('button');
+button.onfocus = () => {
+  send('layouts');
+  const option = (value, text) => make('option', { value, textContent: text });
+  const group = (label, list) => make('optgroup', { label }, ...list);
+  const own = sequences().map(s => s.split('|').map(t => t.trim())).filter(s => s[0] && s[1]);
+  button.replaceChildren(option('', 'Add a button'),
+    ...(own.length ? [group('Your sequences', own.map(([key, name]) => option('sequence ' + key, name)))] : []),
+    ...(layouts.length ? [group('Window layouts', layouts.map(l => option('layout ' + l, 'Layout ' + l)))] : []),
+    group('Commands', Object.values(commands).flat().map(([id, name]) => option(id.slice(4), name))));
+};
+button.append(make('option', { value: '', textContent: 'Add a button' }));
+button.onchange = e => { e.stopPropagation(); if (button.value) append('dock_buttons', button.value); button.value = ''; };
+button.oninput = e => e.stopPropagation();
 $('add').onclick = () => { const cap = addSequence(); status(''); refresh(); cap.focus(); };
 // Without the program, its lines would count for all of them.
 const appsAreFine = () => {
@@ -640,6 +694,8 @@ window.chrome?.webview?.addEventListener('message', e => {
   if (kind === 'pressed' && recording) recorded(body, ['alt'], 'f4');
   if (kind === 'defaults') defaults = read(body);
   if (kind === 'load' || kind === 'saved') { fill(body); loaded = body; saved = text(); status(kind === 'saved' ? 'Saved' : '', 'good'); refresh(); }
+  if (kind === 'apps') $('installed').replaceChildren(...body.split('\n').filter(Boolean).map(value => make('option', { value })));
+  if (kind === 'layouts') layouts = [...body];
   if (kind === 'recorded') {
     const [left, steps] = body.split('\n'), cap = addSequence(`||${steps}`);
     refresh(); go(cap.closest('.page')); cap.closest('.row').scrollIntoView({ block: 'center' }); cap.focus();
@@ -652,7 +708,7 @@ window.chrome?.webview?.addEventListener('message', e => {
   if (kind === 'bad' || kind === 'saved') saving = false;
 });
 showPages(); current.link.focus();
-send('ready');
+send('ready'); send('layouts');
 </script>
 </body>
 </html>

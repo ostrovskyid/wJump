@@ -4,8 +4,12 @@ use crate::habits::Known;
 use crate::model::{MenuItem, Power, Run};
 use std::cmp::Reverse;
 
+/// Opens our own settings instead of a page of Windows. The icon next to the clock may be hidden.
+pub const OURS: &str = "wjump";
+
 /// Pages of Windows' settings. The names have the words that people look for.
 pub const PAGES: &[(&str, &str)] = &[
+    ("wJump settings", OURS),
     ("Windows settings", "ms-settings:"),
     ("Display, resolution and scaling", "ms-settings:display"),
     ("Night light", "ms-settings:nightlight"),
@@ -111,7 +115,7 @@ mod tests {
     fn pages_are_all_different() {
         for (i, a) in PAGES.iter().enumerate() {
             assert!(PAGES[i + 1..].iter().all(|b| a.0 != b.0 && a.1 != b.1), "{}", a.0);
-            assert!(a.1.starts_with("ms-settings:"));
+            assert!(a.1 == OURS || a.1.starts_with("ms-settings:"));
         }
     }
 }

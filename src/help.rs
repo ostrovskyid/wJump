@@ -1,6 +1,7 @@
 //! The cheat sheet: every key on one screen, as they are set now. No Windows code.
 
 use crate::commands::{Command, Group};
+use crate::dock::Shown;
 use crate::config::{Config, Hotkey};
 use crate::input::{Key, Press};
 use crate::layer::{Action, Map};
@@ -38,9 +39,10 @@ const TYPING: [(&str, &str); 10] = [
 ];
 
 /// Commands that share a line, or the sheet would not fit on a small screen.
-const TOGETHER: [(&[Command], &str); 14] = [
+const TOGETHER: [(&[Command], &str); 15] = [
     (&[Command::Palette, Command::Launcher], "Find a window or action, start an app"),
     (&[Command::Hover, Command::MiddleClick], "Move the mouse to an item, middle-click"),
+    (&[Command::Copy, Command::CopyLink], "Copy the text of an item, the address of a link"),
     (&[Command::Notifications, Command::History], "Click in a notification, in the last ones"),
     (&[Command::FocusLeft, Command::FocusDown, Command::FocusUp, Command::FocusRight], "Go to the window left, below, above, right"),
     (&[Command::SnapLeft, Command::SnapRight], "Left half, right half"),
@@ -96,8 +98,13 @@ pub fn sections(c: &Config) -> Vec<Section> {
     // The key that opens a group, as it is set now.
     let opens = |setting: &str| c.keys.iter().find(|(i, _)| i.setting == setting).map_or(' ', |(_, k)| k);
     let mut desktops = group(format!("Leader, {}: desktops", opens("key_desktops")), Group::Desktops);
-    desktops.rows.push(("1-9".into(), "Go to that desktop".into()));
+    let direct = c.desktop_keys.hotkey(1).map_or(String::new(), |k| format!(", as {}-9", shown(k)));
+    desktops.rows.push(("1-9".into(), format!("Go to that desktop{direct}")));
     desktops.rows.push(("Shift+1-9".into(), "Take this window there".into()));
+    let mut leader = group("Leader".into(), Group::Main);
+    if c.dock != Shown::Never {
+        leader.rows.push(("1-9 Tab".into(), "Window on the dock, walk along it".into()));
+    }
     let mut list = vec![("a-z", "Go to that window"), ("Shift+a-z", "Close it"), ("1-9 a-z", "Send it to that desktop")];
     if c.alt_tab {
         list.push(("Alt+Tab", "Opens the list, too"));
@@ -125,7 +132,7 @@ pub fn sections(c: &Config) -> Vec<Section> {
             &[("q w e a s d z x c", "Zoom in"), ("Space", "Click"), ("m", "Go on with the mouse")],
         ),
         desktops,
-        group("Leader".into(), Group::Main),
+        leader,
         group(format!("Leader, {}: windows", opens("key_windows")), Group::Windows),
         section("List of windows", &list),
         section(
@@ -256,7 +263,7 @@ mod tests {
 
     #[test]
     fn sections_stay_whole_and_in_order() {
-        let all = sections(&Config::parse("layer = on\nalt_tab = on").0);
+        let all = sections(&Config::parse("layer = on\nalt_tab = on\ndock = on").0);
         let titles: Vec<_> = all.iter().map(|s| s.title.clone()).collect();
         let split = columns(all, 4);
         assert!(split.len() <= 4 && split.iter().all(|c| !c.is_empty()));

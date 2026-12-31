@@ -806,6 +806,104 @@ try {
         } finally { Maps | Stop-Process; $hwnd = $first; [void](WaitFor { (Maps).Count -eq 0 } 2000); FocusTarget }
     }
     #endregion
+    #region dock
+    # On the main screen only. The window that is active when the dock comes is number 1.
+    function Bar { [W.U]::FindWindow('wJumpDock', [NullString]::Value) }
+    function BarShows { $b = Bar; $b -ne 0 -and [W.U]::IsWindowVisible($b) }
+    function WorkTop { [Windows.Forms.SystemInformation]::WorkingArea.Top }
+    function DockTab { Guard; Down $CTRL; Tap $SPACE; Up $CTRL; Start-Sleep -Milliseconds 80; Tap $TAB; Start-Sleep -Milliseconds 80 }
+    $before = WorkTop; $base = "taskbar = false`nother_windows = false`nocr_when_empty = false"
+    Check 'without the setting there is no dock' ((Bar) -eq 0)
+    Reload "$base`ndock = on"
+    $r = [int[]]::new(4); $shown = WaitFor { BarShows } 3000; [void][W.U]::GetWindowRect((Bar), $r)
+    Check 'the dock takes its strip of the screen, and not the focus' ($shown -and (WaitFor { (WorkTop) -eq $r[3] } 2000) -and (WorkTop) -gt $before -and (Active) -eq $first)
+    Leader 'wK'; $f = [int[]]::new(4)
+    Check 'a maximized window ends below it' (WaitFor { [void][W.U]::GetFrame($first, 9, $f, 16); [W.U]::IsZoomed($first) -and $f[1] -eq $r[3] } 2000)
+    Leader 'wK'; [void](WaitFor { -not [W.U]::IsZoomed($first) } 1500)
+    $second = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$here\target.ps1`"", '-Out', "`"$dir\second.txt`"", '-Title', '"Quokka window"'
+    if (-not (WaitFor { (Lines "$dir\second.txt") -like 'hwnd:*' } 15000)) { throw 'second window did not open' }
+    $other = [IntPtr][long](@(Lines "$dir\second.txt") -like 'hwnd:*')[0].Substring(5)
+    $hwnd = $other; FocusTarget; Start-Sleep -Milliseconds 300
+    Leader '1'; Check 'leader and a number go to that window' (WaitFor { (Active) -eq $first } 1500)
+    $hwnd = $first; FocusTarget; Start-Sleep -Milliseconds 300
+    DockTab; $walks = OverlayVisible; Tap $ENTER
+    Check 'Tab walks along it, beginning at the active window' ($walks -and (WaitFor { -not (OverlayVisible) } 1000) -and (Active) -eq $first)
+    DockTab; Tap 0x4C; Tap 0x48; Tap $ESC
+    Check 'Esc leaves it' ((WaitFor { -not (OverlayVisible) } 1000) -and (Active) -eq $first)
+    $hwnd = $other; FocusTarget; Start-Sleep -Milliseconds 300
+    [void][W.U]::SetCursorPos($r[0] + 30, ($r[1] + $r[3]) / 2); Start-Sleep -Milliseconds 100
+    [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
+    Check 'a click on a window there goes to it' (WaitFor { (Active) -eq $first } 1500)
+    # The active window goes one place to the right and back, with keys.
+    $hwnd = $first; FocusTarget
+    DockTab; Down $SHIFT; Tap 0x4C; Up $SHIFT; Start-Sleep -Milliseconds 200; Tap $ESC
+    $hwnd = $other; FocusTarget; Leader '2'; Check 'Shift+L moves a window on the dock, and its number goes with the place' (WaitFor { (Active) -eq $first } 1500)
+    $hwnd = $first; FocusTarget
+    DockTab; Down $SHIFT; Tap 0x48; Up $SHIFT; Start-Sleep -Milliseconds 200; Tap $ESC
+    # Dragged far to the right, it is no longer the first, and that is no click.
+    $hwnd = $other; FocusTarget; Start-Sleep -Milliseconds 200
+    [void][W.U]::SetCursorPos($r[0] + 30, ($r[1] + $r[3]) / 2); Start-Sleep -Milliseconds 80; [W.U]::mouse_event(2, 0, 0, 0, 0)
+    foreach ($i in 1..12) { [void][W.U]::SetCursorPos($r[0] + 30 + 40 * $i, ($r[1] + $r[3]) / 2); Start-Sleep -Milliseconds 30 }
+    [W.U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 300; $noClick = (Active) -eq $other
+    Leader '1'; Start-Sleep -Milliseconds 500; Check 'and so does dragging it, which is no click' ($noClick -and (Active) -ne $first)
+    $hwnd = $first; FocusTarget
+    $all = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $place = [int[]]::new(4); [void][W.U]::GetWindowRect($first, $place)
+    [void][W.U]::SetWindowPos($first, 0, $all.X - 20, $all.Y - 20, $all.Width + 40, $all.Height + 40, 0x14)
+    $hwnd = $other; FocusTarget; Start-Sleep -Milliseconds 200; $hwnd = $first; FocusTarget
+    Check 'it hides while a window fills the screen' (WaitFor { -not (BarShows) } 2000)
+    [void][W.U]::SetWindowPos($first, 0, $place[0], $place[1], $place[2] - $place[0], $place[3] - $place[1], 0x14)
+    $hwnd = $other; FocusTarget
+    Check 'and is back after that' (WaitFor { BarShows } 2000)
+    $hwnd = $first; FocusTarget
+    Reload "$base`ndock = leader"
+    Check 'only after the leader key: the strip is given back' ((WaitFor { (WorkTop) -eq $before } 2000) -and -not (BarShows))
+    Guard; Down $CTRL; Tap $SPACE; Up $CTRL; $came = WaitFor { BarShows } 1000; Tap $ESC
+    Check 'it comes with the leader key and goes with it' ($came -and (WaitFor { -not (BarShows) } 1000))
+    # Starts only the character map of Windows, and closes only the one it started.
+    if (Get-Process charmap -ErrorAction Ignore) { 'SKIP  pinned apps: the character map is open already' } else {
+        function Maps { @(Get-Process charmap -ErrorAction Ignore) }
+        try {
+            Reload "$base`ndock = on`ndock_apps = Character Map`ndock_buttons = maximize: Big"; [void](WaitFor { BarShows } 2000); Start-Sleep -Milliseconds 1500
+            Leader '1'; $started = WaitFor { (Maps).Count -eq 1 -and (Active) -eq (Maps)[0].MainWindowHandle } 5000
+            Check 'the key of a pinned app starts it' $started
+            if ($started) {
+                Start-Sleep -Milliseconds 800; $map = Active; FocusTarget
+                Leader '1'; Check 'and goes to it when it is open' ((WaitFor { (Active) -eq $map } 2000) -and (Maps).Count -eq 1)
+                FocusTarget
+            }
+        } finally { Maps | Stop-Process; [void](WaitFor { (Maps).Count -eq 0 } 2000); FocusTarget }
+    }
+    [void][W.U]::SetCursorPos($all.X + 500, $all.Y + 300); Reload "$base`ndock = auto"
+    function BarHeight { [void][W.U]::GetWindowRect((Bar), $r); $r[3] - $r[1] }
+    Check 'one that hides leaves only its edge, and no strip is taken' ((WaitFor { (BarShows) -and (BarHeight) -le 4 } 2000) -and (WorkTop) -eq $before)
+    [void][W.U]::SetCursorPos($all.X + 700, $all.Y); [W.U]::mouse_event(1, 1, 0, 0, 0)
+    $came = WaitFor { (BarHeight) -ge 20 } 500; Start-Sleep -Milliseconds 400; $stays = (BarHeight) -ge 20
+    Check 'it comes when the mouse touches the edge, and stays while it is there' ($came -and $stays -and (Active) -eq $first)
+    [void][W.U]::SetCursorPos($all.X + 700, $all.Y + 400); [W.U]::mouse_event(1, 1, 0, 0, 0)
+    Check 'and hides when the mouse leaves' (WaitFor { (BarHeight) -le 4 } 800)
+    Guard; Down $CTRL; Tap $SPACE; Up $CTRL; $came = WaitFor { (BarHeight) -ge 20 } 1000; Tap $ESC
+    Check 'the leader key shows it, too' ($came -and (WaitFor { (BarHeight) -le 4 } 1000))
+    function WorkBottom { [Windows.Forms.SystemInformation]::WorkingArea.Bottom }
+    $end = WorkBottom; Reload "$base`ndock = on`ndock_place = bottom"
+    Check 'it can be at the bottom, above the taskbar' (WaitFor { [void][W.U]::GetWindowRect((Bar), $r); (WorkBottom) -lt $end -and $r[1] -eq (WorkBottom) -and $r[3] -eq $end -and (WorkTop) -eq $before } 2000)
+    Reload "$base`ndock = on"; Check 'and moves to the top while it runs' (WaitFor { (WorkTop) -gt $before -and (WorkBottom) -eq $end } 2000); Reload $base
+    Check 'turned off, it is gone and the strip is given back' ((WaitFor { (WorkTop) -eq $before } 2000) -and (Bar) -eq 0)
+    $second.Kill(); [void]$second.WaitForExit(2000); $second = $null; FocusTarget
+    #endregion
+    #region taskbar
+    function Taskbar { [W.U]::IsWindowVisible([W.U]::FindWindow('Shell_TrayWnd', [NullString]::Value)) }
+    $base = "taskbar = false`nother_windows = false`nocr_when_empty = false"; $had = Taskbar
+    try {
+        Reload "$base`nhide_taskbar = on"
+        Check 'the taskbar can be hidden' ((WaitFor { -not (Taskbar) } 2000) -and (Active) -eq $first)
+        $screen = [Windows.Forms.Screen]::PrimaryScreen
+        Check 'its strip of the screen is free' (WaitFor { [Windows.Forms.SystemInformation]::WorkingArea.Bottom -eq $screen.Bounds.Bottom } 2000)
+        $n = ShownCount; Leader 'u'; $icons = WaitFor { (ShownCount) -gt $n } 3000; Tap $ESC; Start-Sleep -Milliseconds 600
+        Check 'its hidden icons still get hints' $icons
+        FocusTarget; Check 'after that it is hidden again' (WaitFor { -not (Taskbar) } 2000)
+    } finally { Reload $base }
+    Check 'and it comes back' ((WaitFor { (Taskbar) -eq $had } 2000) -and -not (Test-Path "$dir\config.taskbar"))
+    #endregion
     #region desktops
     # Only between desktops that are there already, and back to the one it started on.
     if ($ids.Count -ge 32) {
@@ -819,6 +917,11 @@ try {
         $away = WaitFor { (Current) -ne $start } 2500; Start-Sleep -Milliseconds 500
         $hwnd = Active; Leader "d$return"
         Check 'leader, d goes to another desktop and back' ($away -and (WaitFor { (Current) -eq $start } 2500))
+        Start-Sleep -Milliseconds 500; $hwnd = $first; FocusTarget
+        Reload "taskbar = false`nother_windows = false`ndesktop_keys = ctrl+alt"
+        Guard; Down $CTRL; Down $ALT; Tap ([byte][char]$there); Up $ALT; Up $CTRL; $away = WaitFor { (Current) -ne $start } 2500; Start-Sleep -Milliseconds 500
+        $hwnd = Active; Leader "d$return"
+        Check 'a shortcut goes straight to a desktop' ($away -and (WaitFor { (Current) -eq $start } 2500))
         Start-Sleep -Milliseconds 500; $hwnd = $first; FocusTarget
         # Another window is sent there alone.
         OpenThird

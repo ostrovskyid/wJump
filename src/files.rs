@@ -1,6 +1,6 @@
 //! Where settings live, and the "start with Windows" entry.
 
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::habits::Habits;
 use crate::letters::Letters;
 use crate::report;
@@ -147,6 +147,11 @@ pub fn save_progress(config: &Path, all: &Progress) -> io::Result<()> {
 
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     write(path, &config.to_string())
+}
+
+/// Changes a single setting and leaves the rest of the file alone.
+pub fn save_setting(path: &Path, name: &str, value: &str) -> io::Result<()> {
+    write(path, &config::with_setting(&std::fs::read_to_string(path)?, name, value))
 }
 
 /// Writes to a temporary file first, so a crash can't leave half a file.

@@ -16,7 +16,7 @@ async function until(check, ms = 5000) {
 let failed = 0;
 const check = (what, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${ok ? '' : '  ' + detail}`); if (!ok) failed++; };
 
-writeFileSync(config, 'leader = ctrl+k\nkey_snap_left = Z\nlayer = on\nsequence = N | Secret name | ctrl+n\n');
+writeFileSync(config, 'dock = on\nleader = ctrl+k\nkey_snap_left = Z\nlayer = on\nsequence = N | Secret name | ctrl+n\n');
 const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, LOCALAPPDATA: dir };
 const win = spawn(exe, ['--tutor', '--config', config], { env });
 try {
@@ -57,7 +57,7 @@ try {
 
   check('the list opens', await until(async () => (await text('due')).startsWith('0 of ')), await text('due'));
   check('it has every lesson, and the CapsLock layer when it is on', (await js(`document.querySelectorAll('[data-lesson]').length`)) === 10);
-  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Hints in one part,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
+  check('and the topics', (await js(`[...document.querySelectorAll('[data-topic]')].map(b => b.dataset.topic).join()`)) === 'Hotkeys,Leader key,Windows,Desktops,Music and volume,Dock,While hints show,List of windows,Choosing text,While scrolling,Grid,Copying a part of the screen,Hints in one part,Mouse mode,Moving a window in steps,CapsLock layer,Your sequences');
 
   const tips = () => js(`[...document.querySelectorAll('[data-tip]')].map(b => b.dataset.tip).join()`);
   check('tips wait until it is known what is used', (await text('tiplist')).includes('after 10 more') && await tips() === '', await text('tiplist'));
@@ -133,6 +133,7 @@ try {
   await does('lesson: grid', onStar); await does('lesson: mouse', onStar);
   await begin('windows');
   check('keys that were changed are named', (await text('task')).includes('Ctrl+K W Shift+Z'), await text('task'));
+  check('there is a lesson for the dock if it is on', await js(`LESSONS.find(l => l.id === 'windows').steps.filter(usable).some(s => s.say().includes('from the dock'))`));
   await does('a step can be skipped', `document.getElementById('skip').click()`);
   await begin('items');
   await does('lesson: key of its own', `${button('Daily report')}.click()`);

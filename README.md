@@ -112,7 +112,8 @@ In windows of apps that run as administrator you still get the one of Windows.
 
 Press `Ctrl+Shift+Space` (or the leader key, `Shift+A`) and type a few letters of an app. The list also finds windows, browser
 tabs, pages of Windows' settings (`night light`, `bluetooth`), wJump's own commands, and lock, sleep, sign out, restart and
-shut down. The last three ask first.
+shut down. The last three ask first. It shows 15 results; `launch_rows` changes that. Like all lists
+to choose from, it opens in the middle of the screen.
 
 To open it with a tap on the **Win key**, turn on *Tapping the Win key starts an app, too* in the settings under *Shortcuts*. The
 Start menu still opens with `Ctrl+Esc`, or when you hold Win for a moment, and `Win+E` and all others work as always. While this
@@ -130,6 +131,40 @@ The letters you type for something bring it to the top next time. What you stop 
 | `Ctrl+Shift+Enter` | start it as administrator |
 
 What you use is kept in `config.launcher`, next to the settings, and never leaves your PC. Delete the file to start anew.
+
+### Dock
+
+A slim bar at the top or bottom of the main screen, with icons only or with names: the open windows with their numbers, your desktops, the keyboard language and the clock.
+It is off at first; turn it on in the settings under *Dock*. It can be there all the time, and other windows make room for it; or hide
+and come at once when the mouse touches the edge of the screen; or come only after the leader key. It hides while an app fills the whole screen.
+
+| Key after the leader key | Does |
+|---|---|
+| `1` to `9` | go to that window, or start the pinned app. A window keeps its number for as long as it is open |
+| `Tab` | walk along the dock: `H` and `L` go to the next one, `Enter` opens, `Esc` leaves |
+| `Tab`, then `Shift+H` or `Shift+L` | move the window or pinned app to the left or right |
+
+The language opens the next one, the clock and the date open the calendar and the last notifications. Everything on it can be
+clicked, too. What is on it, on which side and in which order comes from the settings:
+
+```
+dock_apps    = Microsoft Edge, Telegram
+dock_buttons = mute, sequence x: Mail, layout W: Work
+dock_left    = apps, windows
+dock_middle  = desktops
+dock_right   = buttons, language, date, clock
+```
+
+**Pinned apps** come first and always have the same number: the first one is `1`, also after a restart. An app that isn't open is
+faint. **To sort** them or the windows, drag them with the mouse or use the keys above. The number goes with the place. The order of
+pinned apps is kept in the settings; that of windows lasts until wJump quits.
+
+**Buttons** run commands, your sequences and saved window layouts, and show the keys that do the same after the leader key.
+Both can be chosen from lists in the settings.
+
+**Without the taskbar:** *Hide the taskbar* in the same place hides that of Windows completely, with or without the dock. It is back
+when wJump quits, also after a crash. Meanwhile the Win key still opens the Start menu, the leader key and `u` the icons next to
+the clock, and "wJump settings" is in the list of apps.
 
 ### With the mouse
 
@@ -294,7 +329,7 @@ in that one, or `Tab` and `Shift+Tab` for the next and the one before.
 
 Click the wJump icon next to the clock, or start wJump a second time. You can change the hotkeys,
 hint letters, your own sequences, the look of the hints and the search bar (13 themes, colors, fonts, position, corners,
-borders, shadows, spacing, opacity, app icons in the lists) and where to look, and export or import everything as a file.
+borders, shadows, spacing, opacity, app icons in the lists), the dock and where to look, and export or import everything as a file.
 
 The window works without a mouse: press the letter shown next to a page to open it, `/` to find a
 setting and `Ctrl+S` to save.

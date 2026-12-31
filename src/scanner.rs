@@ -251,6 +251,7 @@ impl Scanner {
     /// Opens the list of icons that the taskbar hides, and returns them. Empty if it hides none.
     pub fn hidden_icons(&mut self) -> Result<Vec<Element>> {
         const WAIT: Duration = Duration::from_millis(800);
+        const TASKBAR: Duration = Duration::from_millis(1500);
         if desktop::hidden_icons().is_none() {
             unsafe {
                 let id = |name: &str| {
@@ -259,7 +260,15 @@ impl Scanner {
                 let icon = self.uia.CreateOrCondition(&id("SystemTrayIcon")?, &id("NotifyItemIcon")?)?;
                 // The arrow is before all icons. Its name depends on the language of Windows.
                 let bar = self.uia.ElementFromHandle(desktop::main_taskbar()?)?;
-                let Ok(first) = bar.FindFirst(TreeScope_Descendants, &icon) else { return Ok(vec![]) };
+                // A taskbar that was hidden until now has nothing in it at first.
+                let start = Instant::now();
+                let first = loop {
+                    match bar.FindFirst(TreeScope_Descendants, &icon) {
+                        Ok(first) => break first,
+                        Err(_) if start.elapsed() < TASKBAR => std::thread::sleep(Duration::from_millis(20)),
+                        Err(_) => return Ok(vec![]),
+                    }
+                };
                 if first.CurrentAutomationId()? != "SystemTrayIcon" {
                     return Ok(vec![]);
                 }

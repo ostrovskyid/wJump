@@ -1,0 +1,820 @@
+//! The window of the dock: reserves its strip of the screen, follows what changes, and draws. What is on it and where
+//! is decided in `dock.rs`.
+
+use crate::canvas::{Canvas, Image};
+use crate::config::Config;
+use crate::dock::{self, Edge, Go, Item, Names, Numbers, Part, Placed, Shown};
+use crate::icons::{Icons, Of};
+use crate::model::Rect;
+use crate::overlay::{color, hint_of, present, text_size, to_windows, wide};
+use crate::virtual_desktop::Desktops;
+use crate::{apps, desktop};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, LazyLock};
+use windows::core::{w, Result, HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, ReleaseCapture, SetCapture, TrackMouseEvent, HKL, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Posted to the UI thread: an item was clicked, see `Dock::take_click`.
+pub const MSG_DOCK_CLICKED: u32 = WM_APP + 71;
+/// Posted to the UI thread: names of apps were found.
+pub const MSG_DOCK_NAMES: u32 = WM_APP + 72;
+/// Posted to the UI thread: the mouse touched the edge where the dock hides, see `Dock::peek`.
+pub const MSG_DOCK_TOUCHED: u32 = WM_APP + 73;
+/// Posted to the UI thread: something may have been dragged past its neighbour, see `Dock::drag`.
+pub const MSG_DOCK_DRAGGED: u32 = WM_APP + 74;
+/// The mouse left the dock. A moment later it hides, or a small slip of the hand would do it.
+pub const LEFT_TIMER: usize = 22;
+const LEFT_MS: u32 = 150;
+/// Something happened to windows or screens. A moment later, as more of it mostly follows.
+pub const SOON_TIMER: usize = 21;
+const SOON_MS: u32 = 60;
+/// Nobody tells about the language, the desktop and the time, so they are looked at. That takes some microseconds.
+pub const TICK_TIMER: usize = 20;
+const TICK_MS: u32 = 500;
+/// What Windows tells a bar at the edge of the screen.
+const MSG_EDGE: u32 = WM_APP + 70;
+
+/// Sizes at 100%.
+const PAD: i32 = 7;
+const GAP: i32 = 5;
+/// A desktop, and the space around it that can be clicked.
+const DOT: i32 = 10;
+const DOT_SPACE: i32 = 26;
+/// The widest text of a window.
+const APP_WIDTH: i32 = 120;
+const TITLE_WIDTH: i32 = 200;
+
+static SHELL_HOOK: LazyLock<u32> = LazyLock::new(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) });
+/// Explorer was started again, and forgot the strip.
+static TASKBAR_CREATED: LazyLock<u32> = LazyLock::new(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
+
+#[derive(Default)]
+struct Scene {
+    /// On the screen.
+    area: Rect,
+    /// What is left of it while it hides. It can't be seen, but the mouse can touch it.
+    edge: Rect,
+    hides: bool,
+    items: Vec<(Placed, Option<Arc<Image>>)>,
+    look: Config,
+    dpi: i32,
+    font: HFONT,
+    hover: Option<Go>,
+    selected: Option<Go>,
+    click: Option<Go>,
+    /// What the mouse went down on, while it is down, and where the mouse is.
+    pressed: Option<Go>,
+    mouse_x: i32,
+    /// It has changed places, so letting go is no click.
+    dragged: bool,
+}
+
+thread_local! {
+    static SCENE: RefCell<Scene> = RefCell::default();
+    /// Set by Windows' messages, for the next look.
+    static MOVED: Cell<bool> = const { Cell::new(false) };
+    static FORGOTTEN: Cell<bool> = const { Cell::new(false) };
+    static CHANGED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What has to be looked at again and again.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Status {
+    desktops: (usize, usize),
+    language: Option<String>,
+    date: String,
+    time: String,
+}
+
+/// A window with its process, as Windows gives the number of a closed one to another.
+type Id = (isize, u32);
+
+pub struct Dock {
+    hwnd: HWND,
+    shown: Shown,
+    reserved: bool,
+    /// Above everything until the leader key is done.
+    raised: bool,
+    /// The mouse is on it. Only where it hides otherwise.
+    peeked: bool,
+    numbers: Numbers,
+    /// The window of each pinned app that is open.
+    held: Vec<Option<isize>>,
+    status: Status,
+    /// None while a name is being looked for.
+    names: HashMap<Id, Option<String>>,
+    found: Receiver<(Id, String)>,
+    finder: Sender<(Id, String)>,
+}
+
+impl Dock {
+    pub fn new(config: &Config) -> Result<Self> {
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(None)?.into();
+            let name = w!("wJumpDock");
+            let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: instance, lpszClassName: name, ..Default::default() };
+            RegisterClassW(&class);
+            let style = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+            CreateWindowExW(style, name, w!("wJump dock"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?
+        };
+        let (finder, found) = channel();
+        let mut dock = Self {
+            hwnd,
+            shown: config.dock,
+            reserved: false,
+            raised: false,
+            peeked: false,
+            numbers: Numbers::default(),
+            held: vec![],
+            status: Status::default(),
+            names: HashMap::new(),
+            found,
+            finder,
+        };
+        // Tells about windows that open and close.
+        let _ = unsafe { RegisterShellHookWindow(hwnd) };
+        dock.set_look(config);
+        Ok(dock)
+    }
+
+    /// Uses these settings from now on. `refresh` draws it.
+    pub fn set_look(&mut self, config: &Config) {
+        self.shown = config.dock;
+        SCENE.with_borrow_mut(|s| {
+            s.look = config.clone();
+            s.dpi = 0;
+        });
+        if self.shown != Shown::Always {
+            self.give_back();
+            self.hide();
+        }
+        MOVED.set(true);
+        if !config.dock_apps.is_empty() {
+            // They can only be found once the list of apps is there.
+            let ui_thread = unsafe { GetCurrentThreadId() };
+            std::thread::spawn(move || {
+                let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                apps::now();
+                let _ = unsafe { PostThreadMessageW(ui_thread, MSG_DOCK_NAMES, WPARAM(0), LPARAM(0)) };
+            });
+        }
+    }
+
+    /// Takes the strip at the edge of the main screen, so other windows make room.
+    fn place(&mut self) {
+        let screen = main_screen();
+        let (Ok(whole), Ok(work)) = (desktop::whole_area(screen), desktop::work_area(screen)) else { return };
+        let (mut x, mut y) = (96, 96);
+        let _ = unsafe { GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+        let dpi = x as i32;
+        let (edge, height) = SCENE.with_borrow(|s| (s.look.dock_place, s.look.dock_height * dpi / 96));
+        let strip = |r: &Rect| match edge {
+            Edge::Top => Rect::new(r.left, r.top, r.right, r.top + height),
+            Edge::Bottom => Rect::new(r.left, r.bottom - height, r.right, r.bottom),
+        };
+        let mut area = strip(&work);
+        if self.shown == Shown::Always {
+            let mut bar = self.bar(strip(&whole), edge);
+            unsafe {
+                if FORGOTTEN.take() {
+                    self.reserved = false;
+                }
+                if !self.reserved {
+                    self.reserved = SHAppBarMessage(ABM_NEW, &mut bar) != 0;
+                }
+                SHAppBarMessage(ABM_QUERYPOS, &mut bar);
+                // Beside the taskbar, if that is at the same edge.
+                area = strip(&Rect::new(bar.rc.left, bar.rc.top, bar.rc.right, bar.rc.bottom));
+                bar.rc = to_windows(&area);
+                // Every bar hears of a new place, so without this two of them could go on forever.
+                if SCENE.with_borrow(|s| s.area != area) || (work.top < area.bottom && area.top < work.bottom) {
+                    SHAppBarMessage(ABM_SETPOS, &mut bar);
+                }
+            }
+        }
+        // Thicker where the mouse can go past it, as with the taskbar below.
+        let at_end = if edge == Edge::Top { area.top == whole.top } else { area.bottom == whole.bottom };
+        let thin = if at_end { 1 } else { 4 * dpi / 96 };
+        SCENE.with_borrow_mut(|s| {
+            s.area = area;
+            s.edge = match edge {
+                Edge::Top => Rect { bottom: area.top + thin, ..area },
+                Edge::Bottom => Rect { top: area.bottom - thin, ..area },
+            };
+            if s.dpi == dpi {
+                return;
+            }
+            s.dpi = dpi;
+            unsafe {
+                let _ = DeleteObject(s.font.into());
+                s.font = CreateFontW(
+                    -(height / 2), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                    CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, &HSTRING::from(s.look.bar_font.as_str()),
+                );
+            }
+        });
+    }
+
+    fn bar(&self, r: Rect, edge: Edge) -> APPBARDATA {
+        APPBARDATA {
+            cbSize: size_of::<APPBARDATA>() as u32,
+            hWnd: self.hwnd,
+            uCallbackMessage: MSG_EDGE,
+            uEdge: if edge == Edge::Top { ABE_TOP } else { ABE_BOTTOM },
+            rc: to_windows(&r),
+            ..Default::default()
+        }
+    }
+
+    /// Other windows get the strip back.
+    fn give_back(&mut self) {
+        if std::mem::take(&mut self.reserved) {
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut self.bar(Rect::default(), Edge::Top)) };
+        }
+    }
+
+    fn hide(&self) {
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+            let _ = KillTimer(Some(self.hwnd), TICK_TIMER);
+        }
+    }
+
+    fn is_shown(&self) -> bool {
+        unsafe { IsWindowVisible(self.hwnd) }.as_bool()
+    }
+
+    /// Looks at the things that nobody tells about. Draws only if something is different.
+    pub fn tick(&mut self, icons: &Icons) {
+        if CHANGED.get() || status() != self.status {
+            self.refresh(icons);
+        }
+    }
+
+    /// Reads everything again and shows it.
+    pub fn refresh(&mut self, icons: &Icons) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), SOON_TIMER) };
+        CHANGED.set(false);
+        let moved = MOVED.take() || FORGOTTEN.get();
+        if moved {
+            self.place();
+        }
+        let wanted = self.raised || (self.shown != Shown::Leader && !is_covered());
+        if !wanted {
+            self.peeked = false;
+            return self.hide(); // what brings it back is told by Windows
+        }
+        let hides = self.shown == Shown::Auto && !self.raised && !self.peeked;
+        let hid = SCENE.with_borrow_mut(|s| std::mem::replace(&mut s.hides, hides));
+        for (id, name) in self.found.try_iter() {
+            self.names.insert(id, Some(name));
+        }
+        self.status = status();
+        let items = self.items();
+        let new = SCENE.with_borrow(|s| {
+            let width = s.area.width();
+            let placed = unsafe {
+                let dc = GetDC(None);
+                let old = SelectObject(dc, s.font.into());
+                let placed = dock::layout(items, width, |i| s.width_of(dc, i));
+                SelectObject(dc, old);
+                ReleaseDC(None, dc);
+                placed
+            };
+            let icon = |i: &Item| match i.go {
+                Go::Window(id) => icons.get(Of::window(id), s.icon_size()),
+                Go::App(pin) => icons.get(Of::App(apps::find(s.look.dock_apps.get(pin)?)?), s.icon_size()),
+                _ => None,
+            };
+            placed.into_iter().map(|p| { let image = icon(&p.item); (p, image) }).collect::<Vec<_>>()
+        });
+        SCENE.with_borrow_mut(|s| s.items = new);
+        let shown = self.is_shown();
+        // While it hides, all is read only so that names and icons are there when it is wanted.
+        if !(hides && hid && shown && !moved) {
+            self.draw();
+        }
+        if hides != hid || !shown {
+            unsafe {
+                let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE;
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                if hides {
+                    let _ = KillTimer(Some(self.hwnd), TICK_TIMER);
+                } else {
+                    SetTimer(Some(self.hwnd), TICK_TIMER, TICK_MS, None);
+                }
+            }
+        }
+    }
+
+    fn draw(&self) {
+        SCENE.with_borrow(|s| s.show(self.hwnd));
+    }
+
+    fn items(&mut self) -> [Vec<Item>; 3] {
+        let (names, sides) = SCENE.with_borrow(|s| {
+            let l = &s.look;
+            (l.dock_names, [l.dock_left.clone(), l.dock_middle.clone(), l.dock_right.clone()])
+        });
+        let all: Vec<isize> = desktop::window_list().into_iter().map(|h| h.0 as isize).collect();
+        let has = |part| sides.iter().any(|s| s.contains(&part));
+        let pinned = if has(Part::Apps) { SCENE.with_borrow(|s| s.look.dock_apps.clone()) } else { vec![] };
+        if names == Names::App || !pinned.is_empty() {
+            self.look_for_names(&all);
+        }
+        let named: Vec<_> = all.iter().map(|&w| (w, self.app_of(w))).collect();
+        dock::hold(&mut self.held, &pinned, &named);
+        sides.map(|parts| parts.into_iter().flat_map(|part| self.part(part, names, &all, &pinned)).collect())
+    }
+
+    /// Empty until it is known.
+    fn app_of(&self, window: isize) -> String {
+        self.names.get(&(window, desktop::process_id(HWND(window as _)))).cloned().flatten().unwrap_or_default()
+    }
+
+    fn window(&self, id: isize, number: usize, names: Names) -> Item {
+        let hwnd = HWND(id as _);
+        let text = match names {
+            Names::App => self.app_of(id),
+            Names::Title => desktop::title(hwnd),
+            Names::Nothing => String::new(),
+        };
+        Item { go: Go::Window(id), number: key_for(number), keys: String::new(), text, active: desktop::is_active(hwnd) || hwnd == desktop::active() }
+    }
+
+    fn part(&mut self, part: Part, names: Names, windows: &[isize], pinned: &[String]) -> Vec<Item> {
+        let one = |go, text: &str| vec![Item { go, number: None, keys: String::new(), text: text.into(), active: false }];
+        match part {
+            Part::Apps => {
+                let item = |(i, app): (usize, &String)| match self.held.get(i).copied().flatten() {
+                    Some(window) => Some(self.window(window, i + 1, names)),
+                    // Not installed, or the list of apps is not there yet.
+                    None if apps::find(app).is_none() => None,
+                    None => Some(Item { go: Go::App(i), number: key_for(i + 1), keys: String::new(), text: String::new(), active: false }),
+                };
+                pinned.iter().enumerate().filter_map(item).collect()
+            }
+            Part::Windows => {
+                // One without a name yet can turn out to be that of a pinned app, and would have taken a number for nothing.
+                let is_named = |w: isize| pinned.is_empty() || !self.app_of(w).is_empty();
+                let others: Vec<_> = windows.iter().copied().filter(|&w| !self.held.contains(&Some(w)) && is_named(w)).collect();
+                let ordered = self.numbers.order(&others, pinned.len() + 1, |id| desktop::exists(HWND(id as _)));
+                ordered.into_iter().map(|(id, number)| self.window(id, number, names)).collect()
+            }
+            Part::Buttons => SCENE.with_borrow(|s| {
+                let own: Vec<_> = s.look.sequences.iter().map(|s| (s.key, s.name.as_str())).collect();
+                dock::buttons(&s.look.dock_buttons, &s.look.keys, &own)
+            }),
+            // One desktop is nothing to choose from.
+            Part::Desktops if self.status.desktops.0 < 2 => vec![],
+            Part::Desktops => (0..self.status.desktops.0)
+                .map(|d| Item { go: Go::Desktop(d), number: None, keys: String::new(), text: String::new(), active: d == self.status.desktops.1 })
+                .collect(),
+            Part::Language => self.status.language.as_deref().map_or(vec![], |l| one(Go::Language, l)),
+            Part::Date => one(Go::Date, &self.status.date),
+            Part::Clock => one(Go::Clock, &self.status.time),
+        }
+    }
+
+    /// On another thread, as the shell is asked. The names are there a moment later, and are then kept.
+    fn look_for_names(&mut self, windows: &[isize]) {
+        self.names.retain(|id, _| desktop::exists(HWND(id.0 as _)));
+        let ids = windows.iter().map(|&w| (w, desktop::process_id(HWND(w as _))));
+        let new: Vec<Id> = ids.filter(|id| !self.names.contains_key(id)).collect();
+        if new.is_empty() {
+            return;
+        }
+        self.names.extend(new.iter().map(|&id| (id, None)));
+        let (found, ui_thread) = (self.finder.clone(), unsafe { GetCurrentThreadId() });
+        std::thread::spawn(move || {
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            for id in new {
+                let _ = found.send((id, apps::name_of(HWND(id.0 as _))));
+            }
+            let _ = unsafe { PostThreadMessageW(ui_thread, MSG_DOCK_NAMES, WPARAM(0), LPARAM(0)) };
+        });
+    }
+
+    /// Shows it above everything, also where it is not all the time.
+    pub fn raise(&mut self, icons: &Icons) {
+        self.raised = true;
+        if self.shown != Shown::Always {
+            MOVED.set(true);
+        }
+        self.refresh(icons);
+    }
+
+    /// The leader key is done.
+    pub fn settle(&mut self, icons: &Icons) {
+        self.select(None);
+        if std::mem::take(&mut self.raised) {
+            self.refresh(icons);
+        }
+    }
+
+    /// The mouse touched the edge. Shows at once what is known already; `refresh` should follow.
+    /// Returns whether the dock came.
+    pub fn peek(&mut self) -> bool {
+        let hides = SCENE.with_borrow_mut(|s| std::mem::take(&mut s.hides));
+        if hides {
+            self.peeked = true;
+            self.draw();
+            unsafe { SetTimer(Some(self.hwnd), TICK_TIMER, TICK_MS, None) };
+        }
+        hides
+    }
+
+    /// Some time after the mouse left.
+    pub fn left(&mut self, icons: &Icons) {
+        let ((x, y), area) = (desktop::mouse(), SCENE.with_borrow(|s| s.area));
+        let is_back = (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y);
+        // Over another window that is above the dock. Nobody tells when it leaves that, so the timer goes on.
+        // While something is dragged the mouse may slip off.
+        if is_back || SCENE.with_borrow(|s| s.pressed.is_some()) {
+            return;
+        }
+        let _ = unsafe { KillTimer(Some(self.hwnd), LEFT_TIMER) };
+        if std::mem::take(&mut self.peeked) {
+            self.refresh(icons);
+        }
+    }
+
+    /// Marks an item while the user walks along the dock.
+    pub fn select(&self, go: Option<Go>) {
+        if SCENE.with_borrow_mut(|s| std::mem::replace(&mut s.selected, go)) != go {
+            self.draw();
+        }
+    }
+
+    /// What can be chosen, from left to right.
+    pub fn choices(&self) -> Vec<Item> {
+        if !self.is_shown() || SCENE.with_borrow(|s| s.hides) {
+            return vec![];
+        }
+        SCENE.with_borrow(|s| s.items.iter().map(|(p, _)| p.item.clone()).collect())
+    }
+
+    /// Lets an item change places with the one beside it. Pinned apps stay among themselves, and so do windows.
+    /// Returns what leads to it now, and the pinned apps if their order is another one.
+    pub fn shift(&mut self, go: Go, right: bool, icons: &Icons) -> Option<(Go, Option<Vec<String>>)> {
+        let next = SCENE.with_borrow(|s| {
+            let at = s.items.iter().position(|(p, _)| p.item.go == go)?;
+            let next = if right { at + 1 } else { at.checked_sub(1)? };
+            s.items.get(next).map(|(p, _)| p.item.go)
+        })?;
+        let pin = |go| match go {
+            Go::App(pin) => Some(pin),
+            Go::Window(id) => self.held.iter().position(|h| *h == Some(id)),
+            _ => None,
+        };
+        let done = match (pin(go), pin(next), go, next) {
+            (Some(a), Some(b), ..) => {
+                self.held.swap(a, b);
+                let apps = SCENE.with_borrow_mut(|s| {
+                    s.look.dock_apps.swap(a, b);
+                    s.look.dock_apps.clone()
+                });
+                (if go == Go::App(a) { Go::App(b) } else { go }, Some(apps))
+            }
+            (None, None, Go::Window(a), Go::Window(b)) => {
+                self.numbers.swap(a, b);
+                (go, None)
+            }
+            _ => return None,
+        };
+        self.refresh(icons);
+        Some(done)
+    }
+
+    /// Follows the mouse with what is dragged. Returns the pinned apps if their order is another one.
+    pub fn drag(&mut self, icons: &Icons) -> Option<Vec<String>> {
+        let mut apps = None;
+        // The mouse can have passed several at once.
+        for _ in 0..50 {
+            let step = SCENE.with_borrow(|s| {
+                let placed: Vec<_> = s.items.iter().map(|(p, _)| p.clone()).collect();
+                Some((s.pressed?, dock::drag_step(&placed, s.pressed?, s.mouse_x)?))
+            });
+            let Some((go, new)) = step.and_then(|(go, right)| self.shift(go, right, icons)) else { break };
+            SCENE.with_borrow_mut(|s| (s.pressed, s.hover, s.dragged) = (Some(go), Some(go), true));
+            apps = new.or(apps);
+            self.draw();
+        }
+        apps
+    }
+
+    pub fn take_click(&self) -> Option<Go> {
+        SCENE.with_borrow_mut(|s| s.click.take())
+    }
+}
+
+impl Drop for Dock {
+    fn drop(&mut self) {
+        self.give_back();
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+impl Scene {
+    fn px(&self, v: i32) -> i32 {
+        v * self.dpi.max(96) / 96
+    }
+
+    fn icon_size(&self) -> i32 {
+        self.px(16).min(self.area.height() - self.px(4))
+    }
+
+    fn width_of(&self, dc: HDC, item: &Item) -> i32 {
+        let text = if item.text.is_empty() { 0 } else { text_size(dc, &wide(&item.text)).cx };
+        match item.go {
+            Go::Desktop(_) => self.px(DOT_SPACE),
+            Go::Window(_) | Go::App(_) => {
+                let most = self.px(if self.look.dock_names == Names::Title { TITLE_WIDTH } else { APP_WIDTH });
+                let number = item.number.map(|n| text_size(dc, &wide(&n.to_string())).cx);
+                let icon = Some(self.icon_size());
+                let text = (text > 0).then(|| text.min(most));
+                let parts = [number, icon, text];
+                let gaps = parts.iter().flatten().count().max(1) as i32 - 1;
+                parts.iter().flatten().sum::<i32>() + gaps * self.px(GAP) + 2 * self.px(PAD)
+            }
+            Go::Button(_) => {
+                let keys = if item.keys.is_empty() { 0 } else { text_size(dc, &wide(&item.keys)).cx };
+                let gap = if text > 0 && keys > 0 { self.px(GAP) } else { 0 };
+                keys + gap + text.min(self.px(APP_WIDTH)) + 2 * self.px(PAD)
+            }
+            _ => text + 2 * self.px(PAD),
+        }
+    }
+
+    fn at(&self, (x, y): (i32, i32)) -> Option<Go> {
+        let (x, y) = (x - self.area.left, y - self.area.top);
+        let inside = !self.hides && (0..self.area.height()).contains(&y);
+        self.items.iter().find(|(p, _)| inside && (p.left..p.left + p.width).contains(&x)).map(|(p, _)| p.item.go)
+    }
+
+    fn show(&self, hwnd: HWND) {
+        let r = if self.hides { &self.edge } else { &self.area };
+        let size = (r.width(), r.height());
+        if self.hides {
+            // The mouse goes through what is see-through completely.
+            const NEARLY: u32 = 0x0100_0000;
+            let paint = |_, bits| unsafe { std::slice::from_raw_parts_mut(bits, (size.0 * size.1) as usize).fill(NEARLY) };
+            if size.0 > 0 && size.1 > 0 {
+                let _ = unsafe { present(hwnd, (r.left, r.top), size, paint) };
+            }
+        } else if size.0 > 0 && size.1 > 0 {
+            let _ = unsafe { present(hwnd, (self.area.left, self.area.top), size, |dc, bits| self.paint(dc, bits)) };
+        }
+    }
+
+    unsafe fn paint(&self, dc: HDC, bits: *mut u32) {
+        let (look, px) = (&self.look, |v| self.px(v));
+        let (width, height) = (self.area.width(), self.area.height());
+        let canvas = || {
+            let _ = GdiFlush();
+            Canvas::new(std::slice::from_raw_parts_mut(bits, width as usize * height as usize), width, height)
+        };
+        let whole = Rect::new(0, 0, width, height);
+        canvas().fill(&whole, 0, look.bar_color);
+        for (p, _) in &self.items {
+            let (go, r) = (p.item.go, Rect::new(p.left + px(1), px(2), p.left + p.width - px(1), height - px(2)));
+            let corners = px(look.bar_corners.min(6));
+            let is_dot = matches!(go, Go::Desktop(_));
+            if p.item.active && !is_dot {
+                canvas().fill(&r, corners, look.bar_selected_color);
+            } else if self.hover == Some(go) {
+                canvas().fill(&r, corners, hint_of(look.bar_text_color, look.bar_color));
+            }
+            if is_dot {
+                let ((x, y), size) = (r.center(), px(DOT));
+                let dot = Rect::new(x - size / 2, y - size / 2, x - size / 2 + size, y - size / 2 + size);
+                let faint = hint_of(look.bar_text_color, hint_of(look.bar_text_color, look.bar_color));
+                canvas().fill(&dot, size / 2, if p.item.active { look.bar_text_color } else { faint });
+            }
+            if self.selected == Some(go) || self.dragged && self.pressed == Some(go) {
+                canvas().outline(&r, corners, look.outline_color, px(2));
+            }
+        }
+        let before = canvas().copy(&whole);
+        let old = SelectObject(dc, self.font.into());
+        SetBkMode(dc, TRANSPARENT);
+        let mut icons = vec![];
+        for (p, image) in &self.items {
+            let mut left = p.left + px(PAD);
+            let write = |text: &str, from: i32, rgb: u32| {
+                let mut place = RECT { left: from, top: 0, right: p.left + p.width - px(PAD), bottom: height };
+                SetTextColor(dc, color(rgb));
+                // Windows crashes on a text without any characters.
+                if !text.is_empty() {
+                    DrawTextW(dc, &mut wide(text), &mut place, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                }
+            };
+            let keys = p.item.number.map_or(p.item.keys.clone(), |n| n.to_string());
+            if !keys.is_empty() {
+                let text = keys;
+                write(&text, left, look.outline_color);
+                left += text_size(dc, &wide(&text)).cx + px(GAP);
+            }
+            if matches!(p.item.go, Go::Window(_) | Go::App(_)) {
+                if let Some(image) = image {
+                    // One that is not open is fainter.
+                    let opacity = if matches!(p.item.go, Go::App(_)) { 45 } else { 100 };
+                    icons.push((Rect::new(left, 0, left + self.icon_size(), height), image, opacity));
+                }
+                left += self.icon_size() + px(GAP);
+            }
+            write(&p.item.text, left, look.bar_text_color);
+        }
+        SelectObject(dc, old);
+        canvas().finish(&whole, &before, look.bar_opacity as u32);
+        icons.into_iter().for_each(|(place, image, opacity)| canvas().image(&place, image, opacity));
+    }
+}
+
+fn key_for(number: usize) -> Option<u8> {
+    u8::try_from(number).ok().filter(|n| *n < 10)
+}
+
+fn main_screen() -> HMONITOR {
+    unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }
+}
+
+/// True if an app fills the whole main screen, such as a video.
+fn is_covered() -> bool {
+    let active = desktop::active();
+    let screen = main_screen();
+    let same = unsafe { MonitorFromWindow(active, MONITOR_DEFAULTTONEAREST) } == screen;
+    same && !desktop::is_shell(active)
+        && desktop::window_list().contains(&active)
+        && desktop::visible_rect(active).ok().zip(desktop::whole_area(screen).ok()).is_some_and(|(r, all)| r.union(&all) == r)
+}
+
+fn status() -> Status {
+    let desktops = Desktops::read();
+    Status { desktops: (desktops.count(), desktops.current), language: language(), date: date(), time: time() }
+}
+
+/// The language that is typed in the active window, as "EN". None if there is only one.
+fn language() -> Option<String> {
+    unsafe {
+        if GetKeyboardLayoutList(None) < 2 {
+            return None;
+        }
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let HKL(layout) = GetKeyboardLayout(thread);
+        // The lower half is the language.
+        let language = layout as usize as u32 & 0xFFFF;
+        let mut name = [0u16; 85];
+        LCIDToLocaleName(language, Some(&mut name), 0);
+        let mut short = [0u16; 10];
+        let n = GetLocaleInfoEx(PCWSTR(name.as_ptr()), LOCALE_SISO639LANGNAME, Some(&mut short));
+        Some(text_of(&short, n).to_uppercase()).filter(|t| !t.is_empty())
+    }
+}
+
+/// As the user has it in Windows.
+fn time() -> String {
+    let mut text = [0u16; 40];
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, None, Some(&mut text)) };
+    text_of(&text, n)
+}
+
+fn date() -> String {
+    let mut text = [0u16; 60];
+    let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, w!("ddd d MMM"), Some(&mut text), None) };
+    text_of(&text, n)
+}
+
+/// `count` is with the zero at the end.
+fn text_of(text: &[u16], count: i32) -> String {
+    String::from_utf16_lossy(&text[..(count.max(1) as usize - 1).min(text.len())])
+}
+
+fn soon(hwnd: HWND) {
+    unsafe { SetTimer(Some(hwnd), SOON_TIMER, SOON_MS, None) };
+}
+
+/// Where the mouse was when this message was sent.
+fn event_place() -> (i32, i32) {
+    let at = unsafe { GetMessagePos() };
+    (at as i16 as i32, (at >> 16) as i16 as i32)
+}
+
+fn hover(hwnd: HWND, go: Option<Go>) {
+    SCENE.with(|s| {
+        let Ok(mut s) = s.try_borrow_mut() else { return };
+        if std::mem::replace(&mut s.hover, go) != go {
+            s.show(hwnd);
+        }
+    });
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let at = || SCENE.with(|s| s.try_borrow().ok().and_then(|s| s.at(event_place())));
+    match msg {
+        // The app keeps the focus, or its menus would close.
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR => {
+            if let Ok(cursor) = LoadCursorW(None, if at().is_some() { IDC_HAND } else { IDC_ARROW }) {
+                SetCursor(Some(cursor));
+            }
+            return LRESULT(1);
+        }
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut track);
+            let _ = KillTimer(Some(hwnd), LEFT_TIMER);
+            if SCENE.with(|s| s.try_borrow().is_ok_and(|s| s.hides)) {
+                let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_DOCK_TOUCHED, WPARAM(0), LPARAM(0));
+            }
+            let dragging = SCENE.with(|s| s.try_borrow_mut().is_ok_and(|mut s| {
+                s.mouse_x = event_place().0 - s.area.left;
+                s.pressed.is_some()
+            }));
+            if dragging {
+                let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_DOCK_DRAGGED, WPARAM(0), LPARAM(0));
+            } else {
+                hover(hwnd, at());
+            }
+        }
+        WM_MOUSELEAVE => {
+            hover(hwnd, None);
+            SetTimer(Some(hwnd), LEFT_TIMER, LEFT_MS, None);
+        }
+        // Only now: what follows must not come while the button is still down.
+        WM_LBUTTONUP => {
+            let go = at();
+            let (pressed, dragged) = SCENE.with(|s| s.try_borrow_mut().map_or((None, false), |mut s| (s.pressed.take(), std::mem::take(&mut s.dragged))));
+            let _ = ReleaseCapture();
+            if dragged {
+                SCENE.with(|s| s.try_borrow().iter().for_each(|s| s.show(hwnd)));
+            } else if go.is_some() && go == pressed {
+                SCENE.with(|s| s.try_borrow_mut().iter_mut().for_each(|s| s.click = go));
+                let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_DOCK_CLICKED, WPARAM(0), LPARAM(0));
+            }
+            if go.is_none() {
+                // Nobody told that the mouse left while the button was down.
+                SetTimer(Some(hwnd), LEFT_TIMER, LEFT_MS, None);
+            }
+        }
+        WM_LBUTTONDOWN => {
+            let go = at();
+            SCENE.with(|s| s.try_borrow_mut().iter_mut().for_each(|s| (s.pressed, s.dragged) = (go, false)));
+            if go.is_some() {
+                SetCapture(hwnd);
+            }
+        }
+        // Windows took the mouse away from us, for example for the lock screen.
+        WM_CAPTURECHANGED => SCENE.with(|s| s.try_borrow_mut().iter_mut().for_each(|s| (s.pressed, s.dragged) = (None, false))),
+        MSG_EDGE => {
+            // Also when an app starts or stops to fill the screen.
+            if w.0 as u32 == ABN_POSCHANGED {
+                MOVED.set(true);
+            }
+            soon(hwnd);
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            MOVED.set(true);
+            soon(hwnd);
+        }
+        WM_SETTINGCHANGE if w.0 as u32 == SPI_SETWORKAREA.0 => {
+            MOVED.set(true);
+            soon(hwnd);
+        }
+        _ if msg == *TASKBAR_CREATED => {
+            FORGOTTEN.set(true);
+            MOVED.set(true);
+            soon(hwnd);
+        }
+        _ if msg == *SHELL_HOOK => {
+            const FLASHES: u32 = 0x8000;
+            match w.0 as u32 & !FLASHES {
+                HSHELL_WINDOWCREATED | HSHELL_WINDOWDESTROYED | HSHELL_WINDOWREPLACED | HSHELL_WINDOWACTIVATED => soon(hwnd),
+                // A title changed. Some apps do that many times a second, so it waits for the next tick.
+                HSHELL_REDRAW => {
+                    let matters = SCENE.with(|s| s.try_borrow().is_ok_and(|s| {
+                        s.look.dock_names == Names::Title || !s.items.iter().any(|(p, _)| p.item.go == Go::Window(l.0))
+                    }));
+                    if matters {
+                        CHANGED.set(true);
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => return DefWindowProcW(hwnd, msg, w, l),
+    }
+    LRESULT(0)
+}

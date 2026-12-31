@@ -65,6 +65,8 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/apps.rs` | list of installed apps, which of them are open, starting them, power |
 | `src/launcher.rs` | what the launcher has besides apps, and what comes first when it opens. No Windows code |
 | `src/habits.rs` | what was started: how often, when last, with which letters. No Windows code |
+| `src/dock.rs` | the dock: what is on it, numbers of windows, places, walking along it. No Windows code |
+| `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
 | `src/scenes.rs` | saved window layouts, and which open window is which. No Windows code |
 | `src/switcher.rs` | list of open windows and their letters. No Windows code |
 | `src/codes.rs` | finds a login code in the texts of a notification. No Windows code |
@@ -100,6 +102,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/menus.rs`, `src/ocr.rs` | closed classic menus, text on the screen |
 | `src/icons.rs` | small icons of apps for the lists, on a thread of its own |
 | `src/tabs.rs` | tabs of all browser windows, on a thread of its own |
+| `src/taskbar.rs` | hides the taskbar of Windows and brings it back |
 | `src/tray.rs` | tray icon and its menu |
 | `src/action.rs` | mouse input, selecting text, clipboard |
 | `src/session.rs` | what keys and scan results lead to, for a whole session. No Windows code |
@@ -176,6 +179,20 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   the real one must pass, or Win stays down.
 - **Habits:** `Session::picked` says what was chosen, `habit_name` under which name it is kept. Only apps, pages and commands:
   titles of windows and tabs are private. Never log what was typed or started.
+- **Dock:** never waits for an app and never gets the focus. Names of apps are asked on a thread. Windows tells us about windows
+  (`SHELLHOOK`); language, desktop and time are looked at twice a second, and only a difference is drawn. Its messages arrive
+  while we call Windows, so its window procedure never borrows without `try_borrow` there and only sets a timer.
+  The strip must be given back (`give_back`) before its window is gone. Titles and names never go to the log.
+- **Pinned apps:** found by the name in the Start menu, as `apps::name_of` gives it for a window. They take the first numbers, so
+  windows are numbered after them, whether the app is open or not. Buttons must show keys that work after the leader key.
+- **Sorting the dock:** only `Dock::shift` changes places, for keys and mouse. A pinned app that is not open is known by its place, so
+  use the `Go` it returns. `save_setting` changes one line of the user's file and nothing else.
+- **Shortcuts to desktops** are taken only for desktops that exist, and counted again when another window becomes active.
+- **Hidden taskbar:** the file `config.taskbar` says how it was before, for as long as it is hidden. Every way out must end in
+  `restore`: quitting, shutting down, and the process `--guard-taskbar` after a crash. Windows shows it again now and then, so `look`
+  runs when another window becomes active. Tests must never leave it hidden.
+- **Dock that hides:** an invisible strip of one pixel stays at the edge, so Windows tells us when the mouse is there. Never watch the
+  mouse for it. While it hides nothing is drawn and no timer runs. No animation: it has to be there at once.
 - **Repeat:** always finds the item again by name and type, menu entries by their path, not their number. Never click a remembered position: after
   the first click something else can be there.
 - **Virtual desktops:** moving another app's window uses undocumented interfaces, called by position.

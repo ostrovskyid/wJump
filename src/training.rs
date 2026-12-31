@@ -3,6 +3,7 @@
 
 use crate::commands::{Group, Keys};
 use crate::config::{Config, Hotkey};
+use crate::dock::Shown;
 use crate::help::shown;
 use crate::layer;
 use std::collections::{HashMap, VecDeque};
@@ -210,6 +211,14 @@ const MOUSE: Fixed = &[
     ("middle", "Middle-click", "c"),
     ("hold", "Hold the button, or let go", "v"),
 ];
+/// Walking along the dock.
+const DOCK: Fixed = &[
+    ("right", "Go right", "l right tab"),
+    ("left", "Go left", "h left shift+tab"),
+    ("open", "Open it", "enter space"),
+    ("sort_right", "Move this window to the right", "shift+l shift+right"),
+    ("sort_left", "Move this window to the left", "shift+h shift+left"),
+];
 const STEPS: Fixed = &[
     ("left", "Move the window left", "h left"),
     ("down", "Move it down", "j down"),
@@ -233,6 +242,7 @@ pub fn cards(c: &Config) -> Vec<Card> {
         ("switch_hotkey", c.switch_hotkey, "Switch windows"),
         ("launch_hotkey", c.launch_hotkey, "Start an app"),
         ("scroll_hotkey", c.scroll_hotkey, "Scroll"),
+        ("desktop_key_2", c.desktop_keys.hotkey(2), "Go to desktop 2 at once"),
     ];
     for (id, key, ask) in hotkeys {
         if let Some(k) = key.filter(|k| !k.win) {
@@ -257,7 +267,14 @@ pub fn cards(c: &Config) -> Vec<Card> {
         steps.push(Step { text: "Shift+2".into(), hit: Hit::Key { vk: 0x32, shift: true } });
         add("Desktops", "take_2".into(), "Take this window to desktop 2", steps);
     }
+    let has_dock = c.dock != Shown::Never;
+    if let Some(leader) = c.leader.filter(|k| has_dock && !k.win) {
+        let after = |key| Some(vec![Step::hotkey(leader)]).zip(Step::fixed(key)).map(|(mut all, next)| { all.push(next); all });
+        after("2").into_iter().for_each(|s| add("Dock", "dock_2".into(), "Go to window 2 on the dock", s));
+        after("tab").into_iter().for_each(|s| add("Dock", "dock_walk".into(), "Walk along the dock", s));
+    }
     let modes = [
+        ("Dock", "dock", if has_dock { DOCK } else { &[] }),
         ("While hints show", "hints", if c.type_names { HINTS_BY_NAME } else { HINTS }),
         ("List of windows", "list", SWITCHER),
         ("Choosing text", "text", TEXT),
@@ -549,6 +566,7 @@ fn mix(seed: u32, i: u32) -> u32 {
 mod tests {
     use super::*;
     use crate::arrange::Change;
+    use crate::dock::{self, Go};
     use crate::grid::Grid;
     use crate::hints::HintMode;
     use crate::input::{Key, Mods, Press};
@@ -672,6 +690,16 @@ mod tests {
             ("double", M::Click(Action::DoubleClick)), ("right_click", M::Click(Action::RightClick)),
             ("middle", M::Click(Action::MiddleClick)), ("hold", M::ToggleHold),
         ]);
+        let on_dock = |p| {
+            let item = |go| dock::Item { go, number: None, keys: String::new(), text: String::new(), active: false };
+            dock::key(&[Go::Language, Go::Date, Go::Clock].map(item), Go::Date, p)
+        };
+        check(DOCK, on_dock, &[
+            ("right", dock::Outcome::Select(Go::Clock)), ("left", dock::Outcome::Select(Go::Language)), ("open", dock::Outcome::Open(Go::Date)),
+            ("sort_right", dock::Outcome::Move { right: true }), ("sort_left", dock::Outcome::Move { right: false }),
+        ]);
+        let count = |file| cards(&config(file)).iter().filter(|c| c.topic == "Dock").count();
+        assert_eq!((count("dock = on"), count("")), (DOCK.len() + 2, 0));
         let change = adjust::Outcome::Change;
         check(STEPS, adjust::key, &[
             ("left", change(Change::Move(-40, 0))), ("down", change(Change::Move(0, 40))), ("up", change(Change::Move(0, -40))),

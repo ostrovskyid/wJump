@@ -129,6 +129,7 @@ try {
     return Object.entries(themes).filter(([, t]) => t.slice(0, 4).some(c => contrast(c, t[4]) < 4.5) || contrast(t[8], t[7]) < 4.5 || contrast(t[8], t[9]) < 4.5 || contrast(t[6], t[7]) < 4.5 || contrast(t[6], t[9]) < 3).map(t => t[0]).join();
   })()`) === '');
   await set('hint_padding', 6); await set('outline_width', 3); await set('hint_lowercase', true);
+  const shownPage = () => js(`current.dataset.title`);
   check('the preview shows small letters', await js(`document.querySelector('#hint-preview b').textContent`) === 'a');
   await set('hint_place', 'center'); await set('bar_place', 'top'); await set('hint_font', 'Verdana'); await set('bar_opacity', 80);
   check('the preview follows the form', await js(`(() => { const b = document.querySelector('#hint-preview b'), bar = document.getElementById('bar-preview'); return b.style.fontFamily.includes('Verdana') && b.style.top === '50%' && bar.style.background.includes('80%') && bar.firstElementChild.className === 'query' })()`));
@@ -138,13 +139,21 @@ try {
   check('and above it', await js(`(() => { const b = document.querySelector('#hint-preview b'); return b.getBoundingClientRect().bottom <= b.parentNode.getBoundingClientRect().top + 1 })()`));
   await set('hint_place', 'center'); await set('select_by', 'letters');
   check('a way to select text says how it works', (await js(`document.getElementById('select-how').textContent`)).startsWith('No hints until you type'));
+  await set('dock_left', 'windows, clock');
+  await js(`document.getElementById('save').click()`);
+  check('a part of the dock can be there only once', await until(async () => (await status()).startsWith('Right: clock')) && await shownPage() === 'Dock', await status());
+  await js(`document.getElementById('pin').onfocus()`); // it has no real focus while the screen is locked
+  check('installed apps can be chosen for the dock', await until(() => js(`all('#installed option').length > 5`), 8000));
+  await js(`(() => { const p = document.getElementById('pin'); p.value = all('#installed option')[0].value.toLowerCase(); p.dispatchEvent(new Event('input', { bubbles: true })); const b = document.getElementById('button'); b.onfocus(); b.value = 'mute'; b.dispatchEvent(new Event('change', { bubbles: true })); b.value = 'mute'; b.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  check('they and buttons go to the list, once', await js(`document.getElementById('dock_apps').value + '|' + document.getElementById('dock_buttons').value`) === await js(`all('#installed option')[0].value`) + '|mute', await js(`document.getElementById('dock_buttons').value`));
+  await set('desktop_keys', 'ctrl+alt'); await set('dock_right', 'language'); await set('dock_names', 'none');
   await set('font_size', 20); await set('taskbar', false); await set('click_color', '#ff8800');
   await set('key_hints', 'z'); await set('off_in', 'Game.exe, mstsc'); await set('layer_keys', 'h=left\n  x=ctrl+w'); await set('apps', '[chrome.exe]\nfont_size = 16');
   const before = loads();
   await js(`document.getElementById('save').click()`);
   check('Save says so', await until(async () => await status() === 'Saved'), await status());
   const text = readFileSync(config, 'utf8');
-  check('the file has the new settings', ['hotkey = ctrl+alt+j', 'layer = false', 'layer_keys = h=left x=ctrl+w', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL', 'bar_color = #1a1d27', 'hint_corners = 4', 'hint_padding = 6', 'hint_lowercase = true', 'hint_shadow = false', 'outline_width = 3', 'bar_border_color = #3a4670', 'bar_spacing = 12', 'bar_key_caps = false', 'bar_icons = true', 'hint_place = center', 'select_by = letters', 'bar_place = top', 'hint_font = Verdana', 'bar_opacity = 80', 'leader = ctrl+space', "switch_hotkey = ctrl+'", 'key_hints = z', 'key_repeat = .', 'key_center = c', 'key_take_left = H', 'key_snap_left = H', 'off_in = game, mstsc', '[chrome]'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
+  check('the file has the new settings', ['dock = off', 'desktop_keys = ctrl+alt', 'dock_buttons = mute', 'dock_names = none', 'dock_left = windows, clock', 'dock_right = language', 'hotkey = ctrl+alt+j', 'layer = false', 'layer_keys = h=left x=ctrl+w', 'font_size = 20', 'taskbar = false', 'click_color = #ff8800', 'letters = ASDFGHJKL', 'bar_color = #1a1d27', 'hint_corners = 4', 'hint_padding = 6', 'hint_lowercase = true', 'hint_shadow = false', 'outline_width = 3', 'bar_border_color = #3a4670', 'bar_spacing = 12', 'bar_key_caps = false', 'bar_icons = true', 'hint_place = center', 'select_by = letters', 'bar_place = top', 'hint_font = Verdana', 'bar_opacity = 80', 'leader = ctrl+space', "switch_hotkey = ctrl+'", 'key_hints = z', 'key_repeat = .', 'key_center = c', 'key_take_left = H', 'key_snap_left = H', 'off_in = game, mstsc', '[chrome]'].every(l => text.toLowerCase().includes(l.toLowerCase())), text);
   check('app rules stay apart from the general settings', await js(`document.getElementById('apps').value`) === '[chrome]\nfont_size = 16' && await js(`document.getElementById('font_size').value`) === '20', await js(`document.getElementById('apps').value`));
   check('the running app takes them over', await until(() => loads() > before));
 
@@ -186,12 +195,12 @@ try {
   await js(`document.getElementById('discard').click()`);
   check('Discard brings the saved settings back', await js(`document.getElementById('layer_keys').value`) === 'h=left x=ctrl+w' && await js(`document.getElementById('save').disabled`));
   await js(`document.getElementById('find').value = 'taskbar'; document.getElementById('find').dispatchEvent(new Event('input', { bubbles: true }))`);
-  check('settings can be searched', await js(`all('main .row').filter(r => r.offsetParent).length`) === 1);
+  check('settings can be searched', await js(`all('main .row').filter(r => r.offsetParent).map(r => r.querySelector('label').htmlFor).join()`) === 'dock_place,hide_taskbar,taskbar');
   const search = async words => { await set('find', words); return js(`all('main .row').filter(r => r.offsetParent).map(r => r.textContent.trim()).join('; ')`); };
   check('by other words', (await search('startup')).startsWith('Start with Windows') && (await search('transparent')).startsWith('Opacity'), await search('startup'));
-  check('with typing mistakes', (await search('opasity')).startsWith('Opacity') && (await search('tasbkar')).startsWith('Taskbar'), await search('opasity'));
+  check('with typing mistakes', (await search('opasity')).startsWith('Opacity') && (await search('tasbkar')).includes('; Taskbar'), await search('opasity'));
   check('by the keys that are set', (await search('ctrl+alt+j')).startsWith('Show hints') && (await js(`document.getElementById('found').textContent`)).startsWith('1 found'), await search('ctrl+alt+j'));
-  check('typed in another keyboard layout', (await search('ефылифк')).startsWith('Taskbar') && (await search('іскщдд ыз')).startsWith('Scroll speed'), await search('ефылифк'));
+  check('typed in another keyboard layout', (await search('ефылифк')).includes('; Taskbar') && (await search('іскщдд ыз')).startsWith('Scroll speed'), await search('ефылифк'));
   check('nonsense finds nothing', await search('xyzzyx') === '' && await js(`!document.getElementById('nothing').hidden`), await search('xyzzyx'));
   await js(`document.getElementById('find').focus()`); await press('Escape', 'Escape', 27, 0);
   check('Esc leaves the search', await js(`document.getElementById('find').value === '' && !document.body.classList.contains('finding')`));

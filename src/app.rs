@@ -3,7 +3,7 @@
 use crate::arrange::Change;
 use crate::clipboard::{Problem, MSG_PROBLEM};
 use crate::commands::{Command, Group, COMMANDS};
-use crate::config::{Config, Hotkey};
+use crate::config::{Config, DesktopKeys, Hotkey};
 use crate::keyboard::{self, Keyboard};
 use crate::habits::{Habits, Known};
 use crate::letters::Letters;
@@ -22,7 +22,10 @@ use crate::search::Search;
 use crate::select::{Purpose, Select, Target};
 use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session, Slot};
+use crate::dock::{self, Does, Go, Shown};
+use crate::dock_window::{self, Dock, MSG_DOCK_CLICKED, MSG_DOCK_DRAGGED, MSG_DOCK_NAMES, MSG_DOCK_TOUCHED};
 use crate::switcher::{self, Switcher, Wanted};
+use crate::taskbar::{self, Hidden};
 use crate::virtual_desktop::{self, Desktops};
 use crate::icons::{Icons, Of, MSG_ICONS};
 use crate::tabs::{Tabs, MSG_TABS};
@@ -31,6 +34,7 @@ use crate::tray::{self, Choice, Tray};
 use crate::worker::{self, MenuClick, Reply, Request, MSG_SCANNED};
 use crate::record::Recorded;
 use crate::{action, adjust, alt_tab, apps, arrange, desktop, files, google, grid, help, hints, launcher, layer_hook, menus, mouse, record_hook, scroll, settings, tutor, win_tap};
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
@@ -66,6 +70,8 @@ const HOTKEY_SCROLL: i32 = 2;
 const HOTKEY_LEADER: i32 = 3;
 const HOTKEY_SWITCH: i32 = 4;
 const HOTKEY_LAUNCH: i32 = 5;
+/// And the number of a desktop, 1 to 9.
+const HOTKEY_DESKTOP: i32 = 10;
 /// Bits of a key message, see `keyboard::MSG_KEY`.
 const CTRL: isize = 1;
 const SHIFT: isize = 2;
@@ -182,6 +188,8 @@ struct App {
     /// With the rules of the app that is being used.
     config: Config,
     overlay: Overlay,
+    /// If the user wants one.
+    dock: Option<Dock>,
     keyboard: Keyboard,
     tray: Tray,
     requests: Sender<Request>,
@@ -199,6 +207,11 @@ struct App {
     hint_letters: Letters,
     /// How often commands were used.
     usage: Usage,
+    /// The pinned apps have another order than in the file.
+    sorted: bool,
+    taskbar: Option<Hidden>,
+    /// How many desktops have a shortcut.
+    desktop_hotkeys: Cell<usize>,
     /// What was started in the launcher.
     habits: Rc<Habits>,
     /// The settings window is recording a hotkey, so ours are off.
@@ -268,6 +281,9 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     let tray = Tray::new(overlay.hwnd)?;
     let mut app = App {
         hint_letters: files::load_letters(&config_path),
+        sorted: false,
+        taskbar: None,
+        desktop_hotkeys: Cell::new(0),
         scenes: files::load_scenes(&config_path),
         usage: files::load_usage(&config_path),
         habits: Rc::new(files::load_habits(&config_path)),
@@ -275,6 +291,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         base: Config::default(),
         config: Config::default(),
         overlay,
+        dock: None,
         keyboard: Keyboard::default(),
         tray,
         requests,
@@ -363,6 +380,12 @@ impl App {
                 }
                 self.start(Find::Launcher, Command::Launcher);
             }
+            WM_HOTKEY if msg.wParam.0 as i32 > HOTKEY_DESKTOP => {
+                // As for the launcher: no menu of the app when Alt goes up.
+                self.report("key", action::touch_keyboard());
+                self.end();
+                self.open_dock_item(Go::Desktop((msg.wParam.0 as i32 - HOTKEY_DESKTOP - 1) as usize));
+            }
             WM_HOTKEY => self.start(Find::Clickable, Command::Hints),
             WM_TIMER if msg.wParam.0 == AGAIN_TIMER => self.again(),
             WM_TIMER if msg.wParam.0 == SAVE_TIMER => self.save_letters(),
@@ -435,9 +458,33 @@ impl App {
                 None => {}
             },
             MSG_CLICKED => self.clicked(),
+            MSG_DOCK_NAMES => self.look_at_dock(true),
+            MSG_DOCK_TOUCHED => {
+                let start = Instant::now();
+                if self.dock.as_mut().is_some_and(Dock::peek) {
+                    self.log(&format!("dock came in {:.1} ms", start.elapsed().as_secs_f64() * 1000.0));
+                    self.look_at_dock(true);
+                }
+            }
+            WM_TIMER if msg.wParam.0 == dock_window::LEFT_TIMER => self.dock.iter_mut().for_each(|d| d.left(&self.icons)),
+            WM_TIMER if msg.wParam.0 == dock_window::SOON_TIMER => self.look_at_dock(true),
+            WM_TIMER if msg.wParam.0 == dock_window::TICK_TIMER => self.look_at_dock(false),
+            MSG_DOCK_DRAGGED => {
+                let apps = self.dock.as_mut().and_then(|d| d.drag(&self.icons));
+                self.pins_sorted(apps);
+            }
+            MSG_DOCK_CLICKED => {
+                if let Some(go) = self.dock.as_ref().and_then(Dock::take_click) {
+                    self.end();
+                    self.open_dock_item(go);
+                }
+            }
             MSG_TURNED => self.turned(msg.wParam.0 == 1),
             tray::MSG_TRAY => self.tray_event(msg.lParam.0 as u32),
-            tray::MSG_TRAY_LOST => self.tray.add(),
+            tray::MSG_TRAY_LOST => {
+                self.tray.add();
+                self.taskbar.iter().for_each(|t| t.start());
+            }
             MSG_FORGET => {
                 if let Some(letter) = char::from_u32(msg.wParam.0 as u32) {
                     self.scenes.remove(letter);
@@ -457,6 +504,8 @@ impl App {
 
     fn reload(&mut self) {
         self.end();
+        // What the user just saved counts.
+        self.sorted = false;
         let read = files::read(&self.config_path);
         let problems = match &read {
             Ok((config, problems)) => {
@@ -471,6 +520,8 @@ impl App {
         self.config = self.base.clone();
         self.overlay.set_look(&self.config);
         self.watch_active();
+        self.set_up_taskbar();
+        self.set_up_dock();
         self.log("settings loaded");
         // Not knowing the settings is no reason to stop starting with Windows.
         if read.is_ok() {
@@ -482,6 +533,94 @@ impl App {
         self.take_hotkeys();
         if !problems.is_empty() {
             alert(&format!("Please check your settings:\n\n{}", problems.join("\n")));
+        }
+    }
+
+    fn set_up_taskbar(&mut self) {
+        if !self.base.hide_taskbar {
+            self.taskbar = None;
+            taskbar::repair(&self.config_path);
+        } else if self.taskbar.is_none() {
+            match Hidden::new(&self.config_path) {
+                Ok(hidden) => self.taskbar = Some(hidden),
+                Err(e) => self.log(&format!("taskbar: {e}")),
+            }
+        }
+    }
+
+    /// Hides it again if Windows showed it, but not while the user is at its hidden icons.
+    fn look_at_taskbar(&self) {
+        let at_icons = self.running.as_ref().is_some_and(|r| r.session.find() == Find::HiddenIcons);
+        if self.taskbar.is_some() && !at_icons && desktop::hidden_icons().is_none() {
+            self.taskbar.iter().for_each(Hidden::look);
+        }
+    }
+
+    fn set_up_dock(&mut self) {
+        match &mut self.dock {
+            _ if self.base.dock == Shown::Never => self.dock = None,
+            Some(dock) => dock.set_look(&self.base),
+            None => match Dock::new(&self.base) {
+                Ok(dock) => self.dock = Some(dock),
+                Err(e) => self.log(&format!("dock: {e}")),
+            },
+        }
+        self.look_at_dock(true);
+    }
+
+    /// `all` if something surely changed.
+    fn look_at_dock(&mut self, all: bool) {
+        let Some(dock) = &mut self.dock else { return };
+        if all { dock.refresh(&self.icons) } else { dock.tick(&self.icons) }
+        // A window can close while the user walks along it.
+        if let Some(r) = &mut self.running {
+            r.session.dock = dock.choices();
+        }
+    }
+
+    /// Keeps the new order of the pinned apps, if there is one.
+    fn pins_sorted(&mut self, apps: Option<Vec<String>>) {
+        if let Some(r) = &mut self.running {
+            r.session.dock = self.dock.as_ref().map(Dock::choices).unwrap_or_default();
+        }
+        if let Some(apps) = apps {
+            self.config.dock_apps.clone_from(&apps);
+            self.base.dock_apps = apps;
+            // A moment later, as it mostly goes on.
+            self.sorted = true;
+            unsafe { SetTimer(Some(self.overlay.hwnd), SAVE_TIMER, SAVE_MS, None) };
+        }
+    }
+
+    fn open_dock_item(&mut self, go: Go) {
+        match go {
+            Go::Window(window) => {
+                let result = desktop::focus(HWND(window as _));
+                self.log(&format!("dock window {result:?}"));
+            }
+            Go::More => self.start_switcher(),
+            Go::App(pin) => match self.base.dock_apps.get(pin).and_then(|name| apps::find(name)) {
+                Some(app) => {
+                    apps::start(app, crate::model::How::Usual);
+                    self.log("start an app");
+                }
+                None => self.message(desktop::active(), "This app was not found"),
+            },
+            Go::Button(number) => {
+                let Some(does) = self.base.dock_buttons.get(number).map(|b| b.does) else { return };
+                match does {
+                    Does::Sequence(key) => {
+                        if let Some(index) = self.config.sequences.iter().position(|s| s.key == key) {
+                            self.play(index);
+                        }
+                    }
+                    Does::Layout(letter) => self.after_leader(|_| Effect::PutScene(letter)),
+                    Does::Command(command) => self.after_leader(|s| s.command(command)),
+                }
+            }
+            Go::Desktop(number) => self.desktop_done(desktop::active(), virtual_desktop::go(virtual_desktop::To::Number(number))),
+            Go::Language => self.report("language", action::with_win(VK_SPACE)),
+            Go::Date | Go::Clock => self.report("calendar", action::with_win(VK_N)),
         }
     }
 
@@ -557,7 +696,10 @@ impl App {
             (HOTKEY_SWITCH, c.switch_hotkey),
             (HOTKEY_LAUNCH, c.launch_hotkey),
         ];
-        let wanted = wanted.into_iter().filter_map(|(id, key)| Some((id, key?)));
+        // Only for desktops that are there: apps use these keys, too.
+        self.desktop_hotkeys.set(Desktops::read().count().min(9));
+        let desktops = (1..=self.desktop_hotkeys.get() as u8).map(|n| (HOTKEY_DESKTOP + n as i32, c.desktop_keys.hotkey(n)));
+        let wanted = wanted.into_iter().chain(desktops).filter_map(|(id, key)| Some((id, key?)));
         wanted.filter(|&(id, key)| register(id, key).is_err()).map(|(_, key)| key.to_string()).collect()
     }
 
@@ -578,7 +720,14 @@ impl App {
 
     fn active_changed(&mut self) {
         self.places.arrived(desktop::active());
+        self.look_at_taskbar();
+        self.look_at_dock(true);
         let off = self.is_off_here();
+        // A new desktop always gets another active window.
+        let wants = self.base.desktop_keys != DesktopKeys::Never && !off && !self.off && !self.paused;
+        if wants && Desktops::read().count().min(9) != self.desktop_hotkeys.get() {
+            self.register_hotkeys();
+        }
         if off != self.off {
             self.off = off;
             self.log(if off { "off in this app" } else { "on again" });
@@ -604,7 +753,8 @@ impl App {
     }
 
     fn release_hotkeys(&self) {
-        for id in [HOTKEY_HINTS, HOTKEY_SCROLL, HOTKEY_LEADER, HOTKEY_SWITCH, HOTKEY_LAUNCH] {
+        let desktops = HOTKEY_DESKTOP + 1..=HOTKEY_DESKTOP + 9;
+        for id in [HOTKEY_HINTS, HOTKEY_SCROLL, HOTKEY_LEADER, HOTKEY_SWITCH, HOTKEY_LAUNCH].into_iter().chain(desktops) {
             let _ = unsafe { UnregisterHotKey(None, id) };
         }
     }
@@ -649,7 +799,22 @@ impl App {
         }
     }
 
+    /// Does what a command does after the leader key.
+    fn after_leader(&mut self, what: impl FnOnce(&mut Session) -> Effect) {
+        if !self.begin(|window, config| Session::leader(window, config.keys.clone(), vec![])) {
+            return;
+        }
+        self.note_field();
+        if let Some(r) = &mut self.running {
+            let effect = what(&mut r.session);
+            self.apply(effect);
+        }
+    }
+
     fn start_leader(&mut self) {
+        if self.running.is_none() {
+            self.dock.iter_mut().for_each(|d| d.raise(&self.icons));
+        }
         let usage = std::mem::take(&mut self.usage);
         let began = self.begin(|window, config| {
             let own = config.sequences.iter().map(|s| s.key).collect();
@@ -660,6 +825,8 @@ impl App {
         if began {
             self.note_field();
             self.redraw();
+        } else {
+            self.dock.iter_mut().for_each(|d| d.settle(&self.icons));
         }
     }
 
@@ -787,6 +954,7 @@ impl App {
         session.desktops = Desktops::read().count().min(9);
         session.marks = self.existing_marks().into_iter().map(|(letter, _)| letter).collect();
         session.scenes = self.scenes.letters();
+        session.dock = self.dock.as_ref().map(Dock::choices).unwrap_or_default();
         session.screen = desktop::screen_of(target).unwrap_or(window);
         self.running = Some(Running::new(session, target, Instant::now(), vec![]));
         unsafe { SetTimer(Some(self.overlay.hwnd), WATCH_TIMER, WATCH_MS, None) };
@@ -840,6 +1008,9 @@ impl App {
         r.started = Instant::now();
         // Taking it needs as long as a frame, so it is done while the scan is under way.
         let needed = self.config.hint_place == Place::Beside && !matches!(find, Find::Palette | Find::Launcher | Find::Words | Find::ScrollAreas | Find::HiddenIcons | Find::Code | Find::History | Find::OldCode | Find::Area(_) | Find::Place(..));
+        if find == Find::HiddenIcons {
+            self.taskbar.iter().for_each(Hidden::lend);
+        }
         r.panel = match find {
             Find::HiddenIcons => Some(Panel::Icons),
             _ if opens => Some(Panel::History),
@@ -933,6 +1104,9 @@ impl App {
         let with_icons = |r: &Running| matches!(r.session.mode, Mode::Switch(_) | Mode::Search(_) | Mode::Letter { .. });
         if found && self.running.as_ref().is_some_and(with_icons) {
             self.redraw();
+        }
+        if found {
+            self.look_at_dock(true);
         }
     }
 
@@ -1143,13 +1317,20 @@ impl App {
             }
             Effect::OpenPage(index) => {
                 self.end();
-                apps::open_page(index);
+                match launcher::PAGES.get(index) {
+                    Some((_, launcher::OURS)) => self.open("--settings"),
+                    _ => apps::open_page(index),
+                }
                 self.log("open a page of the settings");
             }
             Effect::Power(power) => {
                 self.end();
                 self.log(&format!("{power:?}"));
                 apps::power(power);
+            }
+            Effect::Dock(go) => {
+                self.end();
+                self.open_dock_item(go);
             }
             Effect::OpenTutor => {
                 self.end();
@@ -1178,6 +1359,14 @@ impl App {
                     Change::Size(x, y) => Change::Size(scale(target, x), scale(target, y)),
                 };
                 self.report("window", desktop::adjust(target, change));
+            }
+            Effect::MoveOnDock { go, right } => {
+                let Some((go, apps)) = self.dock.as_mut().and_then(|d| d.shift(go, right, &self.icons)) else { return };
+                if let Some(r) = &mut self.running {
+                    r.session.mode = Mode::Dock(go);
+                }
+                self.pins_sorted(apps);
+                self.redraw();
             }
             Effect::GoToDesktop(to) => {
                 self.end();
@@ -1530,6 +1719,11 @@ impl App {
 
     fn save_letters(&mut self) {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), SAVE_TIMER) };
+        if std::mem::take(&mut self.sorted) {
+            if let Err(e) = files::save_setting(&self.config_path, "dock_apps", &self.base.dock_apps.join(", ")) {
+                self.log(&format!("dock: {e}"));
+            }
+        }
         // While hints show, wait for `end`.
         if self.running.is_none() && self.usage.changed {
             if let Err(e) = files::save_usage(&self.config_path, &mut self.usage) {
@@ -1758,7 +1952,17 @@ impl App {
                 items.push(Item::Outline { rect: e.rect, color: c.outline_color, thick });
             }
         }
-        let shown = c.bar_rows as usize;
+        let launcher = s.find() == Find::Launcher;
+        // What is found is not in the window, so the list needs not be there either.
+        let centered = matches!(s.find(), Find::Launcher | Find::Palette);
+        // Besides the results there are what is typed, and a line of help.
+        const OTHER: usize = 2;
+        let shown = if centered {
+            (c.launch_rows as usize).min(self.overlay.rows_that_fit(target).saturating_sub(OTHER)).max(1)
+        } else {
+            c.bar_rows as usize
+        };
+        let from_below = c.bar_place == BarPlace::Bottom && !centered;
         let first = selected.saturating_sub(shown - 1);
         let mut rows: Vec<_> = matches
             .iter()
@@ -1782,21 +1986,20 @@ impl App {
             })
             .collect();
         let prompt = match (search.query(), matches.len()) {
-            ("", _) if s.find() == Find::Launcher => "/  start an app, or find a window or action".to_string(),
+            ("", _) if launcher => "/  start an app, or find a window or action".to_string(),
             ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
             ("", _) => "/  type a name, Enter to click".to_string(),
             (q, 0) => format!("/{q}   (no match)"),
             (q, n) => format!("/{q}   ({n})"),
         };
         // What is typed stays at the edge that doesn't move, and the list grows away from it.
-        let at = if c.bar_place == BarPlace::Bottom { rows.len() } else { 0 };
+        let at = if from_below { rows.len() } else { 0 };
         rows.insert(at, Row { text: prompt, dim: search.query().is_empty(), ..Default::default() });
         let on_app = matches.get(selected).is_some_and(|&m| matches!(s.run_of(m), Some(Run::App { .. })));
-        if on_app && s.find() == Find::Launcher {
-            let at = if c.bar_place == BarPlace::Bottom { 0 } else { rows.len() };
-            rows.insert(at, Row { text: launcher::HELP.into(), dim: true, ..Default::default() });
+        if on_app && launcher {
+            rows.push(Row { text: launcher::HELP.into(), dim: true, ..Default::default() });
         }
-        items.extend(self.overlay.bar(target, rows));
+        items.extend(if centered { self.overlay.finder(target, rows, shown + OTHER) } else { self.overlay.bar(target, rows) });
         items
     }
 
@@ -1855,6 +2058,8 @@ impl App {
             return self.overlay.hide();
         }
         self.draw_mode();
+        let marked = self.running.as_ref().and_then(|r| if let Mode::Dock(go) = r.session.mode { Some(go) } else { None });
+        self.dock.iter().for_each(|d| d.select(marked));
         if self.running.is_some() {
             self.watch_mouse();
             self.mouse_moved();
@@ -2013,6 +2218,9 @@ impl App {
                 if let Some(row) = s.row.and_then(|r| rows.get_mut(r)) {
                     row.selected = true;
                 }
+                if *group == Group::Main && !s.dock.is_empty() {
+                    rows.push(Row { text: dock::HELP_LEADER.into(), dim: true, ..Default::default() });
+                }
                 if *group == Group::Desktops {
                     let text = "With Shift, a number takes this window along".into();
                     rows.push(Row { text, dim: true, ..Default::default() });
@@ -2079,12 +2287,15 @@ impl App {
                     pick: Some(Under::Key(Key::Letter(letter), false)),
                     ..Default::default()
                 }));
-                self.overlay.list(target, rows).into_iter().collect()
+                self.overlay.columns(target, rows).unwrap_or_default()
             }
             Mode::Ask(power) => {
                 let name = launcher::POWER.iter().find(|p| p.1 == *power).map_or("", |p| p.0);
-                self.overlay.line(target, &format!("{name}?  All apps will close    Enter  yes    Esc")).into_iter().collect()
+                // Where the launcher was, as it asks for that.
+                let text = format!("{name}?  All apps will close    Enter  yes    Esc");
+                self.overlay.sheet(target, vec![vec![Row { text, ..Default::default() }]]).unwrap_or_default()
             }
+            Mode::Dock(_) => self.overlay.line(target, dock::HELP).into_iter().collect(),
             Mode::Switch(switcher) => {
                 const SHOWN: usize = 20;
                 let first = switcher.selected.saturating_sub(SHOWN - 1);
@@ -2098,7 +2309,7 @@ impl App {
                     selected: i == switcher.selected,
                     dim: w.closing,
                 });
-                self.overlay.list(target, rows.chain([help]).collect()).into_iter().collect()
+                self.overlay.columns(target, rows.chain([help]).collect()).unwrap_or_default()
             }
             &Mode::Adjust { resizable } => {
                 let text = if resizable { adjust::HELP } else { adjust::HELP_FIXED };
@@ -2243,11 +2454,13 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;
         self.opening = None;
+        self.look_at_taskbar();
         if std::mem::take(&mut self.watching_mouse) {
             self.report("mouse", desktop::watch_mouse(self.overlay.hwnd, false));
         }
         self.overlay.hide();
         self.keyboard.release();
+        self.dock.iter_mut().for_each(|d| d.settle(&self.icons));
         if self.hint_letters.changed || self.usage.changed || self.habits.changed {
             unsafe { SetTimer(Some(self.overlay.hwnd), SAVE_TIMER, SAVE_MS, None) };
         }

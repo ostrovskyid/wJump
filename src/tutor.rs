@@ -3,6 +3,7 @@
 
 use crate::app::{MSG_FORGET, MSG_NOTIFY, MSG_PAUSE};
 use crate::config::{Config, Hotkey};
+use crate::dock::{Part, Shown};
 use crate::select::By;
 use crate::training::{cards, way_to, Outcome, Pressed, Progress, Round};
 use crate::webview::{self, reply, tell_app, Page};
@@ -374,6 +375,8 @@ fn setup(c: &Config, free: Option<char>) -> String {
     all.extend(other.map(|n| ("other_desktop".into(), (n + 1).to_string())));
     all.extend((desktop::screens().len() > 1).then(|| ("other_screen".into(), "1".into())));
     all.extend((c.launch_win && c.launch_hotkey.is_none()).then(|| ("launch".into(), "Win".into())));
+    let on_dock = c.dock != Shown::Never && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Windows));
+    all.extend(c.leader.filter(|_| on_dock).map(|k| ("dock".into(), help::shown(k))));
     all.extend(c.alt_tab.then(|| ("alt_tab".into(), "Alt+Tab".into())));
     all.push(("names".into(), (c.type_names as u8).to_string()));
     let by = match c.select_by {

@@ -50,6 +50,12 @@ pub fn get(index: usize) -> Option<Arc<App>> {
     list().all.get(index).cloned()
 }
 
+/// An app by its name in the Start menu. Never waits: none is there until the list was read.
+pub fn find(name: &str) -> Option<usize> {
+    let list = list();
+    list.now.iter().copied().find(|&i| list.all[i].name.eq_ignore_ascii_case(name))
+}
+
 /// Reads the list for the first time, so the launcher has it when it opens.
 pub fn prepare() {
     std::thread::spawn(|| {
@@ -132,18 +138,32 @@ unsafe fn taken(text: PWSTR) -> String {
     copy
 }
 
+fn of_window(apps: &[(usize, Arc<App>)], window: HWND) -> Option<&(usize, Arc<App>)> {
+    let ids = desktop::app_ids(window);
+    let by_id = ids.iter().find_map(|id| apps.iter().find(|a| a.1.id.eq_ignore_ascii_case(id)));
+    by_id.or_else(|| {
+        let program = desktop::program(window)?;
+        apps.iter().find(|a| a.1.program.as_ref().is_some_and(|p| p.eq_ignore_ascii_case(&program)))
+    })
+}
+
+/// What the user calls the app of a window: its name in the Start menu, or else that of its program.
+/// Waits if the list is being read for the first time. COM must be initialised.
+pub fn name_of(window: HWND) -> String {
+    let program = || {
+        let name = desktop::app_name(window);
+        let mut letters = name.chars();
+        letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
+    };
+    of_window(&now(), window).map_or_else(program, |a| a.1.name.clone())
+}
+
 /// The app that each of these windows belongs to, once for every app: the first window is the one to go to.
 /// COM must be initialised.
 pub fn of_windows(apps: &[(usize, Arc<App>)], windows: &[HWND]) -> Vec<(usize, HWND)> {
     let mut open: Vec<(usize, HWND)> = vec![];
     for &window in windows {
-        let ids = desktop::app_ids(window);
-        let by_id = ids.iter().find_map(|id| apps.iter().find(|a| a.1.id.eq_ignore_ascii_case(id)));
-        let app = by_id.or_else(|| {
-            let program = desktop::program(window)?;
-            apps.iter().find(|a| a.1.program.as_ref().is_some_and(|p| p.eq_ignore_ascii_case(&program)))
-        });
-        if let Some(app) = app.filter(|a| open.iter().all(|o| o.0 != a.0)) {
+        if let Some(app) = of_window(apps, window).filter(|a| open.iter().all(|o| o.0 != a.0)) {
             open.push((app.0, window));
         }
     }

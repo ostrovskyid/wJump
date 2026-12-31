@@ -2,6 +2,7 @@
 //! The settings window, the config file and import/export all use this one format.
 
 use crate::commands::{Group, Keys};
+use crate::dock::{self, Button, Edge, Names, Part, Shown};
 use crate::layer;
 use crate::model::{BarPlace, Place};
 use crate::select::By;
@@ -31,6 +32,8 @@ pub struct Config {
     /// A tap on the Win key opens the launcher, too.
     pub launch_win: bool,
     pub alt_tab: bool,
+    /// With 1 to 9: goes to that desktop.
+    pub desktop_keys: DesktopKeys,
     pub keys: Keys,
     pub sequences: Vec<Sequence>,
     pub letters: String,
@@ -57,6 +60,8 @@ pub struct Config {
     pub bar_place: BarPlace,
     pub bar_width: i32,
     pub bar_rows: i32,
+    /// The same for the launcher and the palette, in the middle of the screen.
+    pub launch_rows: i32,
     pub bar_font: String,
     pub bar_font_size: i32,
     pub bar_color: u32,
@@ -73,6 +78,19 @@ pub struct Config {
     pub bar_key_caps: bool,
     /// Icons of apps in lists of windows.
     pub bar_icons: bool,
+    /// The bar with open windows at the top of the screen.
+    /// Hides the taskbar of Windows for as long as wJump runs.
+    pub hide_taskbar: bool,
+    pub dock: Shown,
+    pub dock_place: Edge,
+    pub dock_height: i32,
+    pub dock_names: Names,
+    /// Names of pinned apps, as in the Start menu.
+    pub dock_apps: Vec<String>,
+    pub dock_buttons: Vec<Button>,
+    pub dock_left: Vec<Part>,
+    pub dock_middle: Vec<Part>,
+    pub dock_right: Vec<Part>,
     pub taskbar: bool,
     pub other_windows: bool,
     pub menus_in_search: bool,
@@ -100,7 +118,8 @@ pub struct AppRules {
 
 /// These work outside of any app.
 const NOT_PER_APP: &[&str] = &[
-    "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "launch_hotkey", "launch_win", "alt_tab", "start_with_windows", "off_in", "layer", "layer_keys",
+    "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "launch_hotkey", "launch_win", "alt_tab", "desktop_keys", "start_with_windows", "off_in", "layer", "layer_keys",
+    "hide_taskbar", "dock", "dock_place", "dock_height", "dock_names", "dock_apps", "dock_buttons", "dock_left", "dock_middle", "dock_right",
 ];
 
 /// "Chrome.exe" -> "chrome"
@@ -130,6 +149,7 @@ impl Default for Config {
             launch_hotkey: Some(Hotkey { vk: VK_SPACE, ..key(true) }),
             launch_win: false,
             alt_tab: false,
+            desktop_keys: DesktopKeys::Never,
             keys: Keys::default(),
             sequences: vec![],
             letters: "SADFJKLEWCMPGH".into(),
@@ -155,6 +175,7 @@ impl Default for Config {
             bar_place: BarPlace::Bottom,
             bar_width: 460,
             bar_rows: 8,
+            launch_rows: 15,
             bar_font: "Segoe UI".into(),
             bar_font_size: 14,
             bar_color: 0x1E2230,
@@ -168,6 +189,16 @@ impl Default for Config {
             bar_shadow: false,
             bar_key_caps: false,
             bar_icons: true,
+            hide_taskbar: false,
+            dock: Shown::Never,
+            dock_place: Edge::Top,
+            dock_height: 24,
+            dock_names: Names::App,
+            dock_apps: vec![],
+            dock_buttons: vec![],
+            dock_left: vec![Part::Apps, Part::Windows],
+            dock_middle: vec![Part::Desktops],
+            dock_right: vec![Part::Buttons, Part::Language, Part::Clock],
             taskbar: true,
             other_windows: false,
             menus_in_search: true,
@@ -203,8 +234,42 @@ const PLACES: &[(&str, Place)] = &[
     ("beside", Place::Beside),
 ];
 const SELECT_BY: &[(&str, By)] = &[("line", By::Line), ("letters", By::Letters), ("word", By::Word)];
+const DOCK: &[(&str, Shown)] = &[("off", Shown::Never), ("on", Shown::Always), ("auto", Shown::Auto), ("leader", Shown::Leader)];
+const DOCK_PLACES: &[(&str, Edge)] = &[("top", Edge::Top), ("bottom", Edge::Bottom)];
+const DOCK_NAMES: &[(&str, Names)] = &[("app", Names::App), ("title", Names::Title), ("none", Names::Nothing)];
 const BAR_PLACES: &[(&str, BarPlace)] =
     &[("top", BarPlace::Top), ("center", BarPlace::Center), ("bottom", BarPlace::Bottom)];
+
+/// What is held for the shortcuts to desktops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopKeys {
+    Never,
+    Alt,
+    CtrlAlt,
+}
+
+const DESKTOP_KEYS: &[(&str, DesktopKeys)] = &[("none", DesktopKeys::Never), ("alt", DesktopKeys::Alt), ("ctrl+alt", DesktopKeys::CtrlAlt)];
+
+impl DesktopKeys {
+    /// `number` is 1 to 9.
+    pub fn hotkey(self, number: u8) -> Option<Hotkey> {
+        let ctrl = self == DesktopKeys::CtrlAlt;
+        (self != DesktopKeys::Never).then_some(Hotkey { ctrl, alt: true, shift: false, win: false, vk: 0x30 + number as u16 })
+    }
+}
+
+/// The text of a file with another value for one setting, and all else as it was. Not for settings of single apps.
+pub fn with_setting(text: &str, name: &str, value: &str) -> String {
+    let line = format!("{name} = {value}");
+    let mut lines: Vec<&str> = text.lines().collect();
+    let general = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+    // Of several the last one counts.
+    match lines[..general].iter().rposition(|l| l.split_once('=').is_some_and(|(n, _)| n.trim_start_matches('\u{feff}').trim() == name)) {
+        Some(at) => lines[at] = &line,
+        None => lines.insert(general, &line),
+    }
+    lines.join("\n") + "\n"
+}
 
 impl Hotkey {
     /// A combination that can start something, so not one that is needed for typing.
@@ -398,6 +463,18 @@ impl Config {
             problems.push(format!("layer: CapsLock is already part of the hotkey {k}"));
             c.layer = false;
         }
+        // An item that is there twice could not be chosen with keys.
+        let mut there = vec![];
+        for (side, parts) in [("left", &mut c.dock_left), ("middle", &mut c.dock_middle), ("right", &mut c.dock_right)] {
+            parts.retain(|part| {
+                let again = there.contains(part);
+                if again {
+                    problems.push(format!("dock_{side}: {} is on another side, too", dock::part_names(&[*part])));
+                }
+                there.push(*part);
+                !again
+            });
+        }
         let own: Vec<_> = c.sequences.iter().map(|s| s.key).collect();
         for (info, old, new) in c.keys.make_room(&named, &own) {
             problems.push(format!("\"{}\" has the key {new} now, because {old} was already in use", info.label));
@@ -510,6 +587,7 @@ impl Config {
             "outline_corners" => self.outline_corners = parse_number(v, 0, 12)?,
             "bar_place" => self.bar_place = parse_choice(v, BAR_PLACES)?,
             "bar_width" => self.bar_width = parse_number(v, 250, 1200)?,
+            "launch_rows" => self.launch_rows = parse_number(v, 3, 30)?,
             "bar_rows" => self.bar_rows = parse_number(v, 1, 20)?,
             "bar_font" => self.bar_font = parse_font(v)?,
             "bar_font_size" => self.bar_font_size = parse_number(v, 10, 32)?,
@@ -524,6 +602,16 @@ impl Config {
             "bar_shadow" => self.bar_shadow = parse_bool(v)?,
             "bar_key_caps" => self.bar_key_caps = parse_bool(v)?,
             "bar_icons" => self.bar_icons = parse_bool(v)?,
+            "hide_taskbar" => self.hide_taskbar = parse_bool(v)?,
+            "dock" => self.dock = parse_choice(v, DOCK)?,
+            "dock_place" => self.dock_place = parse_choice(v, DOCK_PLACES)?,
+            "dock_height" => self.dock_height = parse_number(v, 20, 40)?,
+            "dock_names" => self.dock_names = parse_choice(v, DOCK_NAMES)?,
+            "dock_apps" => self.dock_apps = dock::parse_apps(v),
+            "dock_buttons" => self.dock_buttons = dock::parse_buttons(v)?,
+            "dock_left" => self.dock_left = dock::parse_parts(v)?,
+            "dock_middle" => self.dock_middle = dock::parse_parts(v)?,
+            "dock_right" => self.dock_right = dock::parse_parts(v)?,
             "taskbar" => self.taskbar = parse_bool(v)?,
             "other_windows" => self.other_windows = parse_bool(v)?,
             "menus_in_search" => self.menus_in_search = parse_bool(v)?,
@@ -533,6 +621,7 @@ impl Config {
             "select_by" => self.select_by = parse_choice(v, SELECT_BY)?,
             "scroll_step" => self.scroll_step = parse_number(v, 1, 20)?,
             "launch_win" => self.launch_win = parse_bool(v)?,
+            "desktop_keys" => self.desktop_keys = parse_choice(v, DESKTOP_KEYS)?,
             "alt_tab" => self.alt_tab = parse_bool(v)?,
             "layer" => self.layer = parse_bool(v)?,
             "layer_keys" => self.layer_keys = layer::Map::parse(v)?,
@@ -551,7 +640,7 @@ impl std::fmt::Display for Config {
         writeln!(f, "hotkey = {}\nscroll_hotkey = {scroll}\nleader = {leader}\nleader_first = {}", self.hotkey, self.leader_first)?;
         let switch = self.switch_hotkey.map_or("none".into(), |k| k.to_string());
         let launch = self.launch_hotkey.map_or("none".into(), |k| k.to_string());
-        writeln!(f, "switch_hotkey = {switch}\nlaunch_hotkey = {launch}\nlaunch_win = {}\nalt_tab = {}\n", self.launch_win, self.alt_tab)?;
+        writeln!(f, "switch_hotkey = {switch}\nlaunch_hotkey = {launch}\nlaunch_win = {}\nalt_tab = {}\ndesktop_keys = {}\n", self.launch_win, self.alt_tab, choice_name(self.desktop_keys, DESKTOP_KEYS))?;
         for (info, key) in self.keys.iter() {
             writeln!(f, "{} = {key}", info.setting)?;
         }
@@ -569,7 +658,7 @@ impl std::fmt::Display for Config {
         writeln!(f, "outline_color = #{:06X}", self.outline_color)?;
         writeln!(f, "outline_width = {}\noutline_corners = {}\n", self.outline_width, self.outline_corners)?;
         writeln!(f, "bar_place = {}", choice_name(self.bar_place, BAR_PLACES))?;
-        writeln!(f, "bar_width = {}\nbar_rows = {}", self.bar_width, self.bar_rows)?;
+        writeln!(f, "bar_width = {}\nbar_rows = {}\nlaunch_rows = {}", self.bar_width, self.bar_rows, self.launch_rows)?;
         writeln!(f, "bar_font = {}\nbar_font_size = {}", self.bar_font, self.bar_font_size)?;
         writeln!(f, "bar_color = #{:06X}\nbar_text_color = #{:06X}", self.bar_color, self.bar_text_color)?;
         writeln!(f, "bar_selected_color = #{:06X}", self.bar_selected_color)?;
@@ -577,7 +666,16 @@ impl std::fmt::Display for Config {
         writeln!(f, "bar_border = {}\nbar_border_color = #{:06X}", self.bar_border, self.bar_border_color)?;
         writeln!(f, "bar_spacing = {}\nbar_shadow = {}", self.bar_spacing, self.bar_shadow)?;
         writeln!(f, "bar_key_caps = {}\nbar_icons = {}\n", self.bar_key_caps, self.bar_icons)?;
-        writeln!(f, "taskbar = {}\nother_windows = {}", self.taskbar, self.other_windows)?;
+        writeln!(f, "hide_taskbar = {}", self.hide_taskbar)?;
+        writeln!(f, "dock = {}\ndock_height = {}", choice_name(self.dock, DOCK), self.dock_height)?;
+        writeln!(f, "dock_place = {}", choice_name(self.dock_place, DOCK_PLACES))?;
+        writeln!(f, "dock_names = {}", choice_name(self.dock_names, DOCK_NAMES))?;
+        let buttons: Vec<_> = self.dock_buttons.iter().map(Button::to_string).collect();
+        writeln!(f, "dock_apps = {}\ndock_buttons = {}", self.dock_apps.join(", "), buttons.join(", "))?;
+        for (side, parts) in [("left", &self.dock_left), ("middle", &self.dock_middle), ("right", &self.dock_right)] {
+            writeln!(f, "dock_{side} = {}", dock::part_names(parts))?;
+        }
+        writeln!(f, "\ntaskbar = {}\nother_windows = {}", self.taskbar, self.other_windows)?;
         writeln!(f, "menus_in_search = {}\nocr_when_empty = {}", self.menus_in_search, self.ocr_when_empty)?;
         writeln!(f, "type_names = {}", self.type_names)?;
         writeln!(f, "menu_hints = {}", self.menu_hints)?;
@@ -616,12 +714,45 @@ mod tests {
     }
 
     #[test]
+    fn the_dock_survives_a_round_trip() {
+        let text = "dock = on\ndock_place = bottom\ndock_height = 30\ndock_names = title\ndock_apps = Edge, My mail\ndock_buttons = mute: Quiet, sequence x\ndock_left = desktops, windows\ndock_middle =\ndock_right = date, clock";
+        let (c, problems) = Config::parse(text);
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!((c.dock, c.dock_place, c.dock_height, c.dock_names), (Shown::Always, Edge::Bottom, 30, Names::Title));
+        assert_eq!((c.dock_left.as_slice(), c.dock_middle.len()), (&[Part::Desktops, Part::Windows][..], 0));
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        let (c, problems) = Config::parse("dock = leader\ndock_left = clock");
+        assert_eq!((c.dock, c.dock_right.as_slice()), (Shown::Leader, &[Part::Buttons, Part::Language][..]));
+        assert_eq!(problems, ["dock_right: clock is on another side, too"]);
+        assert_eq!(Config::parse("dock = auto").0.dock, Shown::Auto);
+        assert_eq!(Config::parse("[chrome]\ndock = on").1.len(), 1);
+    }
+
+    #[test]
+    fn one_setting_can_be_changed_in_the_file() {
+        let text = "# mine\r\ndock = on\r\ndock_apps = A, B\r\n[chrome]\r\nfont_size = 20\r\n";
+        assert_eq!(with_setting(text, "dock_apps", "B, A"), "# mine\ndock = on\ndock_apps = B, A\n[chrome]\nfont_size = 20\n");
+        assert_eq!(with_setting("dock = on\n[chrome]\ndock_apps = x", "dock_apps", "A"), "dock = on\ndock_apps = A\n[chrome]\ndock_apps = x\n");
+        assert_eq!(with_setting("", "dock_apps", "A"), "dock_apps = A\n");
+    }
+
+    #[test]
+    fn desktops_have_shortcuts_if_wanted() {
+        assert_eq!(Config::default().desktop_keys.hotkey(1), None);
+        let (c, _) = Config::parse("desktop_keys = alt");
+        assert_eq!(c.desktop_keys.hotkey(5).unwrap().to_string(), "alt+5");
+        let (again, _) = Config::parse(&Config::parse("desktop_keys = ctrl+alt").0.to_string());
+        assert_eq!(again.desktop_keys.hotkey(2).unwrap().to_string(), "ctrl+alt+2");
+    }
+
+    #[test]
     fn the_look_survives_a_round_trip() {
-        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nbar_corners = 9\nhint_padding = 5\nhint_border = 0\nhint_shadow = on\nhint_lowercase = yes\noutline_width = 2\noutline_corners = 4\nbar_border = 2\nbar_border_color = #123456\nbar_spacing = 20\nbar_shadow = on\nbar_key_caps = on\nbar_icons = off";
+        let text = "hint_font = Segoe UI Black\nhint_bold = no\nhint_corners = 6\nhint_opacity = 80\nhint_place = Bottom-Right\nbar_place = top\nbar_width = 700\nbar_rows = 12\nlaunch_rows = 20\nbar_corners = 9\nhint_padding = 5\nhint_border = 0\nhint_shadow = on\nhint_lowercase = yes\noutline_width = 2\noutline_corners = 4\nbar_border = 2\nbar_border_color = #123456\nbar_spacing = 20\nbar_shadow = on\nbar_key_caps = on\nbar_icons = off";
         let (c, problems) = Config::parse(text);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!((c.hint_font.as_str(), c.hint_bold, c.hint_corners), ("Segoe UI Black", false, 6));
         assert_eq!((c.hint_place, c.bar_place), (Place::BottomRight, BarPlace::Top));
+        assert_eq!((c.bar_rows, c.launch_rows), (12, 20));
         assert_eq!((c.hint_padding, c.hint_border, c.hint_shadow, c.hint_lowercase), (5, 0, true, true));
         assert_eq!((c.outline_width, c.outline_corners, c.bar_border, c.bar_border_color), (2, 4, 2, 0x123456));
         assert_eq!((c.bar_spacing, c.bar_shadow, c.bar_key_caps, c.bar_icons), (20, true, true, false));

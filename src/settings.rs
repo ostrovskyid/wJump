@@ -3,7 +3,7 @@
 
 use crate::app::{MSG_PAUSE, MSG_RELOAD};
 use crate::config::Config;
-use crate::files;
+use crate::{apps, files};
 use crate::webview::{self, reply, tell_app, Page};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ const READ_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// From another process of ours: steps of a sequence were recorded.
 const MSG_RECORDED: u32 = WM_APP + 2;
+/// The list of apps was read.
+const MSG_APPS: u32 = WM_APP + 3;
 
 static PAGE: Page = Page {
     class: w!("wJumpSettings"),
@@ -84,6 +86,11 @@ fn event(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
             }
             true
         }
+        MSG_APPS => {
+            let names: Vec<_> = apps::now().iter().map(|(_, a)| a.name.clone()).filter(|n| !n.contains(',')).collect();
+            reply("apps", &names.join("\n"));
+            true
+        }
         WM_CLOSE if STATE.with_borrow(|s| s.unsaved) => {
             let text = w!("Close without saving your changes?");
             let style = MB_OKCANCEL | MB_ICONQUESTION;
@@ -124,6 +131,16 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
             STATE.with_borrow_mut(|s| s.ready = true);
             show_recorded();
         }
+        "apps" => {
+            // Takes most of a second, and the window must not hang.
+            let hwnd = hwnd.0 as isize;
+            std::thread::spawn(move || {
+                let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                apps::now();
+                let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), MSG_APPS, WPARAM(0), LPARAM(0)) };
+            });
+        }
+        "layouts" => reply("layouts", &files::load_scenes(&path).letters().iter().collect::<String>()),
         "dirty" => STATE.with_borrow_mut(|s| s.unsaved = body == "1"),
         "pause" => {
             let on = body == "1";
