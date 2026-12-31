@@ -131,6 +131,10 @@ pub enum Run {
     Sum,
     /// Opens one of the user's links with what is typed after its word.
     Link(usize),
+    /// Something that was copied before, by its id.
+    Copied(u32),
+    /// One of the user's snippets.
+    Snippet(usize),
     /// A file or folder, by its number in the last answer.
     File(usize),
     /// A line that the extension printed that is running.
@@ -162,6 +166,15 @@ pub enum FileHow {
     CopyPath,
     /// Its folder, or the folder itself.
     Terminal,
+}
+
+/// What happens to something that was copied before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PutHow {
+    Paste,
+    /// Only on the clipboard.
+    Copy,
+    Forget,
 }
 
 /// How an app is started.
@@ -228,6 +241,8 @@ pub enum Find {
     Launcher,
     /// What an extension prints, line by line.
     Extension,
+    /// What was copied before, and the snippets.
+    Copied,
     /// The entries of closed classic menus, to repeat one.
     Menus,
     /// The items of a menu that a click just opened.

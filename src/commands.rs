@@ -14,6 +14,8 @@ pub enum Command {
     Several,
     Copy,
     CopyLink,
+    /// The list of what was copied before, and the snippets.
+    Clipboard,
     Notifications,
     CopyCode,
     History,
@@ -89,6 +91,7 @@ pub enum Command {
     CloseDesktop,
     /// Only in the palette, without a key.
     Tutor,
+    ForgetCopied,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +133,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::Several, Group::Main, "key_several", 'r', "Click several, one after another"),
     info(Command::Copy, Group::Main, "key_copy", 'y', "Copy the text of an item"),
     info(Command::CopyLink, Group::Main, "key_link", 'l', "Copy the address of a link"),
+    info(Command::Clipboard, Group::Main, "key_clipboard", 'V', "Paste something copied before"),
     info(Command::Notifications, Group::Main, "key_notifications", 'n', "Click in a notification"),
     info(Command::CopyCode, Group::Main, "key_code", 'C', "Copy the login code in a notification"),
     info(Command::History, Group::Main, "key_history", 'H', "Click in the list of last notifications"),

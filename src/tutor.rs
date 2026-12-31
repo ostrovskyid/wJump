@@ -390,6 +390,7 @@ fn setup(c: &Config, free: Option<char>) -> String {
     let on_dock = c.dock != Shown::Never && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Windows));
     all.extend(c.leader.filter(|_| on_dock).map(|k| ("dock".into(), help::shown(k))));
     let has_status = c.dock != Shown::Never && [&c.dock_left, &c.dock_middle, &c.dock_right].iter().any(|p| p.contains(&Part::Status));
+    all.extend(c.clipboard_history.then(|| ("clipboard".into(), "1".into())));
     all.extend(has_status.then(|| ("status".into(), "1".into())));
     all.extend(c.alt_tab.then(|| ("alt_tab".into(), "Alt+Tab".into())));
     all.push(("names".into(), (c.type_names as u8).to_string()));

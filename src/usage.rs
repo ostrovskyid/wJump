@@ -38,6 +38,7 @@ const TIPS: &[(&str, &str)] = &[
     ("key_several", "Tick many boxes in one go"),
     ("key_link", "Share a link without opening it"),
     ("key_copy", "The name of a file or button as text"),
+    ("key_clipboard", "What you copied an hour ago is still there"),
     ("key_area", "Text from pictures and videos"),
     ("key_replace", "Type over a sentence without selecting it first"),
     ("key_google", "Look up words where you read them"),

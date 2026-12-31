@@ -62,7 +62,7 @@ try {
   const tips = () => js(`[...document.querySelectorAll('[data-tip]')].map(b => b.dataset.tip).join()`);
   check('tips wait until it is known what is used', (await text('tiplist')).includes('after 10 more') && await tips() === '', await text('tiplist'));
   // All but one are used, so the day does not matter.
-  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'waiting', 'now', 'taskbar', 'controls', 'load', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
+  const used = ['record', 'click_back', 'part', 'report', 'switch', 'select', 'back', 'repeat', 'input', 'search', 'palette', 'launch', 'grid', 'code', 'give', 'waiting', 'now', 'taskbar', 'controls', 'load', 'clipboard', 'cursor', 'several', 'link', 'copy', 'area', 'replace', 'google', 'middle', 'desktops', 'sound', 'notifications', 'history', 'icons', 'jump', 'hover', 'layout', 'mouse'];
   writeFileSync(join(dir, 'config.usage'), used.map(n => `key_${n} 1\n`).join('') + 'hotkey key_hints 1\n');
   await js(`home()`);
   check('tips are about commands that are not used', await until(async () => await tips() === 'scroll_hotkey,Windows,key_drag'), await tips());

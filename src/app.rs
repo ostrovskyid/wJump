@@ -1,13 +1,15 @@
 //! The resident process: hotkey -> scan in the background -> a mode -> an action.
 
 use crate::arrange::Change;
-use crate::clipboard::{Problem, MSG_PROBLEM};
+use crate::clipboard::{self, Problem, MSG_PROBLEM};
+use crate::copied::Limits;
+use crate::copied_host;
 use crate::commands::{Command, Group, COMMANDS};
 use crate::config::{Config, DesktopKeys, Hotkey};
 use crate::keyboard::{self, Keyboard};
 use crate::habits::{Habits, Known};
 use crate::letters::Letters;
-use crate::model::{Action, BarPlace, Element, FileHow, Find, Found, ListPlace, Place, Rect, Run, BUTTON};
+use crate::model::{Action, BarPlace, Element, FileHow, MenuItem, PutHow, Find, Found, ListPlace, Place, Rect, Run, BUTTON};
 use crate::picture::Picture;
 use crate::now::Now;
 use crate::now_host::{self, Watch};
@@ -244,6 +246,8 @@ struct App {
     controls: Option<Host>,
     /// While the launcher is open and files are wanted.
     finder: Option<Finder>,
+    /// While what is copied is kept.
+    copied: Option<copied_host::Host>,
     /// While that list is showing.
     load: Option<load_host::Host>,
     /// The settings window is recording a hotkey, so ours are off.
@@ -325,6 +329,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         controls: None,
         load: None,
         finder: None,
+        copied: None,
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -376,6 +381,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         }
     }
     app.end();
+    app.copied = None;
     app.save_letters();
     Ok(())
 }
@@ -396,7 +402,7 @@ fn habit_name(run: Run) -> Option<String> {
         Run::Page(index) => launcher::PAGES.get(index).map(|p| format!("page:{}", p.1)),
         Run::Command(command) => COMMANDS.iter().find(|i| i.command == command).map(|i| format!("do:{}", i.setting)),
         Run::Extension(index) => extension_host::get(index).map(|e| format!("extension:{}", e.id)),
-        Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Sequence(_) | Run::Power(_) | Run::Line(_) | Run::Timer | Run::Sum | Run::Link(_) | Run::File(_) => None,
+        Run::Menu(_) | Run::Window(_) | Run::Tab { .. } | Run::Sequence(_) | Run::Power(_) | Run::Line(_) | Run::Timer | Run::Sum | Run::Link(_) | Run::File(_) | Run::Copied(_) | Run::Snippet(_) => None,
     }
 }
 
@@ -452,6 +458,7 @@ impl App {
                 }
             }
             MSG_ACTIVE => self.active_changed(),
+            taskbar::MSG_BAR => self.look_at_taskbar(),
             MSG_PUT_BACK => {
                 let (missing, count) = (msg.wParam.0, msg.lParam.0);
                 self.log(&format!("layout of {count} windows, {missing} missing"));
@@ -463,6 +470,7 @@ impl App {
             MSG_TABS => self.tabs_found(),
             MSG_LOAD => self.load_found(),
             MSG_FILES => self.files_found(),
+            WM_CLIPBOARDUPDATE => self.copied.iter().for_each(copied_host::Host::look),
             MSG_CONTROLS => self.controls_found(),
             MSG_ICONS => self.icons_found(),
             MSG_EXTENSION => self.extension_told(),
@@ -583,6 +591,7 @@ impl App {
         self.set_up_taskbar();
         self.set_up_dock();
         self.load_extensions();
+        self.set_up_copied(read.is_ok());
         self.log("settings loaded");
         // Not knowing the settings is no reason to stop starting with Windows.
         if read.is_ok() {
@@ -594,6 +603,41 @@ impl App {
         self.take_hotkeys();
         if !problems.is_empty() {
             alert(&format!("Please check your settings:\n\n{}", problems.join("\n")));
+        }
+    }
+
+    fn set_up_copied(&mut self, sure: bool) {
+        let c = &self.base;
+        let limits = Limits { most: c.clipboard_most as usize, days: c.clipboard_days as u64 };
+        if !c.clipboard_history {
+            // Turned off, nothing stays. Not if the settings could only not be read.
+            if let Some(host) = self.copied.take_if(|_| sure) {
+                host.end_and_forget(&self.config_path);
+            }
+            self.copied = None;
+        } else if self.copied.as_ref().is_none_or(|h| h.limits != limits || h.not_in != c.clipboard_not_in) {
+            self.copied = None; // it writes its file before the next one reads that
+            match copied_host::Host::new(self.overlay.hwnd, &self.config_path, limits, self.base.clipboard_not_in.clone()) {
+                Ok(host) => self.copied = Some(host),
+                Err(e) => self.log(&format!("clipboard history: {e}")),
+            }
+        }
+    }
+
+    /// The list of what was copied before, and the snippets.
+    fn open_copied(&mut self, query: &str) {
+        let entries = self.copied.as_ref().map(copied_host::Host::entries);
+        if entries.is_none() && self.config.snippets.is_empty() {
+            return self.message(desktop::active(), "The clipboard history is off. You can turn it on in the settings, under Behavior");
+        }
+        let copied: Vec<_> = entries.into_iter().flatten().map(|e| MenuItem { path: e.title(), run: Run::Copied(e.id) }).collect();
+        let layouts = self.layouts.get();
+        let begun = self.begin(|window, c| {
+            let snippets = c.snippets.iter().enumerate().map(|(i, s)| MenuItem { path: s.name.clone(), run: Run::Snippet(i) });
+            Session::copied(window, copied.iter().cloned().chain(snippets).collect(), query, layouts.clone())
+        });
+        if begun {
+            self.redraw();
         }
     }
 
@@ -624,7 +668,16 @@ impl App {
         self.lent.set(None);
         // Also while they are still being read.
         let at_icons = self.running.as_ref().is_some_and(|r| matches!(r.panel, Some(Panel::Icons)));
-        if self.taskbar.is_some() && !at_icons && desktop::hidden_icons().is_none() {
+        // That list can stay open when nobody needs it any more, so being open is not enough to wait for it.
+        let over = |list| {
+            let focus = taskbar::has_focus(list);
+            if !taskbar::is_unseen() {
+                return !focus;
+            }
+            // The menu of an icon belongs to a window that is none of an app.
+            self.running.is_none() && self.opening.is_none() && (focus || desktop::is_app_window(desktop::active()))
+        };
+        if self.taskbar.is_some() && !at_icons && desktop::hidden_icons().is_none_or(over) {
             self.taskbar.iter().for_each(Hidden::look);
         }
     }
@@ -777,6 +830,11 @@ impl App {
         }
     }
 
+    /// For ours the taskbar isn't needed.
+    fn is_own_icon(&self, number: usize) -> bool {
+        self.base.dock_tray.get(number).is_some_and(|name| name.trim().eq_ignore_ascii_case("wJump"))
+    }
+
     fn open_dock_item(&mut self, go: Go) {
         match go {
             Go::Window(window) => {
@@ -786,6 +844,7 @@ impl App {
             Go::More => self.start_switcher(),
             Go::Load => self.after_leader(|s| s.command(Command::Load)),
             Go::AllIcons => self.after_leader(|s| s.command(Command::HiddenIcons)),
+            Go::Tray(number) if self.is_own_icon(number) => self.tray_event(WM_LBUTTONUP),
             Go::Tray(number) => {
                 if let Some(name) = self.base.dock_tray.get(number).cloned() {
                     self.after_leader(|s| s.click_icon(name, Action::Click));
@@ -832,7 +891,7 @@ impl App {
             Some(Now::Timer) => self.set_timer(target, ""),
             Some(Now::Off) => self.message(target, "wJump is off in this app, as the settings say"),
             Some(Now::Code) => {
-                let result = now_host::copy_code(self.overlay.hwnd);
+                let result = now_host::copy_code();
                 self.message(target, if result.is_ok() { "Copied" } else { "The clipboard is in use" });
             }
             Some(Now::CapsLock) => self.report("capslock", action::toggle_capslock()),
@@ -1355,6 +1414,7 @@ impl App {
             ocr_when_empty: self.config.ocr_when_empty,
             sequences: self.config.sequences.iter().map(|s| s.name.clone()).collect(),
             links: self.config.links.iter().map(|l| l.name.clone()).collect(),
+            snippets: self.config.snippets.iter().map(|s| s.name.clone()).collect(),
         });
     }
 
@@ -1759,6 +1819,7 @@ impl App {
                 };
                 self.report("window", desktop::adjust(target, change));
             }
+            Effect::DockMenu(Go::Tray(number)) if self.is_own_icon(number) => self.tray_event(WM_RBUTTONUP),
             Effect::DockMenu(Go::Tray(number)) => {
                 let name = self.base.dock_tray.get(number).cloned();
                 if let Some((r, name)) = self.running.as_mut().zip(name) {
@@ -1860,6 +1921,41 @@ impl App {
                 self.places.back(target);
                 self.log("back");
             }
+            Effect::OpenCopied => {
+                self.end();
+                self.open_copied("");
+            }
+            Effect::ForgetCopied => {
+                self.end();
+                match self.copied.take() {
+                    Some(host) => host.end_and_forget(&self.config_path),
+                    None => copied_host::forget(&self.config_path),
+                }
+                self.set_up_copied(false);
+                self.message(target, "Everything that was copied is forgotten");
+            }
+            Effect::Put(Run::Copied(id), PutHow::Forget) => {
+                let query = match self.running.as_ref().map(|r| &r.session.mode) {
+                    Some(Mode::Search(search)) => search.query().to_string(),
+                    _ => String::new(),
+                };
+                self.end();
+                self.copied.iter().for_each(|c| c.remove(id));
+                self.open_copied(&query);
+            }
+            Effect::Put(run, how) => {
+                let text = if let Run::Snippet(i) = run { self.config.snippets.get(i).map(|s| s.text.clone()) } else { None };
+                self.end();
+                let window = (how == PutHow::Paste).then_some(target);
+                match run {
+                    Run::Copied(id) => self.copied.iter().for_each(|c| c.put(id, window)),
+                    _ => text.into_iter().for_each(|t| copied_host::put_text(t, window)),
+                }
+                if how == PutHow::Copy {
+                    self.message(target, "Copied");
+                }
+                self.log("put on the clipboard");
+            }
             Effect::OpenLoad => {
                 if let Some(r) = &mut self.running {
                     r.session.mode = Mode::Load(Default::default());
@@ -1946,9 +2042,11 @@ impl App {
                 self.message(target, if saved.is_ok() { "Noted, without any names. The list is next to the settings file" } else { "The report could not be saved" });
             }
             Effect::Copy(text) => {
-                let old = self.running.as_ref().is_some_and(|r| r.session.find() == Find::OldCode);
+                let find = self.running.as_ref().map(|r| r.session.find());
+                let old = find == Some(Find::OldCode);
+                let is_code = old || find == Some(Find::Code);
                 self.end_with_panel();
-                let result = action::copy(self.overlay.hwnd, &text);
+                let result = if is_code { clipboard::copy_private(&text) } else { action::copy(self.overlay.hwnd, &text) };
                 self.log(&format!("copy {result:?}"));
                 self.message(target, if result.is_ok() { if old { "Copied from the last notifications" } else { "Copied" } } else { "The clipboard is in use, try again" });
             }
@@ -2453,7 +2551,7 @@ impl App {
         }
         let launcher = s.find() == Find::Launcher;
         // What is found is not in the window, so the list needs not be there either.
-        let centered = matches!(s.find(), Find::Launcher | Find::Palette | Find::Extension);
+        let centered = matches!(s.find(), Find::Launcher | Find::Palette | Find::Extension | Find::Copied);
         // Besides the results there are what is typed, and two lines of help.
         const OTHER: usize = 3;
         let shown = if centered {
@@ -2473,12 +2571,15 @@ impl App {
                     None => Icon::None,
                     Some(Run::Window(id) | Run::Tab { window: id, .. }) => self.icon(Of::window(id), target),
                     Some(Run::Menu(_)) => self.icon(Of::window(target.0 as isize), target),
-                    Some(Run::Line(_) | Run::Sum | Run::File(_)) => Icon::None,
-                    Some(Run::Command(_) | Run::Sequence(_) | Run::Extension(_) | Run::Timer | Run::Link(_)) => self.icon(Of::Ours, target),
+                    Some(Run::Line(_) | Run::Sum | Run::File(_) | Run::Copied(_)) => Icon::None,
+                    Some(Run::Command(_) | Run::Sequence(_) | Run::Extension(_) | Run::Timer | Run::Link(_) | Run::Snippet(_)) => self.icon(Of::Ours, target),
                     Some(Run::App { index, .. }) => self.icon(Of::App(index), target),
                     Some(Run::Page(_) | Run::Power(_)) => self.icon(Of::Settings, target),
                 },
-                note: s.note(m).into(),
+                note: match s.run_of(m) {
+                    Some(Run::Copied(id)) => self.copied.as_ref().map(|c| c.age(id)).unwrap_or_default().into(),
+                    _ => s.note(m).into(),
+                },
                 text: match s.run_of(m) {
                     Some(Run::Sum) => format!("=  {}", search.answer()),
                     _ => s.item_name(m).to_string(),
@@ -2492,6 +2593,8 @@ impl App {
         let prompt = match (search.query(), matches.len()) {
             ("", 0) if own.is_some() && !extension_host::is_busy() => format!("/  {}   (nothing found)", own.unwrap_or("")),
             ("", _) if own.is_some() => format!("/  {}{}", own.unwrap_or(""), if extension_host::is_busy() { " …" } else { "" }),
+            ("", 0) if s.find() == Find::Copied => "/  nothing was copied yet".to_string(),
+            ("", _) if s.find() == Find::Copied => "/  paste something copied before".to_string(),
             ("", _) if launcher => "/  an app, window, file or action, or a sum such as 15% of 80".to_string(),
             ("", _) if search.lists_all() => "/  type the name of a window or action".to_string(),
             ("", _) => "/  type a name, Enter to click".to_string(),
@@ -2504,6 +2607,10 @@ impl App {
         let on_app = matches.get(selected).is_some_and(|&m| matches!(s.run_of(m), Some(Run::App { .. })));
         if on_app && launcher {
             rows.extend(launcher::HELP.map(|text| Row { text: text.into(), dim: true, ..Default::default() }));
+        }
+        if let Some(run @ (Run::Copied(_) | Run::Snippet(_))) = matches.get(selected).and_then(|&m| s.run_of(m)) {
+            let lines = if matches!(run, Run::Copied(_)) { 2 } else { 1 };
+            rows.extend(launcher::HELP_COPIED.iter().take(lines).map(|&text| Row { text: text.into(), dim: true, ..Default::default() }));
         }
         if let Some(Run::File(_)) = matches.get(selected).and_then(|&m| s.run_of(m)) {
             rows.extend(launcher::HELP_FILE.map(|text| Row { text: text.into(), dim: true, ..Default::default() }));
@@ -2526,6 +2633,7 @@ impl App {
             Mode::Search(search) => self.found_items(s, search, target),
             Mode::Hints { mode, .. } => {
                 let title = match mode.action() {
+                    Action::Click if s.find() == Find::HiddenIcons => "Click an icon next to the clock",
                     Action::Click if s.find() == Find::History => "Click in the last notifications",
                     Action::Click => "Click in the notification",
                     Action::DoubleClick => "Double-click",
@@ -2538,7 +2646,7 @@ impl App {
                     key: label.clone(),
                     pick: Some(Under::Hint(i)),
                     // Its buttons are below each notification.
-                    text: if s.find() == Find::History && e.kind == BUTTON { "      " } else { "" }.chars().chain(e.name.chars().take(60)).collect(),
+                    text: if s.find() == Find::History && e.kind == BUTTON { "      " } else { "" }.chars().chain(e.name.lines().next().unwrap_or_default().chars().take(60)).collect(),
                     ..Default::default()
                 }));
                 self.overlay.list(target, rows).into_iter().collect()
@@ -2549,7 +2657,12 @@ impl App {
             return items; // `clear_of_history` does the rest
         }
         let near = s.elements.iter().map(|e| e.rect).reduce(|a, b| a.union(&b));
-        let screen = desktop::notifications().first().and_then(|&h| desktop::screen_of(h).ok());
+        // The list of Windows with the icons that don't fit can be seen, the taskbar can't.
+        let (near, of) = match desktop::hidden_icons() {
+            Some(list) if s.find() == Find::HiddenIcons => (window_rect(list).ok(), Some(list)),
+            _ => (near, desktop::notifications().first().copied()),
+        };
+        let screen = of.and_then(|h| desktop::screen_of(h).ok());
         if let (Some(near), Some(screen)) = (near, screen) {
             put_beside(&mut items, near, screen, scale(target, 8));
         }
@@ -2589,7 +2702,7 @@ impl App {
         let c = &self.config;
         let mut items = match &s.mode {
             Mode::Scanning(..) => return,
-            Mode::Hints { .. } | Mode::Search(_) if matches!(s.find(), Find::Notifications | Find::History) => self.notification_items(s, target),
+            Mode::Hints { .. } | Mode::Search(_) if matches!(s.find(), Find::Notifications | Find::History) || s.find() == Find::HiddenIcons && taskbar::is_unseen() => self.notification_items(s, target),
             Mode::Hints { mode, names, .. } => {
                 let fill = match mode.action() {
                     Action::Click => c.click_color,

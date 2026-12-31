@@ -42,6 +42,7 @@ pub struct Request {
     pub sequences: Vec<String>,
     /// The same for links.
     pub links: Vec<String>,
+    pub snippets: Vec<String>,
     /// For `Find::Opened`.
     pub click: Option<Box<MenuClick>>,
 }
@@ -171,7 +172,7 @@ fn helper(done: Sender<Extra>) -> Sender<(u32, usize, isize)> {
 }
 
 /// Everything the launcher can find by name: open apps, then all others, windows and the rest.
-fn launcher(target: HWND, sequences: &[String], links: &[String]) -> Vec<MenuItem> {
+fn launcher(target: HWND, sequences: &[String], links: &[String], snippets: &[String]) -> Vec<MenuItem> {
     let (here, elsewhere) = (desktop::windows(target), desktop::windows_elsewhere());
     let windows = here.iter().chain(elsewhere.iter().map(|w| &w.0)).map(|w| w.hwnd);
     let windows: Vec<_> = windows.chain([target]).collect();
@@ -186,7 +187,7 @@ fn launcher(target: HWND, sequences: &[String], links: &[String]) -> Vec<MenuIte
     items.extend(window_items(&here, &elsewhere));
     items.extend(PAGES.iter().enumerate().map(|(i, page)| MenuItem { path: page.0.into(), run: Run::Page(i) }));
     items.extend(POWER.iter().map(|&(name, power)| MenuItem { path: name.into(), run: Run::Power(power) }));
-    items.extend(commands(sequences, links));
+    items.extend(commands(sequences, links, snippets));
     items
 }
 
@@ -197,9 +198,9 @@ fn window_items(here: &[desktop::Window], elsewhere: &[(desktop::Window, String)
 }
 
 /// The same with windows and our own commands first, and closed menus.
-fn palette(target: HWND, menus: bool, sequences: &[String], links: &[String]) -> Vec<MenuItem> {
+fn palette(target: HWND, menus: bool, sequences: &[String], links: &[String], snippets: &[String]) -> Vec<MenuItem> {
     let is_first = |i: &MenuItem| matches!(i.run, Run::Window(_) | Run::Command(_) | Run::Sequence(_) | Run::Extension(_));
-    let (mut items, more): (Vec<_>, Vec<_>) = launcher(target, sequences, links).into_iter().partition(is_first);
+    let (mut items, more): (Vec<_>, Vec<_>) = launcher(target, sequences, links, snippets).into_iter().partition(is_first);
     if menus {
         items.extend(menus::read(target));
     }
@@ -207,13 +208,15 @@ fn palette(target: HWND, menus: bool, sequences: &[String], links: &[String]) ->
     items
 }
 
-fn commands(sequences: &[String], links: &[String]) -> Vec<MenuItem> {
+fn commands(sequences: &[String], links: &[String], snippets: &[String]) -> Vec<MenuItem> {
     let useful = COMMANDS.iter().filter(|i| !matches!(i.command, Command::Palette | Command::Launcher | Command::Windows | Command::Desktops | Command::Sound));
     let mut items: Vec<_> = useful.map(|i| MenuItem { path: i.label.into(), run: Run::Command(i.command) }).collect();
     items.push(MenuItem { path: "Learn and practise the keys".into(), run: Run::Command(Command::Tutor) });
+    items.push(MenuItem { path: "Forget everything copied, clear the clipboard history".into(), run: Run::Command(Command::ForgetCopied) });
     items.push(MenuItem { path: timer::NAME.into(), run: Run::Timer });
     items.push(MenuItem { path: String::new(), run: Run::Sum });
     items.extend(links.iter().enumerate().map(|(i, name)| MenuItem { path: name.clone(), run: Run::Link(i) }));
+    items.extend(snippets.iter().enumerate().map(|(i, name)| MenuItem { path: name.clone(), run: Run::Snippet(i) }));
     let own = sequences.iter().enumerate();
     items.extend(own.map(|(i, name)| MenuItem { path: name.clone(), run: Run::Sequence(i) }));
     items
@@ -238,10 +241,10 @@ fn find(
         Find::Text => return Ok(Found { elements: ocr::read(window_rect(target)?, false)?, menu: vec![] }),
         Find::Words => return Ok(Found { elements: ocr::read(window_rect(target)?, true)?, menu: vec![] }),
         Find::Menus => return Ok(Found { elements: vec![], menu: menus::read(target) }),
-        Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus, &req.sequences, &req.links) }),
+        Find::Palette => return Ok(Found { elements: vec![], menu: palette(target, req.menus, &req.sequences, &req.links, &req.snippets) }),
         // Its lines come from elsewhere.
-        Find::Extension => return Ok(Found::default()),
-        Find::Launcher => return Ok(Found { elements: vec![], menu: launcher(target, &req.sequences, &req.links) }),
+        Find::Extension | Find::Copied => return Ok(Found::default()),
+        Find::Launcher => return Ok(Found { elements: vec![], menu: launcher(target, &req.sequences, &req.links, &req.snippets) }),
         Find::Notifications => {
             // One that is just going away must not hide the others.
             let shown = desktop::notifications().into_iter().filter_map(|h| scanner.scan(h).ok());

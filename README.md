@@ -235,6 +235,28 @@ ask to save.
 For processor and memory on the dock, add `load` to one of its parts. They turn amber from 85% of the processor or 90% of the memory. A click
 opens the list. They are read every 2.5 seconds, and not while the dock hides or the screen is locked.
 
+### Clipboard history
+
+Turn it on in the settings under *Behavior*. Then the leader key and `V` list what you copied: texts, files and pictures, the
+newest first. Type to search, and press
+
+| Key | |
+|---|---|
+| `Enter` | paste it into the app you are in |
+| `Shift+Enter` | only copy it |
+| `Ctrl+Enter` | take it out of the list |
+
+It is off until you turn it on. It keeps 200 things for 7 days (`clipboard_most`, `clipboard_days`), 20 of them pictures, and texts
+up to 200 KB. They are in `config.clipboard` next to the settings, encrypted so that only your Windows account can read them. Never kept:
+
+- what an app marks as private, as password managers do, and login codes that wJump copies
+- what is copied in the apps you name in `clipboard_not_in`
+
+*Forget everything copied* in the list of commands (`p`) deletes all of it, and so does turning it off.
+
+**Snippets** are texts you need again and again, such as an address. Add them in the settings. They are in the same list, also while
+the history is off, and in the list of apps by their name. They are saved with the settings and not encrypted, so don't keep passwords there.
+
 ### Timer
 
 Type `timer 10` in the list of apps or the one on `p`: that is 10 minutes. `timer 90s`, `timer 1:30`, `timer 1h` and `timer 5 tea` work, too. When it

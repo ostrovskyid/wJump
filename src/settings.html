@@ -241,6 +241,16 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 <section class="group"><h2>Selecting text</h2><div class="card">
   <div class="row"><label for="select_by">Choose the first and last word by<small id="select-how"></small></label><select id="select_by"><option value="line">Line, then word</option><option value="letters">Its first two letters</option><option value="word">A hint on every word</option></select></div>
 </div></section>
+<section class="group"><h2>Clipboard history</h2><div class="card">
+  <div class="row"><label for="clipboard_history">Keep what I copy<small>Texts, files and pictures, encrypted on this PC. Never what a password manager marks as private. If you turn this off, all of it is deleted</small></label><input type="checkbox" id="clipboard_history"></div>
+  <div class="row"><label for="clipboard_most">So many at most</label><input type="number" id="clipboard_most" min="10" max="1000"></div>
+  <div class="row"><label for="clipboard_days">For so many days</label><input type="number" id="clipboard_days" min="1" max="365"></div>
+  <div class="row"><label for="clipboard_not_in">Not from these apps<small>Program names with commas between them</small></label><input type="text" class="font" id="clipboard_not_in" spellcheck="false" autocomplete="off" placeholder="bank.exe, mstsc.exe"></div>
+</div></section>
+<section class="group"><h2>Snippets</h2><p class="path">Texts you need again and again. They are in the same list, and in the list of apps by their name. They are saved with the settings and not encrypted, so no passwords</p><div class="card">
+  <div id="snippets"></div>
+  <div class="row"><div class="label" id="no-snippet">Nothing here yet<small>For example your address</small></div><button id="add-snippet">Add a snippet</button></div>
+</div></section>
 <section class="group"><h2>Scrolling</h2><div class="card">
   <div class="row"><label for="scroll_step">Scroll speed<small>Wheel steps for each press of J or K</small></label><input type="number" id="scroll_step" min="1" max="20"></div>
 </div></section>
@@ -277,11 +287,11 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--card);
 const $ = id => document.getElementById(id), all = (what, from = document) => [...from.querySelectorAll(what)];
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const send = (kind, body = '') => window.chrome?.webview?.postMessage(kind + '\n' + body);
-const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','leader_first','switch_hotkey','launch_hotkey','launch_win','find_files','alt_tab','desktop_keys','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_padding','hint_border','hint_shadow','hint_lowercase','hint_place','outline_color','outline_width','outline_corners','bar_place','list_place','bar_width','bar_rows','launch_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','bar_border','bar_border_color','bar_spacing','bar_shadow','bar_key_caps','bar_icons','hide_taskbar','dock','dock_place','dock_height','dock_style','dock_names','dock_apps','dock_buttons','dock_tray','dock_left','dock_middle','dock_right','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
+const order = ['layer','layer_keys','hotkey','scroll_hotkey','leader','leader_first','switch_hotkey','launch_hotkey','launch_win','find_files','clipboard_history','clipboard_most','clipboard_days','clipboard_not_in','alt_tab','desktop_keys','letters','font_size','click_color','double_color','right_color','drag_color','text_color','border_color','hint_font','hint_bold','hint_corners','hint_opacity','hint_padding','hint_border','hint_shadow','hint_lowercase','hint_place','outline_color','outline_width','outline_corners','bar_place','list_place','bar_width','bar_rows','launch_rows','bar_font','bar_font_size','bar_color','bar_text_color','bar_selected_color','bar_corners','bar_opacity','bar_border','bar_border_color','bar_spacing','bar_shadow','bar_key_caps','bar_icons','hide_taskbar','dock','dock_place','dock_height','dock_style','dock_names','dock_apps','dock_buttons','dock_tray','dock_left','dock_middle','dock_right','taskbar','other_windows','menus_in_search','ocr_when_empty','type_names','menu_hints','select_by','scroll_step','start_with_windows','off_in'];
 const keys = {};
 // The same list as in commands.rs. A capital means with Shift.
 const commands = {
-  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_launch','Start an app'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_link','Copy the address of a link'],['key_notifications','Click in a notification'],['key_code','Copy the login code in a notification'],['key_history','Click in the list of last notifications'],['key_icons','Click a hidden icon next to the clock'],['key_taskbar','Show the hidden taskbar, or hide it again'],['key_select','Select and copy text'],['key_area','Copy text from a part of the screen'],['key_google','Select text and Google it'],['key_replace','Select text to replace it'],['key_cursor','Put the cursor at a word'],['key_hover','Move the mouse to an item'],['key_drag','Drag an item to another window'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_grid','Click anywhere with a grid'],['key_layout','Fix text typed in the wrong layout'],['key_back','Go back to the last window or field'],['key_now','Act on the status on the dock'],['key_waiting','Go to the app that wants you'],['key_give','Give an item a key of its own'],['key_click_back','Click something and come back'],['key_part','Hints in one part of the window'],['key_report','Report a missing or wrong hint'],['key_record','Record a sequence, or stop'],['key_windows','Windows'],['key_desktops','Desktops'],['key_controls','Volume of each app, brightness, dark mode'],['key_load','What needs processor and memory'],['key_sound','Music and volume'],['key_jump','Go to a marked window']],
+  'main-keys': [['key_hints','Click with a hint'],['key_input','Go to a text field'],['key_repeat','Repeat the last action'],['key_search','Search this window'],['key_palette','Find a window or action'],['key_launch','Start an app'],['key_switch','Switch windows'],['key_scroll','Scroll'],['key_several','Click several'],['key_copy','Copy the text of an item'],['key_link','Copy the address of a link'],['key_clipboard','Paste something copied before'],['key_notifications','Click in a notification'],['key_code','Copy the login code in a notification'],['key_history','Click in the list of last notifications'],['key_icons','Click a hidden icon next to the clock'],['key_taskbar','Show the hidden taskbar, or hide it again'],['key_select','Select and copy text'],['key_area','Copy text from a part of the screen'],['key_google','Select text and Google it'],['key_replace','Select text to replace it'],['key_cursor','Put the cursor at a word'],['key_hover','Move the mouse to an item'],['key_drag','Drag an item to another window'],['key_middle','Middle-click'],['key_mouse','Move the mouse with keys'],['key_grid','Click anywhere with a grid'],['key_layout','Fix text typed in the wrong layout'],['key_back','Go back to the last window or field'],['key_now','Act on the status on the dock'],['key_waiting','Go to the app that wants you'],['key_give','Give an item a key of its own'],['key_click_back','Click something and come back'],['key_part','Hints in one part of the window'],['key_report','Report a missing or wrong hint'],['key_record','Record a sequence, or stop'],['key_windows','Windows'],['key_desktops','Desktops'],['key_controls','Volume of each app, brightness, dark mode'],['key_load','What needs processor and memory'],['key_sound','Music and volume'],['key_jump','Go to a marked window']],
   'window-keys': [['key_focus_left','Window on the left'],['key_focus_down','Window below'],['key_focus_up','Window above'],['key_focus_right','Window on the right'],['key_snap_left','Left half'],['key_snap_right','Right half'],['key_top_left','Top left quarter'],['key_top_right','Top right quarter'],['key_bottom_left','Bottom left quarter'],['key_bottom_right','Bottom right quarter'],['key_left_third','Left third'],['key_middle_third','Middle third'],['key_right_third','Right third'],['key_center','Center'],['key_beside','Put another window beside this one'],['key_layouts','Choose one of Windows\' layouts'],['key_next_screen','To the other screen'],['key_fill_screen','To the other screen, maximized'],['key_swap_screens','Swap the windows of two screens'],['key_focus_screen','Go to the other screen'],['key_adjust','Move and resize in steps'],['key_maximize','Maximize or restore'],['key_minimize','Minimize'],['key_on_top','Keep the window on top, or no longer'],['key_close','Close'],['key_mark','Mark with a letter'],['key_save_windows','Save where all windows are'],['key_put_windows','Put all windows back as saved']],
   'desktop-keys': [['key_desktop_left','Desktop on the left'],['key_desktop_right','Desktop on the right'],['key_take_left','Take the window to the left'],['key_take_right','Take the window to the right'],['key_add_desktop','New desktop'],['key_close_desktop','Close this desktop']],
   'sound-keys': [['key_volume_down','Quieter'],['key_volume_up','Louder'],['key_previous_track','Previous track'],['key_next_track','Next track'],['key_play','Play or pause'],['key_mute','Sound off or on']],
@@ -313,7 +323,7 @@ function addSequence(line = '') {
   $('sequences').append(row);
   return cap;
 }
-const sequences = () => all('.sequence').map(row => ['.cap input', '.name', '.steps'].map((s, i) => { const v = row.querySelector(s).value.trim(); return i < 2 ? v.replaceAll('|', ' ') : v; }).join(' | '));
+const sequences = () => all('#sequences .sequence').map(row => ['.cap input', '.name', '.steps'].map((s, i) => { const v = row.querySelector(s).value.trim(); return i < 2 ? v.replaceAll('|', ' ') : v; }).join(' | '));
 for (const [box, list] of Object.entries(commands)) {
   $(box).classList.add('commands');
   for (const [id, name] of list) {
@@ -332,8 +342,21 @@ const pretty = k => !k || k === 'none' ? 'Off' : k.split('+').map(title).join(' 
 const value = id => id in keys ? keys[id] : $(id).type === 'checkbox' ? $(id).checked : $(id).value.trim().replace(/\s+/g, ' ');
 const put = (id, v) => { if (isHotkey(id)) keys[id] = v; else if ($(id)?.type === 'checkbox') $(id).checked = v === 'true'; else if ($(id)) $(id).value = v; };
 const isHotkey = id => id.endsWith('hotkey') || id === 'leader';
+// Texts with a name. In the file each is one line.
+function addSnippet(line = '') {
+  const at = line.indexOf('|'), name = at < 0 ? '' : line.slice(0, at).trim(), rest = at < 0 ? '' : line.slice(at + 1).trim();
+  const content = rest.replace(/\\(.)/g, (_, c) => ({ n: '\n', r: '', t: '\t' })[c] ?? c);
+  const remove = make('button', { className: 'quiet', textContent: 'Remove' });
+  const field = make('input', { type: 'text', className: 'name', value: name, placeholder: 'Name', ariaLabel: 'Name', autocomplete: 'off', spellcheck: false });
+  const row = make('div', { className: 'row sequence snippet' }, field, remove, make('textarea', { className: 'steps', value: content, placeholder: 'Text', ariaLabel: 'Text', rows: 2, spellcheck: false }));
+  row.dataset.words = 'snippet template text';
+  remove.onclick = () => { row.remove(); $('add-snippet').focus(); status(''); refresh(); };
+  $('snippets').append(row);
+  return field;
+}
+const snippets = () => all('.snippet').map(row => [row.querySelector('.name').value.trim().replaceAll('|', ' '), row.querySelector('.steps').value.trim().replace(/\r/g, '').replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('\t', '\\t')].join(' | '));
 const links = () => $('links').value.split('\n').map(l => l.trim()).filter(Boolean);
-const text = () => [...order.map(id => `${id} = ${value(id)}`), ...sequences().map(s => 'sequence = ' + s), ...links().map(s => 'link = ' + s)].join('\n') + '\n' + $('apps').value.trim();
+const text = () => [...order.map(id => `${id} = ${value(id)}`), ...sequences().map(s => 'sequence = ' + s), ...links().map(s => 'link = ' + s), ...snippets().map(s => 'snippet = ' + s)].join('\n') + '\n' + $('apps').value.trim();
 const changed = id => id in defaults && String(value(id)).toLowerCase() !== defaults[id].toLowerCase()
   || id.startsWith('key_') && id in defaults && value(id) !== defaults[id]; // there a capital means Shift
 
@@ -425,7 +448,7 @@ function refresh() {
   const typing = $('type_names').checked;
   for (const e of all('.which')) e.textContent = typing ? 'letters of a hint' : 'last letter';
   $('with-shift').textContent = typing ? 'Click' : 'Right-click'; $('to-search').textContent = typing ? 'A - Z' : '/';
-  preview(); checkKeys(); drawBoard(); $('no-sequence').style.visibility = all('.sequence').length ? 'hidden' : '';
+  preview(); checkKeys(); drawBoard(); $('no-sequence').style.visibility = all('#sequences .sequence').length ? 'hidden' : ''; $('no-snippet').style.visibility = all('.snippet').length ? 'hidden' : '';
   const dirty = text() !== saved;
   $('save').disabled = $('discard').disabled = !dirty; send('dirty', dirty ? '1' : '0');
   if (!note) $('status').textContent = dirty ? 'Unsaved changes' : '';
@@ -443,6 +466,8 @@ function fill(config) {
   $('apps').value = at < 0 ? '' : config.slice(at).trim();
   for (const [id, v] of Object.entries(read(general))) put(id, v);
   $('links').value = [...general.matchAll(/^link\s*=(.*)$/gm)].map(m => m[1].trim()).join('\n');
+  $('snippets').replaceChildren();
+  for (const [, line] of general.matchAll(/^snippet\s*=(.*)$/gm)) addSnippet(line);
   $('sequences').replaceChildren();
   for (const [, line] of general.matchAll(/^sequence\s*=(.*)$/gm)) addSequence(line);
 }
@@ -558,7 +583,7 @@ const alsoCalled = {
   hint_padding: 'size margin padding', bar_spacing: 'line height margin padding compact', hint_lowercase: 'lowercase uppercase capital case', hint_shadow: 'depth', bar_shadow: 'depth', bar_key_caps: 'kbd keyboard button', bar_icons: 'logo picture image symbol switcher', hint_border: 'frame edge line none', bar_border: 'frame edge line none', outline_width: 'frame border match highlight', outline_corners: 'radius rounded',
   hint_corners: 'radius rounded', bar_corners: 'radius rounded', bar_rows: 'number of lines', launch_rows: 'number of lines launcher palette app length', click_color: 'colour theme', bar_color: 'colour theme',
   letters: 'alphabet characters labels home row', type_names: 'homerow type names immediately instant filter', ocr_when_empty: 'ocr recognize image', menu_hints: 'popup dropdown submenu context',
-  other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', desktop_keys: 'virtual workspace switch shortcut', find_files: 'documents folders search index downloads explorer everything', links: 'web search google quicklinks bookmark url address', launch_win: 'windows key launcher super start menu', launch_hotkey: 'launcher raycast start menu open program run favorites', alt_tab: 'switcher replace task view', key_history: 'action center win n', key_area: 'ocr recognize image screenshot region snip', key_drag: 'drop move file', key_beside: 'split side by side tile', key_layouts: 'snap layouts win z zones', key_on_top: 'pin always on top topmost', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
+  other_windows: 'screen monitor all', hint_place: 'next to overlap cover readable crowded', select_by: 'copy clipboard mark leap flash word line paragraph', scroll_step: 'fast slow', switch_hotkey: 'alt tab switcher', desktop_keys: 'virtual workspace switch shortcut', clipboard_history: 'copy paste private encrypted', clipboard_not_in: 'exclude password private', 'add-snippet': 'template text expander', key_clipboard: 'history copied snippets ditto', find_files: 'documents folders search index downloads explorer everything', links: 'web search google quicklinks bookmark url address', launch_win: 'windows key launcher super start menu', launch_hotkey: 'launcher raycast start menu open program run favorites', alt_tab: 'switcher replace task view', key_history: 'action center win n', key_area: 'ocr recognize image screenshot region snip', key_drag: 'drop move file', key_beside: 'split side by side tile', key_layouts: 'snap layouts win z zones', key_on_top: 'pin always on top topmost', hotkey: 'shortcut hotkey activate', layer: 'caps lock hyper key',
   key_layout: 'keyboard language ukrainian russian english', key_mouse: 'cursor pointer', key_copy: 'yank clipboard', key_link: 'url clipboard', key_notifications: 'toast popup message alert dismiss reply', key_code: 'otp sms 2fa verification password clipboard', key_icons: 'tray systray notification area overflow', key_sound: 'audio media', key_volume_down: 'sound audio lower', key_volume_up: 'sound audio higher', key_play: 'media', key_mute: 'silent audio', key_select: 'clipboard mark', key_google: 'search look up web internet', key_replace: 'overwrite edit change paste', key_cursor: 'caret insert edit type', key_back: 'previous return jump last', key_click_back: 'return stay focus other window pause video', key_part: 'area region short letters crowded', key_record: 'macro sequence automation steps own', key_report: 'bug problem bad feedback', key_load: 'cpu ram resource monitor task manager slow kill close network disk', key_controls: 'control panel center quick settings mixer microphone mute wifi bluetooth night light battery', key_taskbar: 'start bar toggle bring back', key_now: 'status microphone music pause code capslock recording', key_waiting: 'flash attention urgent amber badge notification', key_give: 'fixed hint permanent assign shortcut number', key_save_windows: 'window layout arrangement workspace store', key_put_windows: 'window layout arrangement workspace restore', key_adjust: 'size bigger smaller wider nudge position', key_palette: 'command palette launcher tabs',
   dock: 'autohide auto-hide hide show panel menu bar strip', dock_height: 'size bigger smaller', dock_place: 'edge screen side top bottom', dock_apps: 'favourites favorites pin launcher start programs', dock_tray: 'systray notification area system tray symbols', dock_buttons: 'sequence layout command shortcut custom own', dock_style: 'theme design rings lines underline', dock_names: 'labels app name', dock_left: 'order parts side', dock_middle: 'order parts side', dock_right: 'order parts side cpu ram load timer',
   export: 'backup file share', import: 'restore file load', reset: 'defaults', add: 'macro sequence snippet custom automation',
@@ -638,8 +663,8 @@ function showPages() {
   highlight(words);
   $('nothing').hidden = any; $('nothing').textContent = `No setting matches "${$('find').value.trim()}"`;
 }
-const control = id => id.startsWith('[') ? $('apps') : id === 'link' ? $('links') : id === 'sequence' ? document.querySelector('#sequences .wrong input') ?? all('.sequence input')[0] ?? $('add') : order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
-const labelOf = id => id === 'layer_keys' ? 'CapsLock keys' : id === 'sequence' ? 'Your own keys' : control(id)?.closest('.row').querySelector('label,.label').firstChild.textContent;
+const control = id => id.startsWith('[') ? $('apps') : id === 'link' ? $('links') : id === 'snippet' ? all('#snippets input')[0] ?? $('add-snippet') : id === 'sequence' ? document.querySelector('#sequences .wrong input') ?? all('.sequence input')[0] ?? $('add') : order.includes(id) ? document.querySelector(`[data-key="${id}"]`) ?? $(id) : null;
+const labelOf = id => id === 'layer_keys' ? 'CapsLock keys' : id === 'sequence' ? 'Your own keys' : id === 'snippet' ? 'Snippets' : control(id)?.closest('.row').querySelector('label,.label').firstChild.textContent;
 function reveal(id) {
   const e = control(id); if (!e) return;
   go(e.closest('.page')); const details = e.closest('details'); if (details) details.open = true;
@@ -727,6 +752,7 @@ $('example').oninput = e => e.stopPropagation();
 $('ext-folder').onclick = () => send('folder');
 $('ext-again').onclick = () => send('extensions');
 $('add').onclick = () => { const cap = addSequence(); status(''); refresh(); cap.focus(); };
+$('add-snippet').onclick = () => { const name = addSnippet(); status(''); refresh(); name.focus(); };
 // Without the program, its lines would count for all of them.
 const appsAreFine = () => {
   const first = $('apps').value.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));

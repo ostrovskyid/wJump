@@ -39,10 +39,11 @@ const TYPING: [(&str, &str); 10] = [
 ];
 
 /// Commands that share a line, or the sheet would not fit on a small screen.
-const TOGETHER: [(&[Command], &str); 19] = [
+const TOGETHER: [(&[Command], &str); 20] = [
     (&[Command::Palette, Command::Launcher], "Find a window or action, start an app"),
     (&[Command::Hover, Command::MiddleClick], "Move the mouse to an item, middle-click"),
     (&[Command::Copy, Command::CopyLink], "Copy the text of an item, the address of a link"),
+    (&[Command::CopyCode, Command::Clipboard], "Copy a login code, paste something copied before"),
     (&[Command::Back, Command::Waiting], "Go back to the last window or field, to the app that wants you"),
     (&[Command::HiddenIcons, Command::Taskbar, Command::Controls], "Icons next to the clock, the hidden taskbar, control panel"),
     (&[Command::Now, Command::Load], "Act on the status on the dock, what needs processor and memory"),

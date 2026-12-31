@@ -75,6 +75,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/sums.rs` | sums and units typed in the launcher. No Windows code |
 | `src/links.rs` | links with a gap for what is typed. No Windows code |
 | `src/find_files.rs` | files for the launcher from the index of Windows, on a thread that lives as long as the list |
+| `src/copied.rs`, `src/copied_host.rs` | clipboard history and snippets: what is kept and for how long, and the thread that reads, encrypts and pastes. The first has no Windows code |
 | `src/dock_menu.rs` | the menu of an app or window on the dock. No Windows code |
 | `src/tray_icons.rs` | icons next to the clock: which one a name means, and its program |
 | `src/now.rs`, `src/now_host.rs` | the status on the dock: what comes first, and the thread that watches microphone, players and notifications. The first has no Windows code |
@@ -211,7 +212,10 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Shortcuts to desktops** are taken only for desktops that exist, and counted again when another window becomes active.
 - **Hidden taskbar:** the file `config.taskbar` says how it was before, for as long as it is hidden. Every way out must end in
   `restore`: quitting, shutting down, and the process `--guard-taskbar` after a crash. Windows shows it again now and then, so `look`
-  runs when another window becomes active, but not while the user wants to see it (`toggle`). Tests must never leave it hidden.
+  runs when Windows shows it (`MSG_BAR`) and when another window becomes active, but not while the user wants to see it (`toggle`).
+  While hidden it is also see-through, so a taskbar that Windows shows is never seen. Its icons need it there: `lend` shows it unseen,
+  and `come_in` gives it the focus, as it then slides in without taking a strip from the windows.
+  It must not go before its list of icons has closed, or that freezes and the next click misses (`closing`). `see_through` must be undone in `restore`. Tests must never leave it hidden.
 - **Dock that hides:** an invisible strip of one pixel stays at the edge, so Windows tells us when the mouse is there. Never watch the
   mouse for it. While it hides nothing is drawn and no timer runs. No animation: it has to be there at once.
 - **Repeat:** always finds the item again by name and type, menu entries by their path, not their number. Never click a remembered position: after
@@ -266,7 +270,8 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **A part of the screen that is read** can have anything private in it. Its text is never logged.
 - **Icons next to the clock** (`Find::HiddenIcons`): opening their list gives it the focus, so `watch` goes by the list being open,
   not by the active window. Nothing there is for `repeat`. Their menu belongs to any app, so it is looked for in windows that
-  weren't there before (`new_windows`). A taskbar that slid off the screen has no icons: `lend` first, and not back before the click.
+  weren't there before (`new_windows`). A taskbar that slid off the screen has no icons: `lend` first, and not back before the click. While nobody sees it, the hints
+  are a list with names. Our own icon on the dock never needs it (`is_own_icon`).
   Names of icons can be private.
 - **Closing from the switcher:** `watch` takes windows out once they are gone, as one may ask to save first. The active
   window is never in the list.
@@ -308,6 +313,9 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Links:** what is typed is encoded and can never choose the site. wJump only hands the address to Windows.
 - **Look:** the dock is one full bar, never groups or pills. `edge` and `indent` in `overlay.rs` follow the round corners. A note with
   a tab in it is two columns. `dock_style = classic` must keep looking as before.
+- **Clipboard history:** `to_keep` in `clipboard.rs` decides before anything is read whether an app marked it as private. All that wJump puts
+  on the clipboard for its own work must go through `put` or `copied_selection`, so `OWN` says that the user didn't copy it. Login
+  codes go through `copy_private`. Reading can wait for the app that copied, so never on the UI thread. What was copied never goes to the log.
 - **Extensions** run any program, so `Program::start` compares the checksum of the folder with the allowed one before every start.
   Never start one in another way, and never put input into a command line. The settings allow the checksum the user saw.
   Their names, lines and input never go to the log. A list ends its program, with all that it started, through a job.

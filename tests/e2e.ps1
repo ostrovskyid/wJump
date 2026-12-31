@@ -34,6 +34,11 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr h, int n);
+[DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr h, uint f);
+[StructLayout(LayoutKind.Sequential)] public struct Spot { public int X, Y; }
+[DllImport("user32.dll", EntryPoint = "WindowFromPoint")] static extern System.IntPtr AtSpot(Spot p);
+public static System.IntPtr WindowFromPoint(int x, int y) { return AtSpot(new Spot { X = x, Y = y }); }
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, string cls, string title);
 [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint msg, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr h);
@@ -1050,14 +1055,43 @@ try {
         Check 'the taskbar can be hidden' ((WaitFor { -not (Taskbar) } 2000) -and (Active) -eq $first)
         $screen = [Windows.Forms.Screen]::PrimaryScreen
         Check 'its strip of the screen is free' (WaitFor { [Windows.Forms.SystemInformation]::WorkingArea.Bottom -eq $screen.Bounds.Bottom } 2000)
-        $n = ShownCount; Leader 'u'; $icons = WaitFor { (ShownCount) -gt $n } 3000; Tap $ESC; Start-Sleep -Milliseconds 600
+        $bar = [W.U]::FindWindow('Shell_TrayWnd', [NullString]::Value)
+        [void][W.U]::ShowWindowAsync($bar, 8); Start-Sleep -Milliseconds 300
+        Check 'if Windows shows it again, it goes at once, and could not be seen' (-not (Taskbar) -and ([W.U]::GetStyle($bar, -20) -band 0x80000))
+        $n = ShownCount; Leader 'u'; $icons = $false; $moved = $false
+        foreach ($i in 1..150) { if ([Windows.Forms.SystemInformation]::WorkingArea.Bottom -ne $screen.Bounds.Bottom) { $moved = $true }; if ((ShownCount) -gt $n) { $icons = $true; break }; Start-Sleep -Milliseconds 20 }
         Check 'its hidden icons still get hints' $icons
+        Check 'and no window makes room for it' (-not $moved)
+        $b = [int[]]::new(4); [void][W.U]::GetWindowRect($bar, $b); $x = $b[2] - 150 * $dpi / 96
+        Check "a click there reaches it, at $($b[1]) to $($b[3])" ([W.U]::GetAncestor([W.U]::WindowFromPoint([int]$x, [int](($b[1] + $b[3]) / 2)), 2) -eq $bar)
+        Tap $ESC; Start-Sleep -Milliseconds 600; Check 'Esc gives the focus back' ((Active) -eq $first)
         FocusTarget; Check 'after that it is hidden again' (WaitFor { -not (Taskbar) } 2000)
         Leader 'T'; $there = WaitFor { Taskbar } 2000; Tap 0x5B; Start-Sleep -Milliseconds 700; Tap $ESC; Start-Sleep -Milliseconds 400; FocusTarget; Start-Sleep -Milliseconds 300
         Check 'leader, T shows it, also when another window becomes active' ($there -and (Taskbar))
         Leader 'T'; Check 'and hides it again' (WaitFor { -not (Taskbar) } 2000)
+        # An icon on the dock, with the taskbar hidden.
+        $owner = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-File', "`"$here\target.ps1`"", '-Icon', '-Out', "`"$dir\icon2.txt`"", '-Title', '"Quokka icon"'
+        try {
+            if (-not (WaitFor { (Lines "$dir\icon2.txt") -like 'hwnd:*' } 15000)) { throw 'the window with an icon did not open' }
+            Reload "$base`nhide_taskbar = on`ndock = on`ndock_left = tray, windows`ndock_middle =`ndock_right = clock`ndock_tray = Quokka icon"
+            Start-Sleep -Milliseconds 1200; FocusTarget
+            $d = [int[]]::new(4); [void][W.U]::GetWindowRect([W.U]::FindWindow('wJumpDock', [NullString]::Value), $d)
+            [void][W.U]::SetCursorPos($d[0] + 20, ($d[1] + $d[3]) / 2); Start-Sleep -Milliseconds 100; [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
+            $e = [int[]]::new(4); $still = $true; $seen = $false
+            foreach ($i in 1..100) { [void][W.U]::GetWindowRect([W.U]::FindWindow('wJumpDock', [NullString]::Value), $e); if ("$e" -ne "$d") { $still = $false }
+                if ((Taskbar) -and -not ([W.U]::GetStyle($bar, -20) -band 0x80000)) { $seen = $true }; Start-Sleep -Milliseconds 20 }
+            Check 'a click on an icon on the dock still clicks the real one' ((Lines "$dir\icon2.txt") -contains 'icon')
+            Check 'without the taskbar being seen, and the dock stays in its place' ($still -and -not $seen)
+            Check 'and it is hidden after that' (WaitFor { -not (Taskbar) } 2500)
+            $list = [W.U]::FindWindow('TopLevelWindowForOverflowXamlIsland', [NullString]::Value)
+            Check 'the list of icons is closed, and the window has the focus again' (-not [W.U]::IsWindowVisible($list) -and (Active) -eq $first)
+            $n = @((Lines "$dir\icon2.txt") -eq 'icon').Count
+            [void][W.U]::SetCursorPos($d[0] + 20, ($d[1] + $d[3]) / 2); Start-Sleep -Milliseconds 100; [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
+            Check 'a second click arrives too' (WaitFor { @((Lines "$dir\icon2.txt") -eq 'icon').Count -eq $n + 1 } 3000)
+            [void](WaitFor { -not (Taskbar) } 3500)
+        } finally { [void]$owner.CloseMainWindow(); if (-not $owner.WaitForExit(3000)) { $owner.Kill() } }
     } finally { Reload $base }
-    Check 'and it comes back' ((WaitFor { (Taskbar) -eq $had } 2000) -and -not (Test-Path "$dir\config.taskbar"))
+    Check 'and it comes back' ((WaitFor { (Taskbar) -eq $had } 2000) -and -not (Test-Path "$dir\config.taskbar") -and -not ([W.U]::GetStyle([W.U]::FindWindow('Shell_TrayWnd', [NullString]::Value), -20) -band 0x80000))
     #endregion
     #region desktops
     # Only between desktops that are there already, and back to the one it started on.
@@ -1152,6 +1186,29 @@ try {
             Check "leader, Y copies the text of a part of the screen$(if ($keys -like '* ') { ', also from one place to another' })" (WaitFor { "$(Get-Clipboard -Raw)" -like '*Painted words*' } 3000)
             Start-Sleep -Milliseconds 300
         }
+    }
+    #endregion
+    #region copied
+    if (-not $canCopy) { 'SKIP  clipboard history: the clipboard has something that could not be put back' } else {
+        $base = "taskbar = false`nother_windows = false`nocr_when_empty = false"; $kept = "$dir\config.clipboard"
+        Reload "$base`nclipboard_history = on`nsnippet = Greeting | Kind regards"
+        Set-Clipboard 'first one'; Start-Sleep -Milliseconds 300
+        $data = [Windows.Forms.DataObject]::new(); $data.SetText('top secret')
+        $data.SetData('ExcludeClipboardContentFromMonitorProcessing', [IO.MemoryStream]::new([byte[]](1, 0, 0, 0)))
+        [Windows.Forms.Clipboard]::SetDataObject($data, $true); Start-Sleep -Milliseconds 300
+        Set-Clipboard 'second one'; Start-Sleep -Milliseconds 300
+        function Field { LeaderHints 'i'; Start-Sleep -Milliseconds 100; Down $CTRL; Tap ([byte][char]'A'); Up $CTRL }
+        Field; Leader 'V'; Start-Sleep -Milliseconds 250; Tap 0x28; Tap $ENTER
+        Check 'what was copied before is pasted, without the one marked as private' (WaitFor { (LastText) -eq 'text:first one' } 2000)
+        Field; Leader 'V'; Start-Sleep -Milliseconds 250; TypeText 'secret'; Start-Sleep -Milliseconds 100; Tap $ENTER; Start-Sleep -Milliseconds 400; Tap $ESC
+        Check 'and the private one is not found' ((LastText) -ne 'text:top secret')
+        Field; Leader 'V'; Start-Sleep -Milliseconds 250; TypeText 'greet'; Tap $ENTER
+        Check 'a snippet is pasted by its name' (WaitFor { (LastText) -eq 'text:Kind regards' } 2000)
+        Check 'the file is there and nothing in it can be read' ((WaitFor { Test-Path $kept } 6000) -and -not ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($kept)) -match 'first|second'))
+        LeaderPalette 'forget everything'
+        Check 'one command forgets all' (WaitFor { -not (Test-Path $kept) } 2000)
+        Set-Clipboard 'third one'; [void](WaitFor { Test-Path $kept } 6000); Reload $base
+        Check 'turned off, nothing stays' (WaitFor { -not (Test-Path $kept) } 3000)
     }
     #endregion
     #region areas

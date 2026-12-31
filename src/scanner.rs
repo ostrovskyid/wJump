@@ -1,6 +1,6 @@
 //! Finds clickable elements through UI Automation, in one bulk cached query per window.
 
-use crate::desktop;
+use crate::{desktop, taskbar};
 use crate::model::{dedup, without_containers, Element, Rect, BUTTON, LINK};
 use crate::overlay::screen_dpi;
 use crate::opened::is_settled;
@@ -257,20 +257,37 @@ impl Scanner {
             let desktop = self.uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(BSTR::from("SystemTray.ShowDesktopButton")))?;
             let icon = self.uia.CreateAndCondition(&icon, &self.uia.CreateNotCondition(&desktop)?)?;
             let taskbar = desktop::main_taskbar()?;
+            // One without the focus is left from before and closing. Clicks on what is in it would miss.
+            let left = desktop::hidden_icons().is_some_and(|list| desktop::active() != list);
             let bar = self.uia.ElementFromHandle(taskbar)?;
             // A taskbar that was hidden until now has nothing in it at first.
             let start = Instant::now();
             let first = loop {
+                taskbar::come_in(taskbar, start.elapsed());
                 match bar.FindFirst(TreeScope_Descendants, &icon) {
                     Ok(first) => break first,
                     Err(_) if start.elapsed() < TASKBAR => std::thread::sleep(Duration::from_millis(20)),
                     Err(_) => return Ok(vec![]),
                 }
             };
+            let closes = |within: Duration| {
+                let since = Instant::now();
+                while desktop::hidden_icons().is_some() && since.elapsed() < within {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            if left {
+                closes(WAIT);
+            }
             // The arrow is before all icons. Its name depends on the language of Windows.
             let arrow = first.CurrentAutomationId()? == "SystemTrayIcon";
+            let press = || first.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke();
+            if arrow && left && desktop::hidden_icons().is_some() {
+                press()?; // it is stuck, and this closes it
+                closes(WAIT);
+            }
             if arrow && desktop::hidden_icons().is_none() {
-                first.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke()?;
+                press()?;
             }
             Ok(once_settled(WAIT, || {
                 let mut found = if arrow { self.scan(desktop::hidden_icons()?).ok()? } else { vec![] };

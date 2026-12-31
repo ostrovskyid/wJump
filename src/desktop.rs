@@ -145,7 +145,7 @@ pub fn all_windows() -> Vec<isize> {
 }
 
 /// True for application windows, false for invisible helpers and overlays.
-fn is_app_window(h: HWND) -> bool {
+pub fn is_app_window(h: HWND) -> bool {
     unsafe {
         let style = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
         let helper = [WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE];

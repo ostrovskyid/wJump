@@ -3,7 +3,7 @@
 
 use crate::now::{program, Now, Signs};
 use crate::scanner::Scanner;
-use crate::{action, codes, desktop, keyboard};
+use crate::{clipboard, codes, desktop, keyboard};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -318,8 +318,8 @@ fn look_for_code() {
     }
 }
 
-/// It can be copied once and doesn't stay in memory. The clipboard needs a window as its owner.
-pub fn copy_code(owner: HWND) -> Result<()> {
+/// It can be copied once and doesn't stay in memory.
+pub fn copy_code() -> Result<()> {
     let code = state().code.take();
-    code.map_or(Ok(()), |c| action::copy(owner, &c.0))
+    code.map_or(Ok(()), |c| clipboard::copy_private(&c.0))
 }

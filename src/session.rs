@@ -15,7 +15,7 @@ use crate::hints::{self, HintMode};
 use crate::input::{Key, Mods, Press};
 use crate::launcher;
 use crate::layouts::Layout;
-use crate::model::{Action, Element, FileHow, Find, Found, How, MenuItem, Power, Rect, Run, LINK};
+use crate::model::{Action, Element, FileHow, PutHow, Find, Found, How, MenuItem, Power, Rect, Run, LINK};
 use crate::mouse;
 use crate::pointer::Under;
 use crate::repeat::Done;
@@ -142,6 +142,11 @@ pub enum Effect {
     ToggleTaskbar,
     OpenControls,
     OpenLoad,
+    /// The list of what was copied before.
+    OpenCopied,
+    /// One of those, or a snippet.
+    Put(Run, PutHow),
+    ForgetCopied,
     /// To a window of this program.
     GoToProgram(String),
     /// Asks all its windows to close.
@@ -200,7 +205,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Extension(..) | Line(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | WindowsPage(_) | GoToProgram(_) | Timer(_) | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | OpenLink(..) | File(..) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | WindowsPage(_) | GoToProgram(_) | Timer(_) | OpenCopied | Put(..) | ForgetCopied | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | OpenLink(..) | File(..) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
         )
     }
 }
@@ -406,6 +411,8 @@ impl Session {
             Command::Scene => self.show_mode(Mode::Letter { of: Slot::Scene, set: false }),
             Command::Back => Effect::GoBack,
             Command::Load => Effect::OpenLoad,
+            Command::Clipboard => Effect::OpenCopied,
+            Command::ForgetCopied => Effect::ForgetCopied,
             Command::Controls => Effect::OpenControls,
             Command::Taskbar => Effect::ToggleTaskbar,
             Command::Now => Effect::ActOnNow,
@@ -648,7 +655,7 @@ impl Session {
             // That is worth a report too.
             (None, Find::Clickable) if self.action == Action::Report => Found::default(),
             (None, Find::Text | Find::Words | Find::Area(_)) => return Effect::Fail("Windows can't read text here"),
-            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Launcher | Find::Extension | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
+            (None, Find::Clickable | Find::Links | Find::Inputs | Find::Opened | Find::Palette | Find::Launcher | Find::Extension | Find::Copied | Find::Menus | Find::Notifications | Find::Code | Find::History | Find::OldCode | Find::HiddenIcons) => return Effect::Fail("This window can't be read"),
         };
         self.elements = found.elements;
         self.menu = found.menu;
@@ -1181,6 +1188,14 @@ impl Session {
             }
             match run {
                 Run::Extension(number) => return Some(Effect::Extension(number, search.typed_for(index).into())),
+                Run::Copied(_) | Run::Snippet(_) => {
+                    let how = match (press.mods.ctrl, press.mods.shift) {
+                        (true, _) if matches!(run, Run::Copied(_)) => PutHow::Forget,
+                        (_, true) => PutHow::Copy,
+                        _ => PutHow::Paste,
+                    };
+                    return Some(Effect::Put(run, how));
+                }
                 Run::Sum => return Some(Effect::Copy(search.answer().into())),
                 Run::Link(number) => return Some(Effect::OpenLink(number, search.typed_for(index).into())),
                 Run::File(number) => {
@@ -1264,6 +1279,7 @@ impl Session {
             Run::Link(index) => Effect::OpenLink(index, String::new()),
             // Those are only there in a search, see `choose_item`.
             Run::Sum | Run::File(_) => return None,
+            Run::Copied(_) | Run::Snippet(_) => Effect::Put(entry.run, PutHow::Paste),
             Run::Power(power) if power.asks_first() => self.show_mode(Mode::Ask(power)),
             Run::Power(power) => Effect::Power(power),
         })
@@ -1273,6 +1289,12 @@ impl Session {
     pub fn list(window: Rect, scan: u32, query: &str, layouts: Rc<[Layout]>) -> Self {
         let search = Search::new(std::iter::empty(), Action::Click).with_layouts(layouts).list_all().with_query(query);
         Self { scan, find: Find::Extension, mode: Mode::Search(search), ..Self::new(window) }
+    }
+
+    /// What was copied before, and the snippets.
+    pub fn copied(window: Rect, menu: Vec<MenuItem>, query: &str, layouts: Rc<[Layout]>) -> Self {
+        let search = Search::new(menu.iter().map(|m| m.path.clone()), Action::Click).with_layouts(layouts).list_all().with_query(query);
+        Self { find: Find::Copied, mode: Mode::Search(search), menu, ..Self::new(window) }
     }
 
     /// What is shown at the end of the line of an item.
@@ -1835,6 +1857,16 @@ mod tests {
         assert_eq!(after_leader("o").1, [GoBack]);
         assert_eq!(after_leader("I").1, [ActOnNow]);
         assert_eq!(after_leader("M").1, [OpenLoad]);
+        assert_eq!(after_leader("V").1, [OpenCopied]);
+        let item = |path: &str, run| MenuItem { path: path.into(), run };
+        let copied = |mods| {
+            let menu = vec![item("new text", Run::Copied(7)), item("old text", Run::Copied(3)), item("Address", Run::Snippet(0))];
+            let mut s = Session::copied(Rect::new(0, 0, 1000, 600), menu, "", Rc::new([]));
+            s.key(Press { key: Key::Enter, text: None, mods, repeat: false }, STEP)
+        };
+        let (shift, ctrl) = (Mods { shift: true, ..Mods::default() }, Mods { ctrl: true, ..Mods::default() });
+        assert_eq!(copied(Mods::default()), Some(Put(Run::Copied(7), PutHow::Paste)));
+        assert_eq!((copied(shift), copied(ctrl)), (Some(Put(Run::Copied(7), PutHow::Copy)), Some(Put(Run::Copied(7), PutHow::Forget))));
         assert_eq!(after_leader("J").1, [OpenControls]);
         assert_eq!(after_leader("T").1, [ToggleTaskbar]);
         assert_eq!(after_leader("W").1, [GoToWaiting]);

@@ -438,6 +438,7 @@ The user asked for the third one on 2026-12-31, ahead of the order:
 
 - [x] `hide_taskbar`, off by default. It is back when wJump quits or crashes; a small process of its own waits for that
 - [x] Its hidden icons still open with leader, `u`. A list of all icons is stage 39
+- [x] It stays hidden: gone at once when Windows shows it, and see-through meanwhile. Its icons are clicked without it being seen
 
 **Later, maybe:** the number of notifications and login codes all the time (needs a constant watch, so measure first),
 several screens.
@@ -499,12 +500,12 @@ Built 2026-12-30. `Ctrl+Shift+Space`, or leader, `Shift+A`.
 - [x] A shortcut of its own opens the field; leader, `p` finds the same
 - [x] All apps, also from the Store. Reading the list took 0.8 s (186 apps), so it is read in the background and kept
 - [x] `Shift+Enter` starts an open app once more
-- [ ] `Enter` switches to an app that is open. Built, but still to be tried with real keys (`e2e.ps1 -Only launcher`)
+- [x] `Enter` switches to an app that is open
 - [x] It opens with the three last used and the favorites. The letters typed for something before bring it to the top
 - [x] The letters it learned count in every keyboard layout
 - [x] In the middle of the screen, with a longer list than the search has (`launch_rows`, 15). So are all lists to choose
       from: windows, actions, the leader key, marks and layouts
-- [ ] A tap on the Win key opens it, off by default. Built, still to be tried with real keys
+- [x] A tap on the Win key opens it, off by default
 - [x] Show in File Explorer
 - [ ] Start as administrator. Built, not tried: Windows asks on a screen that no test can reach
 - [x] Settings pages of Windows; lock, sleep, sign out, restart, shut down (the last three ask first). The power actions
@@ -526,14 +527,17 @@ Measured 2026-12-31: the list opens in 24-39 ms. 13.0 MB after searching for fil
 
 ## Stage 35: clipboard history
 
-- [ ] Texts, links and files, searchable; `Enter` pastes into the app that is active
-- [ ] Pictures, kept on the disk and not in memory
-- [ ] Never kept: what an app marks as private (password managers do), what wJump copies for its own work, and apps the
+- [x] Texts, links and files, searchable; `Enter` pastes into the app that is active
+- [x] Pictures, kept on the disk and not in memory
+- [x] Never kept: what an app marks as private (password managers do), what wJump copies for its own work, and apps the
       user excludes
-- [ ] Off until switched on. Has a limit in number and days, is encrypted on the disk, and is cleared with one command
-- [ ] Snippets: texts the user saved under a name
+- [x] Off until switched on. Has a limit in number and days, is encrypted on the disk, and is cleared with one command
+- [x] Snippets: texts the user saved under a name
 
 **Done when** a test shows that a text marked as private is never kept.
+
+Done 2026-12-31: a unit test and a test with real keys show it. Idle memory is the same with the history on (8.6 to 8.8 MB). Not tried:
+pasting a kept picture into another app.
 
 ## Stage 36: extensions for the launcher
 

@@ -15,6 +15,8 @@ mod desktop;
 mod dock;
 mod dock_menu;
 mod controls;
+mod copied;
+mod copied_host;
 mod controls_host;
 mod dock_window;
 mod extension;

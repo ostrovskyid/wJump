@@ -182,6 +182,12 @@ try {
   check('links are saved', await until(() => /^link = g \| Google \| https:\/\/a\.b\/\?q=%s\r?\nlink = w \| Wiki/m.test(readFileSync(config, 'utf8'))), readFileSync(config, 'utf8').match(/^link.*/m)?.[0]);
   await setLinks('');
   check('and removed again', await until(async () => !/^link =/m.test(readFileSync(config, 'utf8')) && await js(`document.getElementById('save').disabled`)));
+  await js(`document.getElementById('add-snippet').click()`);
+  await js(`(() => { const row = document.querySelector('.snippet'); row.querySelector('.name').value = 'Address'; row.querySelector('.steps').value = 'C:\\\\new\\nCity | 5'; refresh(); document.getElementById('clipboard_history').click(); document.getElementById('save').click(); })()`);
+  check('a snippet of two lines and the clipboard history are saved', await until(() => { const t = readFileSync(config, 'utf8'); return t.includes('snippet = Address | C:\\\\new\\nCity | 5') && t.includes('clipboard_history = true'); }), readFileSync(config, 'utf8').match(/^snippet.*/m)?.[0]);
+  check('and shown as they were', await until(() => js(`document.getElementById('save').disabled && document.querySelector('.snippet .steps').value === 'C:\\\\new\\nCity | 5'`)));
+  await js(`document.querySelector('.snippet button').click(); document.getElementById('clipboard_history').click(); document.getElementById('save').click()`);
+  check('and removed', await until(async () => !/^snippet/m.test(readFileSync(config, 'utf8')) && await js(`document.getElementById('save').disabled`)));
   await js(`go(pages.find(p => p.dataset.title === 'Leader keys'))`); // the wrong link led to its page
   await js(`document.getElementById('add').click()`);
   await press('KeyZ', 'я', 90, 0);

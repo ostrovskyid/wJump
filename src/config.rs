@@ -6,6 +6,7 @@ use crate::dock::{self, Button, Edge, Names, Part, Shown, Style};
 use crate::layer;
 use crate::model::{BarPlace, ListPlace, Place};
 use crate::select::By;
+use crate::copied::Snippet;
 use crate::links::Link;
 use crate::sequence::Sequence;
 use std::fmt::Write;
@@ -38,6 +39,12 @@ pub struct Config {
     pub keys: Keys,
     pub sequences: Vec<Sequence>,
     pub links: Vec<Link>,
+    pub snippets: Vec<Snippet>,
+    /// Keep what is copied: how many, for how many days, and not from these apps.
+    pub clipboard_history: bool,
+    pub clipboard_most: i32,
+    pub clipboard_days: i32,
+    pub clipboard_not_in: Vec<String>,
     /// The launcher finds files, too.
     pub find_files: bool,
     pub letters: String,
@@ -126,7 +133,7 @@ pub struct AppRules {
 
 /// These work outside of any app.
 const NOT_PER_APP: &[&str] = &[
-    "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "launch_hotkey", "launch_win", "alt_tab", "desktop_keys", "start_with_windows", "off_in", "layer", "layer_keys",
+    "hotkey", "scroll_hotkey", "leader", "leader_first", "switch_hotkey", "launch_hotkey", "launch_win", "alt_tab", "desktop_keys", "start_with_windows", "off_in", "clipboard_history", "clipboard_most", "clipboard_days", "clipboard_not_in", "layer", "layer_keys",
     "hide_taskbar", "dock", "dock_place", "dock_height", "dock_style", "dock_names", "dock_apps", "dock_buttons", "dock_tray", "dock_left", "dock_middle", "dock_right",
 ];
 
@@ -161,6 +168,11 @@ impl Default for Config {
             keys: Keys::default(),
             sequences: vec![],
             links: vec![],
+            snippets: vec![],
+            clipboard_history: false,
+            clipboard_most: 200,
+            clipboard_days: 7,
+            clipboard_not_in: vec![],
             find_files: true,
             letters: "SADFJKLEWCMPGH".into(),
             font_size: 13,
@@ -588,6 +600,14 @@ impl Config {
                     None => self.links.push(new),
                 }
             }
+            "snippet" => self.snippets.push(Snippet::parse(v)?),
+            "clipboard_history" => self.clipboard_history = parse_bool(v)?,
+            "clipboard_most" => self.clipboard_most = parse_number(v, 10, 1000)?,
+            "clipboard_days" => self.clipboard_days = parse_number(v, 1, 365)?,
+            "clipboard_not_in" => {
+                let names = v.split(',').filter(|n| !n.trim().is_empty());
+                self.clipboard_not_in = names.map(parse_app).collect::<Result<_, _>>()?;
+            }
             "off_in" => {
                 let names = v.split(',').filter(|n| !n.trim().is_empty());
                 self.off_in = names.map(parse_app).collect::<Result<_, _>>()?;
@@ -677,6 +697,9 @@ impl std::fmt::Display for Config {
         self.sequences.iter().try_for_each(|s| writeln!(f, "sequence = {s}"))?;
         self.links.iter().try_for_each(|l| writeln!(f, "link = {l}"))?;
         writeln!(f, "find_files = {}\n", self.find_files)?;
+        writeln!(f, "clipboard_history = {}\nclipboard_most = {}\nclipboard_days = {}\nclipboard_not_in = {}", self.clipboard_history, self.clipboard_most, self.clipboard_days, self.clipboard_not_in.join(", "))?;
+        self.snippets.iter().try_for_each(|s| writeln!(f, "snippet = {s}"))?;
+        writeln!(f)?;
         writeln!(f, "letters = {}\nfont_size = {}", self.letters, self.font_size)?;
         writeln!(f, "click_color = #{:06X}\ndouble_color = #{:06X}", self.click_color, self.double_color)?;
         writeln!(f, "right_color = #{:06X}\ndrag_color = #{:06X}", self.right_color, self.drag_color)?;
@@ -897,6 +920,11 @@ mod tests {
         let (c, problems) = Config::parse(text);
         assert_eq!((c.links.len(), c.find_files, problems.len()), (2, false, 0), "{problems:?}");
         assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        let (c, problems) = Config::parse("clipboard_history = on\nclipboard_most = 50\nclipboard_days = 3\nclipboard_not_in = KeePass.exe, bank\nsnippet = Address | Street 1\\nCity");
+        assert_eq!((c.clipboard_history, c.clipboard_most, c.clipboard_days, c.clipboard_not_in.join(" "), problems.len()), (true, 50, 3, "keepass bank".into(), 0));
+        assert_eq!(c.snippets[0].text, "Street 1\nCity");
+        assert_eq!(Config::parse(&c.to_string()), (c, vec![]));
+        assert!(!Config::default().clipboard_history, "off until switched on");
         let (c, problems) = Config::parse("link = g | A | https://a.b/%s\nlink = G | B | https://b.c/%s\nlink = x | C | https://b.c/");
         assert_eq!((c.links.len(), problems.len()), (1, 2), "{problems:?}");
         assert!(problems.iter().all(|p| p.starts_with("link: ")), "{problems:?}");
