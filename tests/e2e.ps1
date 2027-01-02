@@ -992,6 +992,28 @@ try {
     }
     if (-not $player.HasExited) { $player.Kill() }
     #endregion
+    #region today
+    # Nothing here touches the player or notifications.
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
+    $todo = [IO.Path]::ChangeExtension($config, 'todo'); $day = Get-Date -Format 'yyyy-MM-dd'
+    Leader 'E'; Check 'leader, E shows the panel for the day' (WaitFor { OverlayVisible } 1500); Start-Sleep -Milliseconds 200
+    Tap ([byte][char]'N'); TypeText 'TEA'; Tap $ENTER
+    Check 'N writes down something to do' (WaitFor { (Lines $todo) -contains "[ ] $day tea" } 1500)
+    Tap ([byte][char]'1'); Check 'its number ticks it off, and the panel stays' ((WaitFor { (Lines $todo) -contains "[x] $day tea" } 1500) -and (OverlayVisible))
+    Tap ([byte][char]'T'); TypeText '2S'; Tap $ENTER
+    Check 'T takes how long a timer runs' (WaitFor { (Lines $log) -contains 'timer' } 1500)
+    Check 'and it ends' (WaitFor { (Lines $log) -contains 'time is up' } 4000)
+    Start-Sleep -Milliseconds 300; FocusTarget; Leader 'E'; [void](WaitFor { OverlayVisible } 1500); Tap $ESC
+    Check 'Esc closes the panel' (WaitFor { -not (OverlayVisible) } 1000)
+    if ($canCopy) {
+        Set-Clipboard 'before'; Leader 'J'; [void](WaitFor { OverlayVisible } 1500); Start-Sleep -Milliseconds 500; Tap ([byte][char]'C'); Start-Sleep -Milliseconds 200
+        Tap ([byte][char]'P'); [void](WaitFor { (Get-Clipboard -Raw) -ne 'before' } 1500); $color = Get-Clipboard -Raw
+        # The message about it is at the edge of the window, not at the mouse.
+        $at = [Windows.Forms.Cursor]::Position; $one = [Drawing.Bitmap]::new(1, 1); $g = [Drawing.Graphics]::FromImage($one); $g.CopyFromScreen($at, [Drawing.Point]::Empty, $one.Size)
+        $pixel = $one.GetPixel(0, 0); $g.Dispose(); $one.Dispose()
+        Check 'the control panel finds a color, and P copies it' ($color -eq ('#{0:X2}{1:X2}{2:X2}' -f $pixel.R, $pixel.G, $pixel.B))
+    }
+    #endregion
     #region timer
     Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ndock = on`ndock_right = status, load, clock"
     LeaderPalette 'timer 2s'
@@ -1023,9 +1045,18 @@ try {
         Check "the wheel over the volume changes it ($before, $changed, $after, $(Volume))" ($changed -ne $before -and [Math]::Abs($after - $before) -le 1 -and (Volume) -eq $before)
     }
     [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
+    Check 'a click opens the control panel' ((WaitFor { OverlayVisible } 1500) -and (Active) -eq $hwnd)
+    # The window of wJump is larger by the shadow, the same on both sides.
+    $p = [int[]]::new(4); Start-Sleep -Milliseconds 300; [void][W.U]::GetWindowRect([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), $p)
+    Check "next to the click ($p, dock $r)" ($p[0] -lt $r[0] + 60 -and [Math]::Min([Math]::Abs($p[3] - $r[1]), [Math]::Abs($p[1] - $r[3])) -lt 60)
+    [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
+    Start-Sleep -Milliseconds 700; Check 'and a second one closes it' (-not (OverlayVisible))
+    Leader 'J'; [void](WaitFor { OverlayVisible } 1500); Start-Sleep -Milliseconds 300; [void][W.U]::GetWindowRect([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), $p)
+    Check "with keys it is in the middle ($p)" ([Math]::Abs(($p[0] + $p[2]) - ($r[0] + $r[2])) -lt 8); Tap $ESC; Start-Sleep -Milliseconds 200
+    [W.U]::mouse_event(8, 0, 0, 0, 0); [W.U]::mouse_event(16, 0, 0, 0, 0)
     $open = WaitFor { (Active) -ne $hwnd } 3000; Start-Sleep -Milliseconds 900
     if ($open) { Tap $ESC }
-    Check "a click opens the quick settings of Windows, and Esc leaves them" ($open -and (WaitFor { (Active) -eq $hwnd } 2000))
+    Check "a right-click opens the quick settings of Windows, and Esc leaves them" ($open -and (WaitFor { (Active) -eq $hwnd } 2000))
     #endregion
     #region controls
     # Only the volume, by one percent and back, and only if it is on: a change ends mute.

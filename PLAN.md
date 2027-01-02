@@ -395,9 +395,21 @@ A letter selects a line, `h` `l` turn it down or up, a number sets it exactly. L
 
 - [x] Volume, also of each app; microphone; music; battery; dark mode
 - [x] Brightness, Wi-Fi and Bluetooth, where the hardware allows it
-- [x] Sound output and night light only open the page of Windows: there is no official way to change them
+- [x] Sound output and night light switch at once (asked for 2027-01-02). Undocumented, so they open the page of Windows if that fails
 - [x] Tiles and sliders, each with a letter, for keys, clicks, dragging and the wheel (asked for 2027-01-02)
 - [x] Power mode, and quiet: do not disturb
+- [x] Screenshot, pick a color, cast, accessibility (2027-01-02)
+- [ ] Switching between two sound outputs, tried on a PC that has two
+
+## Stage 42: the day
+
+Asked for 2027-01-02, after the right side of Smooth. Leader, `E`, or a click on the clock. Panels opened with a click are next to it.
+
+- [x] What plays, with cover and place; a timer, and 25 minutes without notifications
+- [x] Things to do, with a reminder if they have a time; the month; the last three things copied
+- [x] The wheel of a touchpad changes the volume in the direction of the fingers
+
+**Left out:** appointments and a list of notifications inside it. Windows gives both only to apps with a package of their own.
 
 ## Stage 30: resource monitor and timer
 

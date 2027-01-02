@@ -23,6 +23,7 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -383,6 +384,21 @@ pub fn is_maximized(hwnd: HWND) -> bool {
 
 pub fn is_minimized(hwnd: HWND) -> bool {
     unsafe { IsIconic(hwnd) }.as_bool()
+}
+
+/// What is known of a wheel message that is handled now. None if it is from a mouse. True if the touchpad moves pages along with the
+/// fingers, as Windows does unless it is told otherwise: then fingers that go up turn the wheel down.
+pub fn follows_fingers(turned: i16) -> Option<bool> {
+    let mut source = INPUT_MESSAGE_SOURCE::default();
+    let said = unsafe { GetCurrentInputMessageSource(&mut source) }.is_ok() && source.deviceType == IMDT_TOUCHPAD;
+    // Not every touchpad says so, but a wheel has whole steps.
+    if !said && turned % WHEEL_DELTA as i16 == 0 {
+        return None;
+    }
+    let (mut other, mut size) = (0u32, 4u32);
+    let (key, to) = (w!(r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad"), Some((&raw mut other).cast()));
+    let _ = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("ScrollDirection"), RRF_RT_REG_DWORD, None, to, Some(&mut size)) };
+    Some(other == 0)
 }
 
 /// Date and time, as "2026-12-28 09:55".

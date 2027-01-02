@@ -70,6 +70,19 @@ impl Picture {
     }
 }
 
+/// The color of one place of the screen, as 0xRRGGBB. What was on top of it must be hidden already.
+pub fn color_at(x: i32, y: i32) -> u32 {
+    unsafe {
+        // Until the screen was drawn without us.
+        let _ = DwmFlush();
+        let _ = DwmFlush();
+        let dc = GetDC(None);
+        let found = GetPixel(dc, x, y).0;
+        ReleaseDC(None, dc);
+        (found & 0xFF) << 16 | (found & 0xFF00) | (found >> 16 & 0xFF)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

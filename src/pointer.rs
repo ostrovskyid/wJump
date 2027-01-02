@@ -83,6 +83,24 @@ fn key_of(word: &str) -> Option<(Key, bool)> {
     Some((key, false))
 }
 
+/// Adds up the turns of a wheel. A touchpad sends many small ones, which would all count as a whole one.
+#[derive(Default)]
+pub struct Wheel(i32);
+
+impl Wheel {
+    /// How many whole steps that makes, negative for down.
+    pub fn turn(&mut self, by: i16, touchpad: bool) -> i32 {
+        let whole = if touchpad { 60 } else { 120 };
+        if self.0.signum() != (by as i32).signum() {
+            self.0 = 0;
+        }
+        self.0 += by as i32;
+        let steps = self.0 / whole;
+        self.0 %= whole;
+        steps
+    }
+}
+
 /// True if the mouse was really moved since it was at `from`, not only touched.
 pub fn has_moved(from: (i32, i32), to: (i32, i32)) -> bool {
     (from.0 - to.0).abs().max((from.1 - to.1).abs()) > 3
@@ -128,5 +146,12 @@ mod tests {
         for help in [adjust::HELP, adjust::HELP_FIXED, grid::HELP, grid::HELP_AREA, grid::HELP_AREA_END, grid::HELP_DROP, grid::HELP_MISSING, grid::HELP_PART, hints::HELP_REPORT, mouse::HELP, scroll::HELP, scroll::HELP_MANY] {
             assert_eq!(keys_in(help).last().map(|k| k.1), Some(Key::Escape), "{help}");
         }
+    }
+
+    #[test]
+    fn small_turns_add_up() {
+        let mut w = Wheel::default();
+        assert_eq!([120, 240, -120].map(|t| w.turn(t, false)), [1, 2, -1]);
+        assert_eq!([20, 20, 20, 50, -20, -40].map(|t| w.turn(t, true)), [0, 0, 1, 0, 0, -1]);
     }
 }

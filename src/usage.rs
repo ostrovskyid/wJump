@@ -45,6 +45,7 @@ const TIPS: &[(&str, &str)] = &[
     ("key_middle", "Open a link in a new tab, or close a tab"),
     ("key_desktops", "Go to another desktop, or take the window there"),
     ("key_controls", "Turn down one loud app, or the brightness"),
+    ("key_today", "Write down what to do, and be reminded of it"),
     ("key_load", "See why the PC is slow, and close what makes it slow"),
     ("key_sound", "Pause the music without leaving your work"),
     ("key_notifications", "Answer or dismiss a message while it shows"),

@@ -3,17 +3,18 @@
 
 use crate::controls::{Control, Value, What};
 use crate::signs::Battery;
-use crate::{apps, desktop};
+use crate::{apps, desktop, night_light};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use windows::core::{s, w, IUnknown, IUnknown_Vtbl, Interface, Result, GUID, HRESULT, PCWSTR, PWSTR};
+use windows::core::{s, w, IUnknown, IUnknown_Vtbl, Interface, Result, BSTR, GUID, HRESULT, HSTRING, PCWSTR, PWSTR};
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::*;
@@ -63,6 +64,12 @@ impl Host {
     }
 
     pub fn set(&self, what: What, value: Value) {
+        if what == What::Output {
+            // The apps have a volume for each output.
+            let _ = self.sound.send((what, value));
+            let _ = self.apps.send((what, value));
+            return;
+        }
         let to = match what {
             What::Volume | What::Microphone => &self.sound,
             What::App(_) => &self.apps,
@@ -121,19 +128,33 @@ fn work_on_sound(tell: &Tell, orders: Receiver<Order>) {
         let v = v.as_ref()?;
         Some(level(v.GetMasterVolumeLevelScalar().ok()?, v.GetMute().ok()?.as_bool()))
     };
-    let (speaker, microphone) = (volume(eRender), volume(eCapture));
+    let (mut speaker, microphone) = (volume(eRender), volume(eCapture));
+    let outputs = outputs();
     let mut found = vec![];
     found.extend(read(&speaker).map(|v| Control::new(What::Volume, "Volume", v)));
     found.extend(read(&microphone).map(|v| Control::new(What::Microphone, "Microphone", v)));
     found.extend([
         Control::new(What::Play, "Play or pause", Value::Button),
-        Control::new(What::Output, "Sound output", Value::Page("ms-settings:sound")),
-        Control::new(What::NightLight, "Night light", Value::Page("ms-settings:nightlight")),
+        match outputs.iter().position(|o| o.2) {
+            Some(at) if outputs.len() > 1 => Control::choice(What::Output, "Sound output", at, outputs.iter().map(|o| o.1.clone()).collect()),
+            _ => Control::new(What::Output, "Sound output", Value::Page("ms-settings:sound")),
+        },
+        Control::new(What::NightLight, "Night light", night_light().map_or(Value::Page("ms-settings:nightlight"), Value::Switch)),
+        Control::new(What::Screenshot, "Screenshot", Value::Page("ms-screenclip:")),
+        Control::new(What::Color, "Pick color", Value::Color),
+        Control::new(What::Cast, "Cast", Value::Page("ms-settings-connectabledevices:devicediscovery")),
+        Control::new(What::Accessibility, "Accessibility", Value::Page("ms-settings:easeofaccess")),
     ]);
     found.extend(is_dark().map(|on| Control::new(What::Dark, "Dark mode", Value::Switch(on))));
     tell.that(found);
 
     obey(orders, |what, value| unsafe {
+        if let (What::Output, Value::Choice(at, _)) = (what, value) {
+            if outputs.get(at as usize).is_some_and(|o| use_output(&o.0)) {
+                speaker = volume(eRender);
+                tell.that(read(&speaker).map(|v| Control::new(What::Volume, "Volume", v)).into_iter().collect());
+            }
+        }
         let Value::Level { at, muted } = value else { return };
         if let Some(v) = if what == What::Volume { &speaker } else { &microphone } {
             let _ = v.SetMasterVolumeLevelScalar(at as f32 / 100.0, std::ptr::null());
@@ -143,13 +164,22 @@ fn work_on_sound(tell: &Tell, orders: Receiver<Order>) {
 }
 
 fn work_on_apps(tell: &Tell, orders: Receiver<Order>) {
-    let apps = device(eRender).and_then(|s| apps_with_sound(&s).ok()).unwrap_or_default();
-    let lines = apps.iter().enumerate().filter_map(|(i, (name, sessions))| unsafe {
-        let one = sessions.first()?;
-        Some(Control::new(What::App(i), name, level(one.GetMasterVolume().ok()?, one.GetMute().ok()?.as_bool())))
-    });
-    tell.that(lines.collect());
+    let read = || {
+        let apps = device(eRender).and_then(|s| apps_with_sound(&s).ok()).unwrap_or_default();
+        let lines = apps.iter().enumerate().filter_map(|(i, (name, sessions))| unsafe {
+            let one = sessions.first()?;
+            Some(Control::new(What::App(i), name, level(one.GetMasterVolume().ok()?, one.GetMute().ok()?.as_bool())))
+        });
+        tell.that(lines.collect());
+        apps
+    };
+    let mut apps = read();
     obey(orders, |what, value| unsafe {
+        if what == What::Output {
+            // The apps need a moment to follow.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            apps = read();
+        }
         let (What::App(i), Value::Level { at, muted }) = (what, value) else { return };
         for s in apps.get(i).iter().flat_map(|a| &a.1) {
             let _ = s.SetMasterVolume(at as f32 / 100.0, std::ptr::null());
@@ -201,7 +231,7 @@ fn apps_with_sound(speakers: &IMMDevice) -> Result<Vec<(String, Vec<ISimpleAudio
 fn work_on_devices(tell: &Tell, orders: Receiver<Order>) {
     // These two take a millisecond.
     let quiet = Quiet::new();
-    let mut lines: Vec<_> = power_mode().map(|at| Control::new(What::Power, "Power mode", Value::Choice(at, POWER_NAMES))).into_iter().collect();
+    let mut lines: Vec<_> = power_mode().map(|at| Control::choice(What::Power, "Power mode", at.into(), POWER_NAMES.map(String::from).into())).into_iter().collect();
     lines.extend(quiet.as_ref().and_then(Quiet::is_on).map(|on| Control::new(What::Quiet, "Quiet", Value::Switch(on))));
     tell.that(lines);
 
@@ -228,6 +258,7 @@ fn work_on_devices(tell: &Tell, orders: Receiver<Order>) {
         (What::Brightness, Value::Level { at, .. }) => laptop.iter().for_each(|l| l.set(at)),
         (What::Screen(i), Value::Level { at, .. }) => screens.0.get(i).into_iter().for_each(|s| s.set(at)),
         (What::Dark, Value::Switch(on)) => set_dark(on),
+        (What::NightLight, Value::Switch(on)) => set_night_light(on),
         (What::Quiet, Value::Switch(on)) => quiet.iter().for_each(|q| q.set(on)),
         (What::Power, Value::Choice(at, _)) => set_power_mode(at),
         (What::Wifi | What::Bluetooth, Value::Switch(on)) => {
@@ -354,7 +385,7 @@ fn set_dark(on: bool) {
     unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), what, SMTO_ABORTIFHUNG, 200, None) };
 }
 
-const POWER_NAMES: &[&str] = &["Saves energy", "Balanced", "Fast"];
+const POWER_NAMES: [&str; 3] = ["Saves energy", "Balanced", "Fast"];
 /// What Windows 11 calls best efficiency, balanced and best performance.
 const POWER_MODES: [GUID; 3] = [
     GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a),
@@ -389,6 +420,96 @@ fn set_power_mode(at: u8) {
     if let Some(mut id) = POWER_MODES.get(at as usize).copied() {
         power_call(true, &mut id);
     }
+}
+
+const NIGHT_LIGHT: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate");
+
+fn night_light_data() -> Option<Vec<u8>> {
+    let (mut data, mut size) = (vec![0u8; 1024], 1024u32);
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, NIGHT_LIGHT, w!("Data"), RRF_RT_REG_BINARY, None, Some(data.as_mut_ptr().cast()), Some(&mut size)) };
+    data.truncate(size as usize);
+    read.is_ok().then_some(data)
+}
+
+/// None if Windows keeps it in a way we don't know.
+fn night_light() -> Option<bool> {
+    night_light::is_on(&night_light_data()?)
+}
+
+/// Windows watches the value and follows.
+fn set_night_light(on: bool) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Some(new) = night_light_data().and_then(|d| night_light::with(&d, on, now)) {
+        let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, NIGHT_LIGHT, w!("Data"), REG_BINARY.0, Some(new.as_ptr().cast()), new.len() as u32) };
+    }
+}
+
+/// The id of each output that can be used now, its name, and whether it is in use.
+fn outputs() -> Vec<(HSTRING, String, bool)> {
+    const NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
+    let id = |d: &IMMDevice| unsafe {
+        let text = d.GetId().ok()?;
+        let id = HSTRING::from_wide(text.as_wide());
+        CoTaskMemFree(Some(text.0 as *const _));
+        Some(id)
+    };
+    let all = || unsafe {
+        let now = device(eRender).as_ref().and_then(id);
+        let all = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let one = |i| {
+            let device = all.Item(i).ok()?;
+            let name = BSTR::try_from(&device.OpenPropertyStore(STGM_READ).ok()?.GetValue(&NAME).ok()?).ok()?.to_string();
+            let id = id(&device)?;
+            let is_used = now.as_ref() == Some(&id);
+            Some((id, name, is_used))
+        };
+        Result::Ok((0..all.GetCount()?).filter_map(one).collect())
+    };
+    all().unwrap_or_default()
+}
+
+/// Undocumented like `Quiet`, but the same since Windows 7.
+fn use_output(id: &HSTRING) -> bool {
+    const CLASS: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const ID: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    #[repr(C)]
+    struct Calls {
+        base: IUnknown_Vtbl,
+        others: [usize; 10],
+        set_default: unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
+    }
+    unsafe {
+        let Ok(object) = CoCreateInstance::<_, IUnknown>(&CLASS, None, CLSCTX_ALL) else { return false };
+        let mut out = std::ptr::null_mut();
+        if object.query(&ID, &mut out).is_err() || out.is_null() {
+            return false;
+        }
+        let object = IUnknown::from_raw(out);
+        let calls = &**object.as_raw().cast::<*const Calls>();
+        [eConsole, eMultimedia, eCommunications].into_iter().all(|role| (calls.set_default)(object.as_raw(), PCWSTR(id.as_ptr()), role).is_ok())
+    }
+}
+
+/// True while notifications are off because of `focus`, so it never ends what the user turned on.
+static FOCUS: AtomicBool = AtomicBool::new(false);
+
+/// No notifications while a timer for that runs.
+pub fn focus(on: bool) -> Option<std::thread::JoinHandle<()>> {
+    if !on && !FOCUS.load(Relaxed) {
+        return None;
+    }
+    Some(std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if let Some(quiet) = Quiet::new() {
+            if on && quiet.is_on() == Some(false) {
+                quiet.set(true);
+                FOCUS.store(true, Relaxed);
+            } else if !on && FOCUS.swap(false, Relaxed) {
+                quiet.set(false);
+            }
+        }
+        CoUninitialize();
+    }))
 }
 
 /// "Do not disturb" of Windows. Undocumented, so it is asked for by its exact id, and there is none if Windows changes it.

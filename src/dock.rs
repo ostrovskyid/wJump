@@ -235,7 +235,7 @@ pub enum Go {
     Now,
     /// The list of the heaviest apps.
     Load,
-    /// These three open the quick settings of Windows.
+    /// These three open the control panel.
     Network,
     Volume,
     Battery,
@@ -375,6 +375,21 @@ pub enum Outcome {
     Menu(Go),
     /// Changes places with the one on its right, or else on its left.
     Move { right: bool },
+}
+
+/// The panel that a click on this opens. Another click closes it.
+pub fn panel_of(go: Go) -> Option<Command> {
+    match go {
+        Go::Network | Go::Volume | Go::Battery => Some(Command::Controls),
+        Go::Clock => Some(Command::Today),
+        Go::Load => Some(Command::Load),
+        _ => None,
+    }
+}
+
+/// True if a right-click opens the same of Windows: its quick settings, or its calendar with the notifications.
+pub fn has_windows_own(go: Go) -> bool {
+    matches!(go, Go::Network | Go::Volume | Go::Battery | Go::Clock | Go::Date)
 }
 
 /// True if there is a menu for it.

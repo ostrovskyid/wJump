@@ -101,6 +101,7 @@ struct Scene {
     load: Option<(u8, u8)>,
 }
 
+thread_local!(static WHEEL: RefCell<crate::pointer::Wheel> = RefCell::default());
 thread_local! {
     static SCENE: RefCell<Scene> = RefCell::default();
     /// Set by Windows' messages, for the next look.
@@ -929,7 +930,7 @@ fn language() -> Option<String> {
 }
 
 /// As the user has it in Windows.
-fn time() -> String {
+pub fn time() -> String {
     let mut text = [0u16; 40];
     let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, None, Some(&mut text)) };
     text_of(&text, n)
@@ -1014,7 +1015,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             }
         }
         WM_RBUTTONUP => {
-            let go = at().filter(|&go| dock::has_menu(go));
+            let go = at().filter(|&go| dock::has_menu(go) || dock::has_windows_own(go));
             if go.is_some() {
                 SCENE.with(|s| s.try_borrow_mut().iter_mut().for_each(|s| s.click = go));
                 let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_DOCK_CLICKED, WPARAM(1), LPARAM(0));
@@ -1023,7 +1024,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         // As on the taskbar.
         WM_MOUSEWHEEL if at() == Some(Go::Volume) => {
             let turned = (w.0 >> 16) as i16;
-            let _ = action::sound(if turned > 0 { Command::VolumeUp } else { Command::VolumeDown });
+            let flips = desktop::follows_fingers(turned);
+            let steps = WHEEL.with_borrow_mut(|w| w.turn(turned, flips.is_some())) * if flips == Some(true) { -1 } else { 1 };
+            for _ in 0..steps.abs() {
+                let _ = action::sound(if steps > 0 { Command::VolumeUp } else { Command::VolumeDown });
+            }
         }
         WM_LBUTTONDOWN => {
             let go = at();

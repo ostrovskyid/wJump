@@ -14,10 +14,12 @@ pub enum Outcome {
     ClickAndEnd,
     /// Press the button and keep it down, or let go of it.
     ToggleHold,
+    /// Copy the color of this place.
+    Color,
 }
 
 pub const HELP: &str =
-    "Mouse:  H J K L  move   Shift  far   Ctrl  fine   Space  click   D  double   R  right   C  middle   V  hold   Esc";
+    "Mouse:  H J K L  move   Shift  far   Ctrl  fine   Space  click   D  double   R  right   C  middle   V  hold   P  copy color   Esc";
 
 pub fn key(p: Press) -> Outcome {
     let step = match (p.mods.ctrl, p.mods.shift) {
@@ -38,6 +40,7 @@ pub fn key(p: Press) -> Outcome {
         Key::Letter('R') => Outcome::Click(Action::RightClick),
         Key::Letter('C') => Outcome::Click(Action::MiddleClick),
         Key::Letter('V') => Outcome::ToggleHold,
+        Key::Letter('P') => Outcome::Color,
         _ => Outcome::Ignore,
     }
 }

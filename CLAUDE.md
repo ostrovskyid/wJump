@@ -70,6 +70,9 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/dock.rs` | the dock: what is on it, numbers of windows, places, walking along it. No Windows code |
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
 | `src/controls.rs`, `src/controls_host.rs` | the control panel: its tiles, sliders, their places and keys, and the threads that read and set them. The first has no Windows code |
+| `src/board.rs` | panels of tiles, sliders and lines: where each goes. Used by the control panel and the day. No Windows code |
+| `src/today.rs`, `src/today_host.rs` | the panel for the day: keys, things to do, month; and the thread that reads what plays. The first has no Windows code |
+| `src/night_light.rs` | the value in which Windows keeps its night light. No Windows code |
 | `src/load.rs`, `src/load_host.rs` | processor and memory for the dock, and the list of the heaviest apps with its thread. The first has no Windows code |
 | `src/signs.rs`, `src/signs_host.rs` | network, volume and battery on the dock: their pictures, and the thread that Windows tells about changes. The first has no Windows code |
 | `src/timer.rs` | what `timer 10 tea` means, and how the time left is shown. No Windows code |
@@ -314,6 +317,13 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   `MSG_CLICKED`, posted once until it is taken, or a second one would count as a click next to the panel. Text on a slider is drawn twice, clipped.
 - **Quiet** uses an undocumented interface of Windows, by its exact id, and the power mode two calls that Windows 10 lacks: both are
   left out of the panel where they are missing. Never link `powrprof` calls directly.
+- **Sound output and night light** are undocumented. Night light is written only if the value looks exactly as known (`night_light::with`), else
+  its tile opens the settings. The registry that Claude's own shell sees is a private copy, so test it from a terminal of the user.
+- **Wheel over a volume:** a touchpad sends many small turns, and turned around if pages follow the fingers (`follows_fingers`, `Wheel`). Lists
+  keep the direction that Windows sends.
+- **Panels opened with a click** go next to it (`App::clicked`), which lives until `end`. All others go where lists open.
+- **Today:** the thread that reads the player ends with the panel. Titles and things to do never go to the log. No timer runs unless something
+  has a time today. Focus turns quiet off again only if it turned it on (`FOCUS`). Tests never press the keys for music.
 - **Load:** the dock reads two numbers every fifth tick (`measure`), and the tick stops while it hides. Processes are looked at only while
   the list is open. An app is chosen by its program, never by its place, and nothing changes while the list asks before closing.
 - **Timer:** what it is for is private. Its text waits until hints are gone (`ring`).

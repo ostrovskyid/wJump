@@ -17,6 +17,8 @@ pub const MSG_TRAY_LOST: u32 = WM_APP + 22;
 pub enum Choice {
     Settings,
     Tutor,
+    Controls,
+    Today,
     Quit,
 }
 
@@ -89,6 +91,9 @@ impl Tray {
         unsafe {
             let menu = CreatePopupMenu().ok()?;
             let add = |id: usize, text: PCWSTR| AppendMenuW(menu, MF_STRING, id, text);
+            let _ = add(4, w!("Control panel"));
+            let _ = add(5, w!("Today"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = add(1, w!("Settings"));
             let _ = add(3, w!("Practise the keys"));
             let _ = add(2, w!("Quit wJump"));
@@ -103,6 +108,8 @@ impl Tray {
                 1 => Some(Choice::Settings),
                 2 => Some(Choice::Quit),
                 3 => Some(Choice::Tutor),
+                4 => Some(Choice::Controls),
+                5 => Some(Choice::Today),
                 _ => None,
             }
         }

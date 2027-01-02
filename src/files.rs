@@ -5,6 +5,7 @@ use crate::habits::Habits;
 use crate::letters::Letters;
 use crate::report;
 use crate::scenes::Scenes;
+use crate::today::Tasks;
 use crate::training::Progress;
 use crate::usage::Usage;
 use std::io;
@@ -67,6 +68,15 @@ pub fn load_scenes(config: &Path) -> Scenes {
 
 pub fn save_scenes(config: &Path, all: &Scenes) -> io::Result<()> {
     write(&scenes(config), &all.to_string())
+}
+
+/// What is to do, also next to the settings. The user can change it with any editor.
+pub fn load_tasks(config: &Path) -> Tasks {
+    Tasks::parse(&std::fs::read_to_string(config.with_extension("todo")).unwrap_or_default())
+}
+
+pub fn save_tasks(config: &Path, all: &Tasks) -> io::Result<()> {
+    write(&config.with_extension("todo"), &all.to_string())
 }
 
 /// How often commands were used, also next to the settings.

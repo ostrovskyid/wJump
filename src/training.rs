@@ -210,6 +210,7 @@ const MOUSE: Fixed = &[
     ("right_click", "Right-click", "r"),
     ("middle", "Middle-click", "c"),
     ("hold", "Hold the button, or let go", "v"),
+    ("color", "Copy the color at the mouse", "p"),
 ];
 /// Walking along the dock.
 const DOCK: Fixed = &[
@@ -234,6 +235,20 @@ const CONTROLS: Fixed = &[
     ("bluetooth", "Choose Bluetooth", "t"),
     ("power", "Choose the power mode", "r"),
     ("quiet", "Choose quiet: no notifications", "q"),
+    ("night", "Choose the night light", "n"),
+    ("output", "Choose where the sound goes", "o"),
+    ("color", "Copy a color from the screen", "c"),
+    ("screenshot", "Take a screenshot", "s"),
+];
+const TODAY: Fixed = &[
+    ("add", "Add something to do", "n"),
+    ("done", "Tick off the second thing to do", "2"),
+    ("five", "Start a timer of 5 minutes", "a"),
+    ("focus", "25 minutes without notifications", "d"),
+    ("timer", "Type how long a timer runs", "t"),
+    ("play", "Pause what plays", "p"),
+    ("month", "Show the next month", "right"),
+    ("missed", "Go to the last notifications", "i"),
 ];
 const STEPS: Fixed = &[
     ("left", "Move the window left", "h left"),
@@ -292,6 +307,7 @@ pub fn cards(c: &Config) -> Vec<Card> {
     let modes = [
         ("Dock", "dock", if has_dock { DOCK } else { &[] }),
         ("Control panel", "controls", CONTROLS),
+        ("Today", "today", TODAY),
         ("What needs processor and memory", "load", LOAD),
         ("While hints show", "hints", if c.type_names { HINTS_BY_NAME } else { HINTS }),
         ("List of windows", "list", SWITCHER),
@@ -706,7 +722,17 @@ mod tests {
             ("left", M::Move(-20, 0)), ("down", M::Move(0, 20)), ("up", M::Move(0, -20)), ("right", M::Move(20, 0)),
             ("far", M::Move(120, 0)), ("little", M::Move(2, 0)), ("click", M::Click(Action::Click)), ("leave", M::ClickAndEnd),
             ("double", M::Click(Action::DoubleClick)), ("right_click", M::Click(Action::RightClick)),
-            ("middle", M::Click(Action::MiddleClick)), ("hold", M::ToggleHold),
+            ("middle", M::Click(Action::MiddleClick)), ("hold", M::ToggleHold), ("color", M::Color),
+        ]);
+        use crate::today::{Music, Outcome as T, Tasks, Today};
+        let today = |p| {
+            let tasks = Tasks::parse("[ ] 2027-01-02 a\n[ ] 2027-01-02 b");
+            Today { tasks, music: Some(Music::default()), ..Default::default() }.key(p)
+        };
+        use crate::commands::Command;
+        check(TODAY, today, &[
+            ("add", T::Redraw), ("done", T::Save), ("five", T::Timer("5".into())), ("focus", T::Focus), ("timer", T::Redraw),
+            ("play", T::Do(Command::PlayPause)), ("month", T::Redraw), ("missed", T::Do(Command::History)),
         ]);
         let on_dock = |p| {
             let item = |go| dock::Item { go, number: None, keys: String::new(), text: String::new(), active: false };

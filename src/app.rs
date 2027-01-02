@@ -13,7 +13,7 @@ use crate::model::{Action, BarPlace, Element, FileHow, MenuItem, PutHow, Find, F
 use crate::picture::Picture;
 use crate::now::Now;
 use crate::now_host::{self, Watch};
-use crate::overlay::{scale, Icon, Item, Overlay, Row, Tile, MSG_CLICKED, MSG_TURNED};
+use crate::overlay::{scale, Icon, Item, Overlay, Row, MSG_CLICKED, MSG_TURNED};
 use crate::pointer::{self, Under};
 use crate::desktop::MouseInput;
 use crate::input::{Key, Mods, Press};
@@ -27,11 +27,13 @@ use crate::select::{Purpose, Select, Target};
 use crate::sequence::{pick, Pick, Sequence, Step};
 use crate::session::{Effect, Mode, Session, Slot};
 use crate::dock::{self, Edge, Does, Go, Part, Shown};
-use crate::controls::{self, Panel as Controls, Value, What};
+use crate::controls::{self, Panel as Controls, What};
 use crate::controls_host::{self, Host, MSG_CONTROLS};
 use crate::dock_menu::{self, About, Menu};
 use crate::find_files::{self, Finder, MSG_FILES};
 use crate::load_host::{self, MSG_LOAD};
+use crate::today::{Tasks, Today};
+use crate::today_host::{self, MSG_TODAY};
 use crate::signs_host::MSG_SIGNS;
 use crate::dock_window::{self, Dock, MSG_DOCK_CLICKED, MSG_DOCK_DRAGGED, MSG_DOCK_NAMES, MSG_DOCK_TOUCHED};
 use crate::switcher::{self, Switcher, Wanted};
@@ -96,6 +98,10 @@ const MESSAGE_TIMER: usize = 2;
 const MESSAGE_MS: u32 = 1500;
 /// The timer of the user is done.
 const RING_TIMER: usize = 23;
+/// Something to do has a time.
+const TASK_TIMER: usize = 24;
+/// The PC can sleep in between, which stops timers.
+const TASK_MS: u128 = 5 * 60_000;
 const RING_MS: u32 = 15_000;
 /// How long clicks and the wheel that we send may take to get to the window behind us.
 const ASIDE: Duration = Duration::from_millis(80);
@@ -249,6 +255,15 @@ struct App {
     finder: Option<Finder>,
     /// While what is copied is kept.
     copied: Option<copied_host::Host>,
+    /// While the panel for the day is showing.
+    today: Option<today_host::Host>,
+    /// What was clicked to open the panel that is showing, which then opens next to it.
+    clicked: Option<Rect>,
+    /// The panel that a click next to it closed, and when.
+    closed: Option<(Command, Instant)>,
+    tasks: Tasks,
+    /// Until when things to do were looked at: the day, and the minute.
+    reminded: (i32, u16),
     /// While that list is showing.
     load: Option<load_host::Host>,
     /// The settings window is recording a hotkey, so ours are off.
@@ -331,6 +346,11 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         load: None,
         finder: None,
         copied: None,
+        today: None,
+        clicked: None,
+        closed: None,
+        tasks: files::load_tasks(&config_path),
+        reminded: { let now = today_host::clock(); (now.day, now.minute) },
         config_path,
         base: Config::default(),
         config: Config::default(),
@@ -373,6 +393,7 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
     app.layouts.get(); // so the first search does not wait for it
     app.read_icons();
     apps::prepare();
+    app.remind();
     app.log("ready");
     unsafe {
         let mut msg = MSG::default();
@@ -382,9 +403,16 @@ pub fn run(config_path: PathBuf, log: Option<&str>) -> Result<()> {
         }
     }
     app.end();
+    controls_host::focus(false).into_iter().for_each(|t| _ = t.join());
     app.copied = None;
     app.save_letters();
     Ok(())
+}
+
+fn look_at_clock(panel: &mut Today) {
+    panel.now = today_host::clock();
+    panel.clock = crate::dock_window::time();
+    panel.timer = now_host::timer_left().filter(|t| !t.0.is_zero()).map(|t| timer::left(t.0));
 }
 
 fn seconds() -> u64 {
@@ -473,6 +501,7 @@ impl App {
             MSG_FILES => self.files_found(),
             WM_CLIPBOARDUPDATE => self.copied.iter().for_each(copied_host::Host::look),
             MSG_CONTROLS => self.controls_found(),
+            MSG_TODAY => self.today_found(),
             MSG_ICONS => self.icons_found(),
             MSG_EXTENSION => self.extension_told(),
             // While keys are captured, our own hotkeys arrive here. Pressed again, they close the hints.
@@ -512,6 +541,7 @@ impl App {
             WM_TIMER if msg.wParam.0 == RECORD_TIMER => self.stop_recording(),
             keyboard::MSG_UNHOOK => self.keyboard.unhook_if_idle(),
             WM_TIMER if msg.wParam.0 == RING_TIMER => self.ring(),
+            WM_TIMER if msg.wParam.0 == TASK_TIMER => self.remind(),
             WM_TIMER if msg.wParam.0 == MESSAGE_TIMER => self.hide_message(),
             WM_TIMER if msg.wParam.0 == WATCH_TIMER => self.watch(),
             WM_INPUT => match desktop::mouse_input(msg.lParam) {
@@ -541,15 +571,28 @@ impl App {
             }
             MSG_DOCK_CLICKED => {
                 if let Some(go) = self.dock.as_ref().and_then(Dock::take_click) {
+                    // The same click can have closed it already, when the button went down.
+                    let before = self.closed.take().filter(|c| c.1.elapsed() < Duration::from_secs(1)).map(|c| c.0);
+                    let showing = self.panel_showing().or(before);
+                    let showing = showing.is_some() && showing == crate::dock::panel_of(go);
                     self.end();
-                    if msg.wParam.0 == 1 {
+                    if msg.wParam.0 == 1 && crate::dock::has_windows_own(go) {
+                        let key = if matches!(go, Go::Clock | Go::Date) { VK_N } else { VK_A };
+                        self.report("panel of Windows", action::with_win(key));
+                    } else if msg.wParam.0 == 1 {
                         self.after_leader(|_| Effect::DockMenu(go));
+                    } else if showing {
+                        // A second click only closes it.
                     } else {
+                        self.clicked = self.dock.as_ref().and_then(|d| d.place_of(go));
                         self.open_dock_item(go);
+                        if self.running.is_none() {
+                            self.clicked = None;
+                        }
                     }
                 }
             }
-            MSG_TURNED => self.turned(msg.wParam.0 == 1),
+            MSG_TURNED => self.turned(msg.wParam.0 == 1, msg.lParam.0 == 1),
             tray::MSG_TRAY => self.tray_event(msg.lParam.0 as u32),
             tray::MSG_TRAY_LOST => {
                 self.tray.add();
@@ -724,6 +767,7 @@ impl App {
         let hwnd = Some(self.overlay.hwnd);
         match timer::parse(text) {
             Some((time, label)) => {
+                controls_host::focus(label == "focus");
                 now_host::set_timer(Some((Instant::now() + time, label)));
                 unsafe { SetTimer(hwnd, RING_TIMER, time.as_millis() as u32, None) };
                 self.log("timer");
@@ -731,6 +775,7 @@ impl App {
             }
             None if text.trim().is_empty() && now_host::set_timer(None) => {
                 let _ = unsafe { KillTimer(hwnd, RING_TIMER) };
+                controls_host::focus(false);
                 self.log("timer stopped");
                 self.message(target, "The timer is stopped");
             }
@@ -753,6 +798,7 @@ impl App {
         if !std::mem::replace(&mut self.rang, true) {
             let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
             self.log("time is up");
+            controls_host::focus(false);
         }
         // The text waits until hints are done, as it would take their place.
         if self.running.is_some() {
@@ -764,6 +810,61 @@ impl App {
         self.message(desktop::active(), &if label.is_empty() { "Time is up".into() } else { format!("Time is up:  {label}") });
         unsafe { SetTimer(hwnd, MESSAGE_TIMER, RING_MS, None) };
         self.look_at_dock(true);
+    }
+
+    /// Shows what is to do once its time has come.
+    fn remind(&mut self) {
+        let hwnd = Some(self.overlay.hwnd);
+        let now = today_host::clock();
+        let after = (self.reminded.0 == now.day).then_some(self.reminded.1);
+        let due = self.tasks.due(now.day, after, now.minute);
+        // The text waits until hints are done, as with the timer.
+        if !due.is_empty() && self.running.is_some() {
+            unsafe { SetTimer(hwnd, TASK_TIMER, 500, None) };
+            return;
+        }
+        self.reminded = (now.day, now.minute);
+        if !due.is_empty() {
+            let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
+            self.log("reminded");
+            self.message(desktop::active(), &due.join("    "));
+            unsafe { SetTimer(hwnd, MESSAGE_TIMER, RING_MS, None) };
+        }
+        self.wait_for_task(now);
+    }
+
+    /// Without anything that has a time, no timer runs.
+    fn wait_for_task(&mut self, now: crate::today::Clock) {
+        let hwnd = Some(self.overlay.hwnd);
+        match self.tasks.next(now) {
+            Some(left) => unsafe { _ = SetTimer(hwnd, TASK_TIMER, (left.as_millis() + 50).min(TASK_MS) as u32, None) },
+            None => unsafe { _ = KillTimer(hwnd, TASK_TIMER) },
+        }
+    }
+
+    fn open_today(&mut self, target: HWND) {
+        let now = today_host::clock();
+        // The user can have changed the file.
+        self.tasks = files::load_tasks(&self.config_path);
+        self.tasks.tidy(now.day);
+        let copied = self.copied.as_ref().map(|c| c.entries().iter().take(3).map(|e| (e.id, e.title(), c.age(e.id))).collect());
+        let mut panel = Today { copied, tasks: self.tasks.clone(), week_starts: today_host::week_starts(), ..Default::default() };
+        look_at_clock(&mut panel);
+        let host = today_host::Host::new(unsafe { GetCurrentThreadId() }, self.overlay.cover_size(target));
+        if let Some(r) = &mut self.running {
+            r.session.mode = Mode::Today(Box::new(panel));
+            self.today = Some(host);
+        }
+        self.log("today");
+        self.redraw();
+    }
+
+    fn today_found(&mut self) {
+        let Some(music) = self.today.as_ref().and_then(today_host::Host::found) else { return };
+        let Some(Mode::Today(panel)) = self.running.as_mut().map(|r| &mut r.session.mode) else { return };
+        panel.music = music;
+        look_at_clock(panel);
+        self.redraw();
     }
 
     fn controls_found(&mut self) {
@@ -879,8 +980,9 @@ impl App {
             Go::Desktop(number) => self.desktop_done(desktop::active(), virtual_desktop::go(virtual_desktop::To::Number(number))),
             Go::Now => self.act_on_now(desktop::active()),
             Go::Language => self.report("language", action::with_win(VK_SPACE)),
-            Go::Network | Go::Volume | Go::Battery => self.report("quick settings", action::with_win(VK_A)),
-            Go::Date | Go::Clock => self.report("calendar", action::with_win(VK_N)),
+            Go::Network | Go::Volume | Go::Battery => self.after_leader(|s| s.command(Command::Controls)),
+            Go::Clock => self.after_leader(|s| s.command(Command::Today)),
+            Go::Date => self.report("calendar", action::with_win(VK_N)),
         }
     }
 
@@ -1123,7 +1225,11 @@ impl App {
             WM_LBUTTONUP => Some(Choice::Settings),
             WM_RBUTTONUP => {
                 self.end(); // or the hints would keep the keys from the menu
+                let (x, y) = desktop::mouse();
                 let choice = self.tray.menu();
+                if matches!(choice, Some(Choice::Controls | Choice::Today)) {
+                    self.clicked = Some(Rect::new(x, y, x, y));
+                }
                 // The message for this may have come while the menu was open, which drops it.
                 self.keyboard.unhook_if_idle();
                 choice
@@ -1133,8 +1239,13 @@ impl App {
         match choice {
             Some(Choice::Settings) => self.open("--settings"),
             Some(Choice::Tutor) => self.open("--tutor"),
+            Some(Choice::Controls) => self.after_leader(|s| s.command(Command::Controls)),
+            Some(Choice::Today) => self.after_leader(|s| s.command(Command::Today)),
             Some(Choice::Quit) => unsafe { PostQuitMessage(0) },
             None => {}
+        }
+        if self.running.is_none() {
+            self.clicked = None;
         }
     }
 
@@ -1624,6 +1735,7 @@ impl App {
                     self.end();
                 }
                 self.report("sound", action::sound(command));
+                self.today.iter().for_each(today_host::Host::look_soon);
             }
             Effect::Fail(why) => {
                 self.log(&format!("no hints: {why}"));
@@ -1987,7 +2099,35 @@ impl App {
                 self.set_timer(target, &text);
             }
             // Nothing is shown until something was read, which takes a moment.
+            Effect::OpenToday => {
+                self.controls = None;
+                self.open_today(target);
+            }
+            Effect::SaveTasks => {
+                if let Some(Mode::Today(panel)) = self.running.as_ref().map(|r| &r.session.mode) {
+                    self.tasks = panel.tasks.clone();
+                }
+                let saved = files::save_tasks(&self.config_path, &self.tasks);
+                self.log(if saved.is_ok() { "to do saved" } else { "to do failed: the file can't be written" });
+                self.wait_for_task(today_host::clock());
+                self.redraw();
+            }
+            Effect::Focus => {
+                self.end();
+                self.set_timer(target, "25 focus");
+            }
+            Effect::CopyColor => {
+                let (x, y) = desktop::mouse();
+                // Our own line of help can be at that place.
+                self.end();
+                let color = crate::picture::color_at(x, y);
+                let text = format!("#{color:06X}");
+                let result = action::copy(self.overlay.hwnd, &text);
+                self.message(target, &if result.is_ok() { format!("{text}  copied") } else { "The clipboard is in use".into() });
+                self.report("color", result);
+            }
             Effect::OpenControls => {
+                self.today = None;
                 if let Some(r) = &mut self.running {
                     r.session.mode = Mode::Controls(Controls::new(controls_host::battery()));
                     self.controls = Some(Host::new(unsafe { GetCurrentThreadId() }));
@@ -2414,6 +2554,16 @@ impl App {
         }
     }
 
+    /// The panel that is showing, if it is one that the dock opens.
+    fn panel_showing(&self) -> Option<Command> {
+        match self.running.as_ref()?.session.mode {
+            Mode::Controls(_) => Some(Command::Controls),
+            Mode::Today(_) => Some(Command::Today),
+            Mode::Load(_) => Some(Command::Load),
+            _ => None,
+        }
+    }
+
     /// The user goes on in the window without us.
     fn clicked_elsewhere(&mut self) {
         let Some(r) = &self.running else { return };
@@ -2424,11 +2574,12 @@ impl App {
             return self.scrolled(); // new hints for what the click leads to
         }
         self.log("clicked elsewhere");
+        self.closed = self.panel_showing().map(|p| (p, Instant::now()));
         self.end();
     }
 
     /// The wheel was turned over something of ours.
-    fn turned(&mut self, down: bool) {
+    fn turned(&mut self, down: bool, flips: bool) {
         let step = self.config.scroll_step;
         let Some(r) = &mut self.running else { return };
         let effect = match r.session.mode {
@@ -2443,8 +2594,8 @@ impl App {
                 let key = if down { Key::Down } else { Key::Up };
                 r.session.key(Press { key, text: None, mods: Mods::default(), repeat: false }, step)
             }
-            Mode::Controls(ref mut panel) => match self.overlay.under_mouse() {
-                Some(Under::Level(what, _)) => crate::session::controlled(panel.turn(what, !down)),
+            Mode::Controls(_) => match self.overlay.under_mouse() {
+                Some(Under::Level(what, _)) => r.session.turn(what, down == flips),
                 _ => None,
             },
             _ => None,
@@ -2951,32 +3102,20 @@ impl App {
                     None => load::HELP.into(),
                 };
                 rows.push(Row { text: help, dim: !panel.asks, ..Default::default() });
-                self.overlay.columns(target, rows).unwrap_or_default()
+                match self.clicked {
+                    Some(place) => self.overlay.beside(target, rows, place).unwrap_or_default(),
+                    None => self.overlay.columns(target, rows).unwrap_or_default(),
+                }
             }
             Mode::Controls(panel) => {
-                let cell = |c: &controls::Control| {
-                    let (note, level) = match c.value {
-                        Value::Level { muted: true, at } => ("muted".into(), Some((at, false))),
-                        Value::Level { at, .. } => (format!("{at}%"), Some((at, true))),
-                        Value::Switch(on) => (if on { "On" } else { "Off" }.into(), None),
-                        Value::Choice(at, all) => (all.get(at as usize).copied().unwrap_or_default().into(), None),
-                        Value::Button => (String::new(), None),
-                        Value::Page(_) => ("In the settings".into(), None),
-                    };
-                    Tile {
-                        place: Rect::default(),
-                        what: c.what,
-                        picture: controls::picture(c),
-                        key: controls::letter(c.what),
-                        name: c.name.chars().take(40).collect(),
-                        note,
-                        level,
-                        on: c.value == Value::Switch(true) || matches!(c.value, Value::Choice(at, _) if at != 1),
-                        selected: c.what == panel.selected,
-                    }
-                };
                 let foot = [panel.about.clone(), controls::HELP.into()].into_iter().filter(|t| !t.is_empty()).collect();
-                self.overlay.board(target, panel.controls.iter().map(cell).collect(), foot).into_iter().collect()
+                let mut rows = controls::rows(&panel.controls);
+                rows.iter_mut().flatten().for_each(|t| t.selected = t.pick == Some(Under::Tile(panel.selected)));
+                self.overlay.board(target, rows, foot, self.clicked).ok().map(|b| b.0).into_iter().collect()
+            }
+            Mode::Today(panel) => {
+                let board = |with_month| self.overlay.board(target, panel.rows(with_month), vec![panel.help().into()], self.clicked).ok();
+                board(true).filter(|b| b.1).or_else(|| board(false)).map(|b| b.0).into_iter().collect()
             }
             Mode::DockMenu(menu) => {
                 let title = Row { text: menu.name.chars().take(50).collect(), dim: true, line: true, ..Default::default() };
@@ -3152,6 +3291,8 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.overlay.hwnd), AGAIN_TIMER) };
         self.running = None;
         self.controls = None;
+        self.today = None;
+        self.clicked = None;
         self.load = None;
         self.finder = None;
         self.opening = None;

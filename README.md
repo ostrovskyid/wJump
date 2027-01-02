@@ -202,8 +202,8 @@ after the leader key or a click acts on it. If there are several, only the first
 | `mic` | an app uses the microphone | goes to that app |
 | `playing`, `paused` | music or a video plays, or you paused it like this | pauses it, goes on |
 
-**Network, volume and battery** are signs as on the taskbar: add `network`, `volume` and `battery`. A click opens the quick settings of
-Windows, and the mouse wheel over the volume changes it. The network is amber while there is no internet, the battery from 20% down.
+**Network, volume and battery** are signs as on the taskbar: add `network`, `volume` and `battery`. A click opens the
+[control panel](#control-panel), a right-click the quick settings of Windows, and the mouse wheel over the volume changes it. The network is amber while there is no internet, the battery from 20% down.
 A PC without a battery shows none.
 
 **Buttons** run commands, your sequences and saved window layouts, and show the keys that do the same after the leader key.
@@ -217,7 +217,8 @@ the clock, and "wJump settings" is in the list of apps.
 
 ### Control panel
 
-`Shift+J` after the leader key shows what usually needs the mouse: the volume, also of each app that uses the speakers, the
+`Shift+J` after the leader key, or a click on network, volume or battery on the dock, or *Control panel* in the menu of the wJump icon,
+shows what usually needs the mouse: the volume, also of each app that uses the speakers, the
 microphone, brightness, dark mode, Wi-Fi, Bluetooth, the power mode, and quiet, which holds back notifications. Below is how full
 the battery is. Each tile and slider has a letter.
 
@@ -227,12 +228,37 @@ the battery is. Each tile and slider has a letter.
 | `H` `L` | less, more. With `Shift` in small steps |
 | `1` to `9`, `0` | 10 to 90 percent, 100 percent |
 | `M` | mute, also the microphone and single apps |
+| `S`, `Y`, `Z` | screenshot, cast to another screen, accessibility: these open what Windows has |
+| `C` | pick a color: go there with `H J K L`, and `P` copies it, as in `#3366CC` |
 | `Enter` | flip a switch, mute |
 | mouse | click a tile, drag a slider, or turn the wheel over it |
 
-It shows only what this PC can do: other screens need DDC/CI, which some have turned off in their own menu. The sound output and
-night light open the settings of Windows, as there is no official way to change them. Quiet is "Do not disturb": what you allowed
+It shows only what this PC can do: other screens need DDC/CI, which some have turned off in their own menu. The letter of the sound
+output goes on to the next one; with only one it opens the settings. Night light switches at once. Windows has no official way for these
+two, so if an update changes how they work, their tiles open the settings of Windows instead. Quiet is "Do not disturb": what you allowed
 in the settings of Windows still gets through. The power mode is kept apart for battery and cable, and needs Windows 11.
+
+Opened with a click, it is next to what was clicked; with keys it is in the middle of the screen. So are the day and the list of the
+heaviest apps.
+
+### Today
+
+`Shift+E` after the leader key, or a click on the clock of the dock, or *Today* in the menu of the wJump icon, shows the day: what plays, a timer, what is to do, what you copied last
+(if the clipboard history is on), and the month.
+
+| Key | Does |
+|---|---|
+| `H` `P` `L` | the track before, pause or play, the next track |
+| `A` `S` | a timer of 5 or 15 minutes. `T` takes any time, as in `40 tea`, and `F` stops it |
+| `D` | 25 minutes without notifications. Afterwards they are on again, unless they were off before |
+| `N` | write down something to do. With a time, as in `lunch 13:00`, wJump reminds you |
+| `1` to `9` | done, or not done after all |
+| `Q` `W` `E`, `V` | paste one of the last three things you copied, or see all |
+| `←` `→` | another month |
+| `I`, `C` | the last notifications, the control panel |
+
+What is to do is kept in a readable file next to the settings, `config.todo`. What is done is gone the next day, all else stays. Only things
+written for today remind you. Appointments of other calendars are not shown: Windows gives them only to apps from its Store.
 
 ### Processor, memory and the heaviest apps
 
@@ -359,11 +385,12 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `h`, hint | move the mouse there. What shows up then gets hints too |
 | `c`, hint | middle-click |
 | `D`, hint, window's letter | drag an item to another window. Then `Space` drops it in the middle, or zoom in first as in the grid |
-| `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button |
+| `m` | mouse mode: `H` `J` `K` `L` move, `Shift` far, `Ctrl` fine, `Space` click, `V` hold the button, `P` copy the color |
 | `g` | click anywhere with a grid, see below |
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
 | `k`, hint, key | give an item a key of its own, see below |
 | `J` | the control panel: volume, brightness, power mode, quiet, see below |
+| `E` | today: music, timer, things to do, calendar, see below |
 | `M` | what needs processor and memory, see below |
 | `T` | show the hidden taskbar, or hide it again |
 | `I` | act on the status on the dock, see there |

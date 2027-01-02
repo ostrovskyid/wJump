@@ -1,7 +1,8 @@
 //! The control panel: tiles and sliders for volume, brightness and switches, each with its letter. No Windows code.
 
 use crate::input::{Key, Press};
-use crate::model::Rect;
+use crate::board::{Shape, Tile};
+use crate::pointer::Under;
 use crate::signs;
 
 pub const HELP: &str = "H L  less, more    M  mute    1-9 and 0: percent    Esc";
@@ -9,7 +10,7 @@ pub const HELP: &str = "H L  less, more    M  mute    1-9 and 0: percent    Esc"
 /// Held H and L should get there soon, but still stop where they should.
 const STEP: u8 = 5;
 /// For apps. H, J, K, L and M do something else, and E, X are for screens that are found later.
-const FREE: &str = "ASFGCUYZ";
+const FREE: &str = "AFGU";
 /// For each turn of the mouse wheel.
 const TURN: u8 = 2;
 /// Below that some screens are black.
@@ -36,18 +37,10 @@ pub enum What {
     Quiet,
     Output,
     NightLight,
-}
-
-/// How it looks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shape {
-    /// Two beside each other, with its state below the name.
-    Tile,
-    Slider,
-    /// Two beside each other, as there can be many.
-    AppSlider,
-    /// Four beside each other.
-    Small,
+    Screenshot,
+    Color,
+    Cast,
+    Accessibility,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,10 +48,12 @@ pub enum Value {
     /// In percent.
     Level { at: u8, muted: bool },
     Switch(bool),
-    /// One of these.
-    Choice(u8, &'static [&'static str]),
+    /// The number of the one in use, and how many there are. `Control::choices` has their names.
+    Choice(u8, u8),
     /// Only does something.
     Button,
+    /// Starts to look for a place whose color is copied.
+    Color,
     /// Only Windows can change it, on this page of its settings.
     Page(&'static str),
 }
@@ -68,11 +63,17 @@ pub struct Control {
     pub what: What,
     pub name: String,
     pub value: Value,
+    /// The names, if it is one of several.
+    pub choices: Vec<String>,
 }
 
 impl Control {
     pub fn new(what: What, name: impl Into<String>, value: Value) -> Self {
-        Self { what, name: name.into(), value }
+        Self { what, name: name.into(), value, choices: vec![] }
+    }
+
+    pub fn choice(what: What, name: &str, at: usize, choices: Vec<String>) -> Self {
+        Self { value: Value::Choice(at as u8, choices.len() as u8), choices, ..Self::new(what, name, Value::Button) }
     }
 }
 
@@ -94,6 +95,7 @@ pub enum Outcome {
     Cancel,
     Set(What, Value),
     Page(&'static str),
+    Color,
 }
 
 /// Where a line belongs, as some are found later than others.
@@ -112,6 +114,10 @@ fn order(what: What) -> (u8, usize) {
         What::Quiet => (10, 0),
         What::Dark => (11, 0),
         What::NightLight => (12, 0),
+        What::Screenshot => (13, 0),
+        What::Color => (14, 0),
+        What::Cast => (15, 0),
+        What::Accessibility => (16, 0),
     }
 }
 
@@ -119,37 +125,44 @@ pub fn shape(what: What) -> Shape {
     match what {
         What::Wifi | What::Bluetooth | What::Power | What::Output => Shape::Tile,
         What::Volume | What::Microphone | What::Brightness | What::Screen(_) => Shape::Slider,
-        What::App(_) => Shape::AppSlider,
-        What::Play | What::Quiet | What::Dark | What::NightLight => Shape::Small,
+        What::App(_) => Shape::Slider,
+        What::Play | What::Quiet | What::Dark | What::NightLight | What::Screenshot | What::Color | What::Cast | What::Accessibility => Shape::Small,
     }
 }
 
-/// Sizes in pixels. Tiles are as high as `tall`, sliders as `slim`.
-pub struct Grid {
-    pub width: i32,
-    pub gap: i32,
-    pub tall: i32,
-    pub slim: i32,
+/// The rows of the panel. All in a row look the same.
+pub fn rows(all: &[Control]) -> Vec<Vec<Tile>> {
+    let beside = |c: &Control| match (shape(c.what), c.what) {
+        (Shape::Tile, _) | (_, What::App(_)) => 2,
+        (Shape::Small, _) => 4,
+        _ => 1,
+    };
+    all.chunk_by(|a, b| (shape(a.what), beside(a)) == (shape(b.what), beside(b)))
+        .flat_map(|alike| alike.chunks(beside(&alike[0])))
+        .map(|row| row.iter().map(tile).collect())
+        .collect()
 }
 
-/// Where each goes, from the top left corner, and how high all of it is. A row that isn't full is filled by what is in it.
-pub fn places(all: &[What], g: &Grid) -> (Vec<Rect>, i32) {
-    let (mut out, mut top) = (vec![], 0);
-    for alike in all.chunk_by(|a, b| shape(*a) == shape(*b)) {
-        let (beside, height) = match shape(alike[0]) {
-            Shape::Tile => (2, g.tall),
-            Shape::Slider => (1, g.slim),
-            Shape::AppSlider => (2, g.slim),
-            Shape::Small => (4, g.tall),
-        };
-        for row in alike.chunks(beside) {
-            let count = row.len() as i32;
-            let left = |i: i32| i * (g.width + g.gap) / count;
-            out.extend((0..count).map(|i| Rect::new(left(i), top, left(i + 1) - g.gap, top + height)));
-            top += height + g.gap;
-        }
+fn tile(c: &Control) -> Tile {
+    let (note, level) = match c.value {
+        Value::Level { muted: true, at } => ("muted".into(), Some((at, false))),
+        Value::Level { at, .. } => (format!("{at}%"), Some((at, true))),
+        Value::Switch(on) => (if on { "On" } else { "Off" }.into(), None),
+        Value::Choice(at, _) => (c.choices.get(at as usize).cloned().unwrap_or_default(), None),
+        Value::Button | Value::Color => (String::new(), None),
+        Value::Page(_) => ("In the settings".into(), None),
+    };
+    Tile {
+        shape: shape(c.what),
+        pick: Some(Under::Tile(c.what)),
+        picture: picture(c),
+        key: letter(c.what),
+        name: c.name.chars().take(40).collect(),
+        note,
+        level,
+        on: c.value == Value::Switch(true) || c.what == What::Power && !matches!(c.value, Value::Choice(1, _)),
+        ..Default::default()
     }
-    (out, (top - g.gap).max(0))
 }
 
 /// From the font that Windows has for its own. Apps need the room for their names.
@@ -172,6 +185,10 @@ pub fn picture(c: &Control) -> Option<char> {
         (What::Quiet, _) => '\u{E708}',
         (What::Output, _) => '\u{E7F5}',
         (What::NightLight, _) => '\u{F08C}',
+        (What::Screenshot, _) => '\u{E722}',
+        (What::Color, _) => '\u{EF3C}',
+        (What::Cast, _) => '\u{EC15}',
+        (What::Accessibility, _) => '\u{E776}',
     })
 }
 
@@ -190,6 +207,10 @@ pub fn letter(what: What) -> Option<char> {
         What::Power => 'R',
         What::Quiet => 'Q',
         What::Output => 'O',
+        What::Screenshot => 'S',
+        What::Color => 'C',
+        What::Cast => 'Y',
+        What::Accessibility => 'Z',
         What::NightLight => 'N',
     })
 }
@@ -200,6 +221,7 @@ impl Panel {
     }
 
     pub fn add(&mut self, found: Vec<Control>) {
+        self.controls.retain(|c| found.iter().all(|f| f.what != c.what));
         self.controls.extend(found);
         self.controls.sort_by_key(|c| order(c.what));
     }
@@ -236,7 +258,7 @@ impl Panel {
             (Key::Letter(c), _) => match self.controls.iter().find(|l| letter(l.what) == Some(c)) {
                 Some(line) => {
                     // Without a keyboard or a network there is no way back, so those need the letter twice.
-                    let at_once = matches!(line.value, Value::Button | Value::Page(_));
+                    let at_once = matches!(line.value, Value::Button | Value::Color | Value::Page(_));
                     let again = std::mem::replace(&mut self.selected, line.what) == line.what;
                     if at_once || again && matches!(line.value, Value::Switch(_) | Value::Choice(..)) { self.act() } else { Outcome::Redraw }
                 }
@@ -295,7 +317,7 @@ impl Panel {
                 self.set_level(if up { at + step } else { at.saturating_sub(step) })
             }
             Some(Value::Switch(on)) if on != up => self.set(Value::Switch(up)),
-            Some(Value::Choice(at, all)) if if up { at as usize + 1 < all.len() } else { at > 0 } => {
+            Some(Value::Choice(at, all)) if if up { at + 1 < all } else { at > 0 } => {
                 self.set(Value::Choice(if up { at + 1 } else { at - 1 }, all))
             }
             _ => Outcome::Ignore,
@@ -316,9 +338,10 @@ impl Panel {
         match self.value() {
             Some(Value::Level { at, muted }) if self.can_mute() => self.set(Value::Level { at, muted: !muted }),
             Some(Value::Switch(on)) => self.set(Value::Switch(!on)),
-            Some(Value::Choice(at, all)) => self.set(Value::Choice((at + 1) % all.len().max(1) as u8, all)),
+            Some(Value::Choice(at, all)) => self.set(Value::Choice((at + 1) % all.max(1), all)),
             Some(Value::Button) => self.set(Value::Button),
             Some(Value::Page(page)) => Outcome::Page(page),
+            Some(Value::Color) => Outcome::Color,
             _ => Outcome::Ignore,
         }
     }
@@ -398,9 +421,9 @@ mod tests {
 
     #[test]
     fn a_choice_goes_on_and_around() {
-        const ALL: &[&str] = &["slow", "usual", "fast"];
+        const ALL: u8 = 3;
         let mut p = panel();
-        p.add(vec![Control::new(What::Power, "Power mode", Value::Choice(1, ALL))]);
+        p.add(vec![Control::choice(What::Power, "Power mode", 1, ["slow", "usual", "fast"].map(String::from).into())]);
         assert_eq!(letter_key(&mut p, 'R'), Outcome::Redraw);
         assert_eq!(letter_key(&mut p, 'R'), Outcome::Set(What::Power, Value::Choice(2, ALL)));
         assert_eq!(letter_key(&mut p, 'L'), Outcome::Ignore, "nothing is faster");
@@ -420,14 +443,18 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_filled() {
-        let g = Grid { width: 100, gap: 4, tall: 20, slim: 10 };
-        let (all, height) = places(&[What::Wifi, What::Bluetooth, What::Power, What::Volume, What::App(0), What::App(1), What::Play, What::Dark], &g);
-        assert_eq!(all[..3], [Rect::new(0, 0, 48, 20), Rect::new(52, 0, 100, 20), Rect::new(0, 24, 100, 44)]);
-        assert_eq!(all[3], Rect::new(0, 48, 100, 58));
-        assert_eq!(all[4..6], [Rect::new(0, 62, 48, 72), Rect::new(52, 62, 100, 72)]);
-        assert_eq!((all[7], height), (Rect::new(52, 76, 100, 96), 96));
-        assert_eq!(places(&[], &g), (vec![], 0));
+    fn rows_have_what_looks_the_same() {
+        let all = [What::Wifi, What::Bluetooth, What::Power, What::Volume, What::Brightness, What::App(0), What::App(1), What::App(2), What::Play, What::Dark];
+        let all: Vec<_> = all.map(|w| Control::new(w, "", Value::Button)).into();
+        assert_eq!(rows(&all).iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 1, 1, 2, 1, 2]);
+    }
+
+    #[test]
+    fn what_is_read_again_takes_its_place() {
+        let mut p = panel();
+        let count = p.controls.len();
+        p.add(vec![Control::new(What::Volume, "Volume", level(7))]);
+        assert_eq!((p.controls.len(), p.value()), (count, Some(level(7))));
     }
 
     #[test]
@@ -457,7 +484,7 @@ mod tests {
     #[test]
     fn letters_are_used_once() {
         let all = [What::Volume, What::Microphone, What::Play, What::Brightness, What::Screen(0), What::Screen(1), What::Dark, What::Wifi,
-            What::Bluetooth, What::Power, What::Quiet, What::Output, What::NightLight].into_iter().chain((0..FREE.len()).map(What::App));
+            What::Bluetooth, What::Power, What::Quiet, What::Output, What::Screenshot, What::Color, What::Cast, What::Accessibility, What::NightLight].into_iter().chain((0..FREE.len()).map(What::App));
         let mut letters: Vec<_> = all.filter_map(letter).chain("HJKLM".chars()).collect();
         let count = letters.len();
         letters.sort_unstable();
