@@ -71,6 +71,7 @@ mod session;
 mod signs;
 mod signs_host;
 mod settings;
+mod skin;
 mod strategy;
 mod sums;
 mod switcher;

@@ -44,8 +44,8 @@ struct State {
 
 thread_local!(static STATE: RefCell<State> = RefCell::default());
 
-pub fn is_open() -> bool {
-    PAGE.is_open()
+pub fn is_open(config: &Path) -> bool {
+    PAGE.find(config).is_some()
 }
 
 pub fn run(path: PathBuf) -> Result<()> {
@@ -53,12 +53,12 @@ pub fn run(path: PathBuf) -> Result<()> {
     if files::has_recorded(&path) {
         // If it is open already, it doesn't look for them by itself.
         unsafe {
-            if let Ok(open) = FindWindowW(PAGE.class, None) {
+            if let Some(open) = PAGE.find(&path) {
                 let _ = PostMessageW(Some(open), MSG_RECORDED, WPARAM(0), LPARAM(0));
             }
         }
     }
-    let Err(e) = webview::run(&PAGE) else { return Ok(()) };
+    let Err(e) = webview::run(&PAGE, &path) else { return Ok(()) };
     let text = format!(
         "The settings window needs Microsoft Edge WebView2, which could not start.\n\nYou can edit the settings in Notepad instead.\n\n{e}"
     );
@@ -190,6 +190,7 @@ fn handle(hwnd: HWND, kind: &str, body: &str) {
                 match files::save(&path, &config) {
                     Ok(()) => {
                         reply("saved", &config.to_string());
+                        webview::set_skin(hwnd, &config);
                         // Also done by the resident app, but that may not be running.
                         if let Err(e) = files::apply_start_with_windows(&path, &config) {
                             reply("bad", &format!("Saved, but \"Start with Windows\" failed: {e}"));

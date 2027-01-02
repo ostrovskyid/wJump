@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -424,8 +425,30 @@ pub fn focus(hwnd: HWND) -> Result<()> {
                 break;
             }
         }
+        if result.is_ok() && is_cloaked(hwnd) {
+            follow(hwnd);
+        }
         result
     }
+}
+
+/// Windows mostly goes to the desktop of a window that gets the focus, but not if the desktop it leaves is empty. So this looks a
+/// moment later, on a thread of its own, and goes there if nobody did.
+fn follow(hwnd: HWND) {
+    let window = hwnd.0 as isize;
+    std::thread::spawn(move || unsafe {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let hwnd = HWND(window as _);
+        if !is_cloaked(hwnd) || CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+            return;
+        }
+        // Dropped before COM ends.
+        let to = Locator::new().ok().and_then(|l| l.desktop_of(hwnd).filter(|&d| d != l.all.current));
+        CoUninitialize();
+        if to.is_some_and(|to| virtual_desktop::go(To::Number(to)).is_ok()) {
+            keep_focus(hwnd);
+        }
+    });
 }
 
 /// Carries out a command about windows. Returns what to tell the user if it can't.

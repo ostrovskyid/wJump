@@ -302,31 +302,24 @@ pub fn release_win(win: VIRTUAL_KEY) -> Result<()> {
     send(&[key(UNUSED, false), key(UNUSED, true), key(win, true)])
 }
 
-/// Goes some desktops to the right, or to the left if negative.
-pub fn switch_desktop(steps: i32) -> Result<()> {
-    let arrow = if steps < 0 { VK_LEFT } else { VK_RIGHT };
-    desktop_key(arrow, steps.unsigned_abs() as usize)
+/// Goes one desktop to the right or left.
+pub fn switch_desktop(right: bool) -> Result<()> {
+    desktop_key(if right { VK_RIGHT } else { VK_LEFT })
 }
 
 pub fn add_desktop() -> Result<()> {
-    desktop_key(VK_D, 1)
+    desktop_key(VK_D)
 }
 
 /// Its windows go to the desktop next to it.
 pub fn close_desktop() -> Result<()> {
-    desktop_key(VK_F4, 1)
+    desktop_key(VK_F4)
 }
 
 /// Windows' own shortcuts for desktops all start with Win+Ctrl.
-fn desktop_key(vk: VIRTUAL_KEY, times: usize) -> Result<()> {
-    if times == 0 {
-        return Ok(());
-    }
+fn desktop_key(vk: VIRTUAL_KEY) -> Result<()> {
     let mut keys = release_modifiers();
-    keys.extend([key(VK_LWIN, false), key(VK_LCONTROL, false)]);
-    for _ in 0..times {
-        keys.extend([key(vk, false), key(vk, true)]);
-    }
+    keys.extend([key(VK_LWIN, false), key(VK_LCONTROL, false), key(vk, false), key(vk, true)]);
     keys.extend([key(VK_LCONTROL, true), key(VK_LWIN, true)]);
     send(&keys)
 }

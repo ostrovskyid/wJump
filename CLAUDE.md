@@ -112,6 +112,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/config.rs` | settings: parsing, checking, writing. No Windows code |
 | `src/files.rs` | where settings are stored, start with Windows |
 | `src/settings.rs`, `src/settings.html` | settings window (WebView2) |
+| `src/skin.rs` | colors and corners of the settings and tutor pages, made from the theme. No Windows code |
 | `src/webview.rs` | the window with a local page that settings and tutor share |
 | `src/training.rs` | what training asks and when, judging the keys, progress. No Windows code |
 | `src/tutor.rs`, `src/tutor.html` | tutor window; the page has the lessons and watches what wJump does in it |
@@ -330,6 +331,10 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Files in the launcher** come later and stay below all others (`Search::replace_last`), so they never move the chosen line. Only
   letters and digits of what is typed get into the question to the index. Names and paths never go to the log.
 - **Links:** what is typed is encoded and can never choose the site. wJump only hands the address to Windows.
+- **Pages** (settings, tutor) take every color of their own from the variables of `skin.rs`, never a fixed one, or it can't be read in some theme. There is
+  one window for each settings file (`wJumpFile`), so tests and the user's own window don't meet.
+- **Going several desktops:** one step at a time, each after the last has arrived (`step_on`). Windows drops those that come too early.
+  A window that gets the focus from an empty desktop doesn't bring its desktop along, so `follow` goes there.
 - **Look:** the dock is one full bar, never groups or pills. `edge` and `indent` in `overlay.rs` follow the round corners. A note with
   a tab in it is two columns. `dock_style = classic` must keep looking as before.
 - **Clipboard history:** `to_keep` in `clipboard.rs` decides before anything is read whether an app marked it as private. All that wJump puts

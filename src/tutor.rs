@@ -10,7 +10,7 @@ use crate::webview::{self, reply, tell_app, Page};
 use crate::virtual_desktop::Desktops;
 use crate::{action, desktop, files, help, layer, overlay};
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::{w, Result, HSTRING};
@@ -42,16 +42,16 @@ struct State {
 
 thread_local!(static STATE: RefCell<State> = RefCell::default());
 
-pub fn is_open() -> bool {
-    PAGE.is_open()
+pub fn is_open(config: &Path) -> bool {
+    PAGE.find(config).is_some()
 }
 
 pub fn run(path: PathBuf) -> Result<()> {
     STATE.with_borrow_mut(|s| {
         s.progress = files::load_progress(&path);
-        s.path = path;
+        s.path = path.clone();
     });
-    if let Err(e) = webview::run(&PAGE) {
+    if let Err(e) = webview::run(&PAGE, &path) {
         let text = format!("This window needs Microsoft Edge WebView2, which could not start.\n\n{e}");
         unsafe { MessageBoxW(None, &HSTRING::from(text), w!("wJump"), MB_ICONWARNING) };
     }

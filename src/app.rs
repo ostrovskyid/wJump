@@ -608,7 +608,7 @@ impl App {
             MSG_RELOAD => self.reload(),
             MSG_PAUSE if msg.wParam.0 == 1 => self.pause(),
             MSG_PAUSE => self.resume(),
-            WM_TIMER if msg.wParam.0 == PAUSE_TIMER && !settings::is_open() && !tutor::is_open() => self.resume(),
+            WM_TIMER if msg.wParam.0 == PAUSE_TIMER && !settings::is_open(&self.config_path) && !tutor::is_open(&self.config_path) => self.resume(),
             _ => {}
         }
     }

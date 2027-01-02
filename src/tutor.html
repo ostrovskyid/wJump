@@ -5,21 +5,19 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>wJump: practise the keys</title>
 <style>
-:root{color-scheme:light dark;--bg:#f5f6f9;--card:#fff;--line:#e0e3eb;--edge:#8a92a5;--text:#1b1f2a;--dim:#5c6476;--accent:#2f5fd0;--on-accent:#fff;--soft:#e6ecfa;--field:#fff;--bad:#b3261e;--good:#1a7f4b;--on-good:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#171a21;--card:#20242e;--line:#333a48;--edge:#6f7990;--text:#eaedf5;--dim:#9aa3b8;--accent:#86a8ff;--on-accent:#101523;--soft:#2a3248;--field:#171a21;--bad:#ff9b93;--good:#7ddba4;--on-good:#101523}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;height:100vh;overflow:auto;user-select:none}
 body>section{max-width:760px;margin:0 auto;padding:24px 28px 32px}
 h1{font-size:22px;line-height:1.25;font-weight:600;margin:0}
 h2{font-size:14px;font-weight:600;margin:24px 0 8px}
 .lead{margin:4px 0 16px;color:var(--dim)}
-.note{margin:0 0 16px;padding:10px 16px;border:1px solid var(--bad);border-radius:8px;color:var(--bad)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px}
+.note{margin:0 0 16px;padding:10px 16px;border:1px solid var(--bad);border-radius:var(--round);color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--round)}
 .row{display:flex;align-items:center;gap:12px;padding:8px 16px;min-height:50px}
 .row+.row{border-top:1px solid var(--line)}
 .row>span:first-child{flex:1;min-width:0}
 small{color:var(--dim);font-size:12.5px;font-variant-numeric:tabular-nums}
-button,input,textarea{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+button,input,textarea{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:var(--round-in);padding:6px 12px}
 button{cursor:pointer;background:var(--card);min-height:34px}
 button:hover{border-color:var(--edge)}
 input,textarea{border-color:var(--edge)}
@@ -49,13 +47,14 @@ table{width:100%;border-collapse:collapse}td{padding:8px 16px;border-top:1px sol
 .text{user-select:text;font-size:17px;line-height:2}.text p{margin:0}
 #scene textarea{width:100%;height:110px;font-size:17px;line-height:1.8;resize:none}
 #scene label{display:grid;gap:4px;margin-bottom:12px;max-width:320px}
-.list{height:260px;overflow:auto;border:1px solid var(--edge);border-radius:6px}.list p{margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
-.sky{height:300px;margin:-20px;border-radius:8px;background:#16203c;position:relative;overflow:hidden}
+.list{height:260px;overflow:auto;border:1px solid var(--edge);border-radius:var(--round-in)}.list p{margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
+.sky{height:300px;margin:-20px;border-radius:var(--round);background:#16203c;position:relative;overflow:hidden}
 .sky i{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;background:#ffdd57}
 .hidden{display:flex;gap:12px}#shown{visibility:hidden}.hidden:hover #shown{visibility:visible}
 .sky canvas{display:block;margin:0 auto}a{color:var(--accent)}
 .big{font-size:20px;text-align:center;padding:60px 0;color:var(--dim)}
 </style>
+<style id="skin">/*skin*/</style>
 </head>
 <body>
 <section id="home">

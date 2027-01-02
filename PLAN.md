@@ -73,7 +73,7 @@ The first scan of a slow page still takes the "before" time.
 - [x] `/` while hints are showing, type part of a name, matches are outlined and listed
 - [x] `Enter` clicks the selected match; Ctrl / Shift choose double or right click
 - [x] Best match first: whole name, then start of a word, then anywhere
-- [ ] (written) Typed text follows the active keyboard layout, so Cyrillic names can be found
+- [x] Typed text follows the active keyboard layout, so Cyrillic names can be found
 - [x] Entries of closed classic menus are found and run. Modern apps create menu entries
       only when the menu opens, so theirs can't be found
 
@@ -82,14 +82,14 @@ The first scan of a slow page still takes the "before" time.
 ## 4. Whole screen
 
 - [x] Include the taskbar. The active window waits at most 60 ms for it
-- [ ] (written) Optionally include other visible windows, skipping covered elements
+- [x] Optionally include other visible windows, skipping covered elements
 
 **Done when** switching apps through the taskbar works, and hints for the active window are
 not slower than before.
 
 ## 5. Everyday comfort
 
-- [ ] (written) Tray icon with Settings and Quit
+- [x] Tray icon with Settings and Quit
 - [ ] (written) Start with Windows (off by default)
 - [x] Settings file with checked values; changes apply without a restart
 - [x] Settings window with import and export
@@ -108,7 +108,7 @@ not slower than before.
 
 - [x] Leader key, `Ctrl+Space` by default, then one or two letters for an action
 - [x] A panel lists the keys that can follow
-- [ ] (written) The leader and the action keys can be changed in the settings
+- [x] The leader and the action keys can be changed in the settings
 - [x] Focus the window to the left, below, above or right: `w`, then `h` `j` `k` `l`
 - [x] Snap, maximize, minimize and close windows
 - [x] Window switcher, `Ctrl+'`: a letter per window that stays the same; twice for the previous one
@@ -140,14 +140,14 @@ not slower than before.
 ## 11. Per-app rules
 
 - [x] Turn wJump off in chosen apps, so its hotkeys reach the app (games, remote desktops)
-- [ ] (written) Give an app its own values for some settings
+- [x] Give an app its own values for some settings
 
 ## 12. Everyday gaps
 
 - [x] Go to a text field: leader, `i`; hints only if there are several
 - [x] Repeat the last action on the same item: leader, `.`
 - [x] Quarters, thirds, center
-- [ ] (written) Move to the other screen
+- [x] Move to the other screen
 
 **Done when** filling in a form or clicking "Next" again and again needs no hints.
 
@@ -155,8 +155,8 @@ not slower than before.
 
 - [x] Go to the desktop on the left or right, or by number: leader, `d`
 - [x] Take the active window along (the move itself is tested on a real second desktop)
-- [ ] (written) Make a new desktop, close the current one
-- [ ] (written) The palette finds windows on other desktops
+- [x] Make a new desktop, close the current one
+- [x] The palette finds windows on other desktops
 
 **Done when** desktops are used without `Win+Tab`.
 
@@ -171,7 +171,7 @@ Replaces an AutoHotkey script. Off by default.
 - [x] Hold CapsLock: arrows, F1-F12, Enter, Ctrl+W and more; tap it for Esc
 - [x] Every key can be changed in the settings
 - [x] Google the selected text, and put the clipboard back
-- [ ] (written) Insert + CapsLock is the usual CapsLock
+- [x] Insert + CapsLock is the usual CapsLock
 
 ## 16. Better search
 
@@ -348,7 +348,7 @@ Keys, not final:
 - [x] Walk along it with keys; everything on it can be clicked too
 - [x] It hides for full-screen apps
 - [x] The strip is given back when wJump quits or crashes
-- [ ] Saved window layouts and snapping still fit with the strip taken
+- [x] Saved window layouts and snapping still fit with the strip taken
 
 **Done when** it can stay on all day, no window lies under it, and hints are as fast as without it.
 
@@ -431,7 +431,7 @@ not used, only the idea.
       accent color for the active one, and small rings for processor and memory
 - [x] Lists: more room, softer corners, keys in small boxes, the chosen line rounded and inside the edge, columns in line
 - [x] One accent color and one quieter color for text on dock and lists. A dark and a light theme
-- [ ] The same in settings and tutor. They follow Windows' dark or light mode for now
+- [x] The same in settings and tutor: colors, round corners and title bar, also right after saving
 - [x] Everything is a setting. The look from before is `dock_style = classic` and a Classic theme
 
 Left out: glass, animations, shadows that move. **Done when** a list opens as fast as before, and memory is the same. Memory: 9.6-10.0 MB, 9.4 MB before.

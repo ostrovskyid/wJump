@@ -2,18 +2,21 @@
 //! Each runs as a process of its own, so there is only one of these windows per process.
 
 use crate::app::MSG_PAUSE;
+use crate::config::Config;
+use crate::skin::{skin, Skin};
 use crate::{files, overlay, tray};
 use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::mpsc::channel;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{w, Error, Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -35,9 +38,29 @@ pub struct Page {
 // The names in it are constants.
 unsafe impl Sync for Page {}
 
+/// Windows keep here which file of settings they are for.
+const FILE: PCWSTR = w!("wJumpFile");
+
+fn number_of(config: &Path) -> isize {
+    let mut all = DefaultHasher::new();
+    config.canonicalize().unwrap_or_else(|_| config.into()).hash(&mut all);
+    // 0 means that there is none.
+    (all.finish() | 1) as isize
+}
+
 impl Page {
-    pub fn is_open(&self) -> bool {
-        unsafe { FindWindowW(self.class, None) }.is_ok()
+    /// Its window for this file of settings.
+    pub fn find(&self, config: &Path) -> Option<HWND> {
+        let (mut last, file) = (None, number_of(config));
+        unsafe {
+            while let Ok(window) = FindWindowExW(None, last, self.class, None) {
+                if GetPropW(window, FILE).0 as isize == file {
+                    return Some(window);
+                }
+                last = Some(window);
+            }
+        }
+        None
     }
 }
 
@@ -51,9 +74,9 @@ struct State {
 thread_local!(static STATE: RefCell<Option<State>> = const { RefCell::new(None) });
 
 /// Shows the page until its window closes. If it is open already, that one comes to the front.
-pub fn run(page: &'static Page) -> webview2_com::Result<()> {
+pub fn run(page: &'static Page, config: &Path) -> webview2_com::Result<()> {
     unsafe {
-        if let Ok(open) = FindWindowW(page.class, None) {
+        if let Some(open) = page.find(config) {
             if IsIconic(open).as_bool() {
                 let _ = ShowWindow(open, SW_RESTORE);
             }
@@ -61,13 +84,15 @@ pub fn run(page: &'static Page) -> webview2_com::Result<()> {
             return Ok(());
         }
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        let hwnd = create_window(page)?;
+        let skin = skin(&files::load(config).0);
+        let hwnd = create_window(page, &skin)?;
+        let _ = SetPropW(hwnd, FILE, Some(HANDLE(number_of(config) as _)));
         let (controller, view) = create_view(hwnd).inspect_err(|_| {
             let _ = DestroyWindow(hwnd);
         })?;
         STATE.set(Some(State { page, controller, view: view.clone(), inbox: vec![] }));
         resize(hwnd);
-        view.NavigateToString(&HSTRING::from(page.html))?;
+        view.NavigateToString(&HSTRING::from(page.html.replacen("/*skin*/", &skin.css, 1)))?;
         let _ = ShowWindow(hwnd, SW_SHOW);
         // The view was created in a hidden window, and stays hidden until told otherwise.
         STATE.with_borrow(|s| s.as_ref().map_or(Ok(()), |s| s.controller.SetIsVisible(true)))?;
@@ -90,6 +115,25 @@ pub fn tell_app(msg: u32, value: usize) {
     }
 }
 
+/// Shows the page in the colors of these settings.
+pub fn set_skin(hwnd: HWND, config: &Config) {
+    let skin = skin(config);
+    paint_title(hwnd, &skin);
+    reply("skin", &skin.css);
+}
+
+fn colorref(rgb: u32) -> COLORREF {
+    COLORREF(rgb.swap_bytes() >> 8)
+}
+
+/// Windows 10 only knows dark and light.
+fn paint_title(hwnd: HWND, skin: &Skin) {
+    let all = [(DWMWA_USE_IMMERSIVE_DARK_MODE, skin.dark as u32), (DWMWA_CAPTION_COLOR, colorref(skin.back).0), (DWMWA_TEXT_COLOR, colorref(skin.text).0)];
+    for (what, value) in all {
+        let _ = unsafe { DwmSetWindowAttribute(hwnd, what, (&raw const value).cast(), 4) };
+    }
+}
+
 /// Sends a message to the page.
 pub fn reply(kind: &str, body: &str) {
     let view = STATE.with_borrow(|s| s.as_ref().map(|s| s.view.clone()));
@@ -98,18 +142,7 @@ pub fn reply(kind: &str, body: &str) {
     }
 }
 
-fn dark_theme() -> bool {
-    let (mut light, mut size) = (1u32, 4u32);
-    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let out = Some(&mut light as *mut _ as *mut _);
-    let _ = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, key, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, out, Some(&mut size))
-    };
-    light == 0
-}
-
-unsafe fn create_window(page: &Page) -> Result<HWND> {
-    let dark = dark_theme();
+unsafe fn create_window(page: &Page, skin: &Skin) -> Result<HWND> {
     let instance = GetModuleHandleW(None)?.into();
     let class = WNDCLASSW {
         lpfnWndProc: Some(wndproc),
@@ -117,7 +150,7 @@ unsafe fn create_window(page: &Page) -> Result<HWND> {
         lpszClassName: page.class,
         hIcon: tray::load_icon(false).unwrap_or_default(),
         hCursor: LoadCursorW(None, IDC_ARROW)?,
-        hbrBackground: CreateSolidBrush(COLORREF(if dark { 0x211A17 } else { 0xF9F6F5 })),
+        hbrBackground: CreateSolidBrush(colorref(skin.back)),
         ..Default::default()
     };
     RegisterClassW(&class);
@@ -125,8 +158,7 @@ unsafe fn create_window(page: &Page) -> Result<HWND> {
     let x = CW_USEDEFAULT;
     let hwnd =
         CreateWindowExW(WINDOW_EX_STYLE(0), page.class, page.title, style, x, x, 0, 0, None, None, Some(instance), None)?;
-    let on = windows::core::BOOL::from(dark);
-    let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as *const _, 4);
+    paint_title(hwnd, skin);
 
     // Centre it, scaled for the display, but never larger than the screen.
     let px = |v: i32| v * GetDpiForWindow(hwnd) as i32 / 96;

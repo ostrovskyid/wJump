@@ -298,6 +298,7 @@ is done, there is a sound and a text. The time left is in the status on the dock
 
 ### The look
 
+The settings and tutor windows take on your theme too.
 The themes **Modern** and **Modern light** (settings, page Look) have one calm accent color, round lists and keys in small boxes. The dock
 is one full bar in every theme: a short line under each open app, a longer one in the accent color under the active app and desktop, and
 two rings for processor and memory (processor first). `dock_style = classic` brings back filled boxes, dots and text.
@@ -419,6 +420,9 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `d`, then `H` `L` or `Shift` + number | take the window along to that desktop |
 | `d`, then `n` / `x` | new desktop / close this one, keeping its windows |
 | `'` + letter | go to a marked window |
+
+To send a window to another desktop and stay where you are: open its menu on the dock (leader key, then `Shift` + its number) and press
+the number of the desktop. In the window switcher, press that number and then the window's letter.
 
 `p` also finds windows on other desktops. Taking a window along needs Windows 11 24H2 or later.
 

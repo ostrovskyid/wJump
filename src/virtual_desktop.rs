@@ -100,8 +100,41 @@ fn value(name: PCWSTR) -> Vec<u8> {
 pub fn go(to: To) -> Result<Option<&'static str>> {
     let all = Desktops::read();
     let Some(index) = all.find(to) else { return Ok(Some("There is no such desktop")) };
-    action::switch_desktop(index as i32 - all.current as i32)?;
+    if index == all.current {
+        return Ok(None);
+    }
+    action::switch_desktop(index > all.current)?;
+    // Windows drops a step that comes while it still does the last one, so each waits for that, on a thread of its own.
+    if index.abs_diff(all.current) > 1 {
+        std::thread::spawn(move || step_on(all.current, index));
+    }
     Ok(None)
+}
+
+/// The first step is already on its way from `at`. One that gets lost is sent again, as Windows can drop it while the
+/// last one still slides in. Stops if the user goes elsewhere.
+fn step_on(mut at: usize, to: usize) {
+    const LOOK: Duration = Duration::from_millis(10);
+    const ARRIVES: u32 = 40;
+    const LOST: u32 = 4;
+    let mut lost = 0;
+    while lost <= LOST {
+        for _ in 0..ARRIVES {
+            std::thread::sleep(LOOK);
+            if Desktops::read().current != at {
+                break;
+            }
+        }
+        let now = Desktops::read().current;
+        if now == to || now.abs_diff(to) > at.abs_diff(to) {
+            return;
+        }
+        lost += u32::from(now == at);
+        at = now;
+        if action::switch_desktop(to > now).is_err() {
+            return;
+        }
+    }
 }
 
 /// Moves a window to another desktop. Going there is up to the caller.

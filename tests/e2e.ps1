@@ -417,6 +417,9 @@ try {
     Check 'CapsLock + key sends a combination, without the Shift that is held' (WaitFor { (LastText) -eq 'text:ab' } 1500)
     Caps 'H'; Caps 'M'
     Check 'CapsLock + key sends another key' (WaitFor { (LastText) -eq 'text:azb' } 1500)
+    function Lock { Down 0x2D; Start-Sleep -Milliseconds 30; Down $CAPS; Up $CAPS; Up 0x2D }
+    $lock = [Console]::CapsLock; Lock; $flipped = WaitFor { [Console]::CapsLock -ne $lock } 1000; Lock
+    Check 'Insert and CapsLock is the usual CapsLock' ($flipped -and (WaitFor { [Console]::CapsLock -eq $lock } 1000))
     Caps 'N'; Caps 'H' $SHIFT; TypeText 'h'
     Check 'Shift counts for arrows, and letters are letters again' (WaitFor { (LastText) -eq 'text:azh' } 1500)
     Hints; Down $CAPS; Up $CAPS
@@ -615,6 +618,7 @@ try {
     #endregion
     #region together
     OpenThird
+    function Count2 { @(@(Lines $more) -like 'click:*').Count }
     $was = OnTop $first; Leader 'wt'
     $changed = WaitFor { (OnTop $first) -ne $was } 1500; Leader 'wt'
     Check 'leader, w, t keeps a window on top, and no longer' ($changed -and (WaitFor { (OnTop $first) -eq $was } 1500))
@@ -625,6 +629,10 @@ try {
     if ($came) { Tap $SPACE }
     Check 'leader, D drags an item into another window' ($came -and (WaitFor { (Lines $more) -contains 'dropped:parcel' } 4000))
     [void](WaitFor { (Lines $log) -like 'carried*' } 2000); Start-Sleep -Milliseconds 300; $hwnd = $first; FocusTarget
+    Reload "taskbar = false`nother_windows = true`nocr_when_empty = false"
+    $n = Count2; Hints; Start-Sleep -Milliseconds 400; Tap $SLASH; TypeText 'zebrawombat'; Start-Sleep -Milliseconds 100; Tap $ENTER
+    Check 'hints reach another window that can be seen' (WaitFor { (Count2) -gt $n } 1500)
+    Start-Sleep -Milliseconds 200; $hwnd = $first; FocusTarget
     Reload "taskbar = false`nother_windows = false`nalt_tab = on"
     Guard; Down $ALT; Tap $TAB; Start-Sleep -Milliseconds 200; $list = OverlayVisible; Tap ([byte][char]'X'); Start-Sleep -Milliseconds 100; Up $ALT
     Check 'Alt+Tab opens our list, and a letter goes to its window' ($list -and (WaitFor { (Active) -eq $wombat } 1500))
@@ -924,6 +932,17 @@ try {
     function WorkBottom { [Windows.Forms.SystemInformation]::WorkingArea.Bottom }
     $end = WorkBottom; Reload "$base`ndock = on`ndock_place = bottom"
     Check 'it can be at the bottom, above the taskbar' (WaitFor { [void][W.U]::GetWindowRect((Bar), $r); (WorkBottom) -lt $end -and $r[1] -eq (WorkBottom) -and $r[3] -eq $end -and (WorkTop) -eq $before } 2000)
+    # Windows rounds the place of the test window, which isn't scaled for the screen, by up to two pixels.
+    # What others see of a window is smaller than its rectangle, which has an invisible border.
+    function Fits { [void][W.U]::GetFrame($first, 9, $f, 16); $f[1] -ge (WorkTop) -and $f[3] -le (WorkBottom) + 2 }
+    Leader 'wmz'; Start-Sleep -Milliseconds 100; Leader 'wH'; Start-Sleep -Milliseconds 400; $half = (Fits) -and $f[3] -eq (WorkBottom)
+    Leader 'wn'; Start-Sleep -Milliseconds 400; $quarter = WaitFor { Fits } 1500
+    Check "snapped windows end at the dock ($half, $quarter, $f, work $(WorkTop) $(WorkBottom))" ($half -and $quarter)
+    $was = Place $first; Leader 'wS'; Start-Sleep -Milliseconds 60; Tap ([byte][char]'Q'); [void](WaitFor { Test-Path "$dir\config.windows" } 1500)
+    Leader 'wc'; Start-Sleep -Milliseconds 400; $moved = (Place $first) -ne $was; Leader 'ww'; Start-Sleep -Milliseconds 60; Tap ([byte][char]'Q')
+    $came = WaitFor { (Place $first) -eq $was } 3000
+    Check "a saved layout comes back next to the dock ($was, moved $moved, now $(Place $first))" ($moved -and $came)
+    Remove-Item "$dir\config.windows" -ErrorAction SilentlyContinue
     Reload "$base`ndock = on"; Check 'and moves to the top while it runs' (WaitFor { (WorkTop) -gt $before -and (WorkBottom) -eq $end } 2000); Reload $base
     Check 'turned off, it is gone and the strip is given back' ((WaitFor { (WorkTop) -eq $before } 2000) -and (Bar) -eq 0)
     $second.Kill(); [void]$second.WaitForExit(2000); $second = $null; FocusTarget
@@ -1178,7 +1197,7 @@ try {
         $start = Current; $last = [guid]::new([byte[]]$ids[-16..-1]).ToString()
         $go, $return = if ($start -eq $last) { 'h', 'l' } else { 'l', 'h' }
         Leader "d$($go.ToUpper())"
-        Check 'leader, d takes the window to another desktop' (WaitFor { (Current) -ne $start -and (Active) -eq $first } 2500)
+        Check "leader, d takes the window to another desktop ($go)" (WaitFor { (Current) -ne $start -and (Active) -eq $first } 2500)
         Leader "d$($return.ToUpper())"
         Check 'and brings it back' (WaitFor { (Current) -eq $start -and (Active) -eq $first } 2500)
         Leader "d$go"
@@ -1188,7 +1207,8 @@ try {
         Start-Sleep -Milliseconds 500; $hwnd = $first; FocusTarget
         Reload "taskbar = false`nother_windows = false`ndesktop_keys = ctrl+alt"
         Guard; Down $CTRL; Down $ALT; Tap ([byte][char]$there); Up $ALT; Up $CTRL; $away = WaitFor { (Current) -ne $start } 2500; Start-Sleep -Milliseconds 500
-        $hwnd = Active; Leader "d$return"
+        $number = 1 + [Array]::IndexOf(@(0..($ids.Count / 16 - 1) | ForEach-Object { [guid]::new([byte[]]$ids[($_ * 16)..($_ * 16 + 15)]).ToString() }), $start)
+        $hwnd = Active; Guard; Down $CTRL; Down $ALT; Tap ([byte][char]"$number"); Up $ALT; Up $CTRL
         Check 'a shortcut goes straight to a desktop' ($away -and (WaitFor { (Current) -eq $start } 2500))
         Start-Sleep -Milliseconds 500; $hwnd = $first; FocusTarget
         # Another window is sent there alone.
@@ -1198,6 +1218,22 @@ try {
         Check 'a number and a letter in the switcher send a window to that desktop' ($gone -and (Current) -eq $start -and (WaitFor { (Active) -eq $first } 1000))
         $third.Kill(); Start-Sleep -Milliseconds 200; FocusTarget
     } else { 'SKIP  desktops, because there is only one' }
+    # A new one comes last and is closed again, so the user's are as before.
+    function Ids { @([byte[]](Get-ItemProperty $vd -ErrorAction SilentlyContinue).VirtualDesktopIDs).Count / 16 }
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
+    $start = Current; $many = Ids; Leader 'dn'
+    $made = WaitFor { (Current) -ne $start -and (Ids) -gt $many } 2500; Check 'leader, d, n makes a new desktop and goes there' $made
+    if ($made) {
+        $new = Current; Start-Sleep -Milliseconds 700
+        $hwnd = Active; LeaderPalette 'test target'; $hwnd = $first
+        Check 'the palette finds a window on another desktop, and goes there' (WaitFor { (Current) -eq $start -and (Active) -eq $first } 2500)
+        Start-Sleep -Milliseconds 500; foreach ($i in 1..10) { if ((Current) -eq $new) { break }; $hwnd = Active; Leader 'dl'; Start-Sleep -Milliseconds 700 }
+        # Only ever the new one.
+        if ((Current) -eq $new) { $hwnd = Active; Leader 'dx'; [void](WaitFor { (Ids) -eq $many } 2500) }
+        Check 'leader, d, x closes it' ((Ids) -eq $many)
+        foreach ($i in 1..10) { if ((Current) -eq $start) { break }; $hwnd = Active; Leader 'dh'; Start-Sleep -Milliseconds 700 }
+        $hwnd = $first; FocusTarget
+    }
     #endregion
     #region off
     Reload "taskbar = false`noff_in = pwsh.exe"
