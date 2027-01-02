@@ -843,6 +843,8 @@ impl Session {
                     outcome => self.hinted(outcome, enter),
                 }
             }
+            (Under::Tile(what), Mode::Controls(panel)) => controlled(panel.click(what)),
+            (Under::Level(what, at), Mode::Controls(panel)) => controlled(panel.slide(what, at)),
             (Under::Hint(index), Mode::Select(select)) => {
                 let outcome = select.pick_hint(index, mods.shift);
                 self.selected(outcome)
@@ -1100,13 +1102,7 @@ impl Session {
                 load::Outcome::Go(program) => Some(Effect::GoToProgram(program)),
                 load::Outcome::Close(program) => Some(Effect::CloseProgram(program)),
             },
-            Mode::Controls(panel) => match panel.key(press) {
-                controls::Outcome::Ignore => None,
-                controls::Outcome::Redraw => Some(Effect::Redraw),
-                controls::Outcome::Cancel => Some(Effect::End),
-                controls::Outcome::Set(what, value) => Some(Effect::SetControl(what, value)),
-                controls::Outcome::Page(page) => Some(Effect::WindowsPage(page)),
-            },
+            Mode::Controls(panel) => controlled(panel.key(press)),
             Mode::DockMenu(menu) => match menu.key(press) {
                 dock_menu::Outcome::Ignore => None,
                 dock_menu::Outcome::Redraw => Some(Effect::Redraw),
@@ -1330,6 +1326,16 @@ fn use_letter(of: Slot, letter: char) -> Effect {
 fn go_to_desktop(number: usize, press: Press) -> Effect {
     let to = To::Number(number);
     if press.mods.shift { Effect::TakeToDesktop(to) } else { Effect::GoToDesktop(to) }
+}
+
+pub fn controlled(outcome: controls::Outcome) -> Option<Effect> {
+    match outcome {
+        controls::Outcome::Ignore => None,
+        controls::Outcome::Redraw => Some(Effect::Redraw),
+        controls::Outcome::Cancel => Some(Effect::End),
+        controls::Outcome::Set(what, value) => Some(Effect::SetControl(what, value)),
+        controls::Outcome::Page(page) => Some(Effect::WindowsPage(page)),
+    }
 }
 
 #[cfg(test)]

@@ -69,7 +69,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/habits.rs` | what was started: how often, when last, with which letters. No Windows code |
 | `src/dock.rs` | the dock: what is on it, numbers of windows, places, walking along it. No Windows code |
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
-| `src/controls.rs`, `src/controls_host.rs` | the control panel: its lines and keys, and the threads that read and set them. The first has no Windows code |
+| `src/controls.rs`, `src/controls_host.rs` | the control panel: its tiles, sliders, their places and keys, and the threads that read and set them. The first has no Windows code |
 | `src/load.rs`, `src/load_host.rs` | processor and memory for the dock, and the list of the heaviest apps with its thread. The first has no Windows code |
 | `src/signs.rs`, `src/signs_host.rs` | network, volume and battery on the dock: their pictures, and the thread that Windows tells about changes. The first has no Windows code |
 | `src/timer.rs` | what `timer 10 tea` means, and how the time left is shown. No Windows code |
@@ -310,6 +310,10 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Control panel:** its three threads (sound, apps, devices, so none waits for a slower one) live as long as `App.controls`, so whatever ends the session ends them. Lines come in parts, the slow ones
   last, so a letter belongs to a kind of line (`letter`), never to its place. Letters alone never turn Wi-Fi or Bluetooth off: with a
   Bluetooth keyboard there would be no way back. Names of apps never go to the log. Tests must put back every level they change.
+- **Tiles and sliders** (`Item::Board`): `places` in `controls.rs` says where each goes, by the order in `order`. A slider follows the mouse by
+  `MSG_CLICKED`, posted once until it is taken, or a second one would count as a click next to the panel. Text on a slider is drawn twice, clipped.
+- **Quiet** uses an undocumented interface of Windows, by its exact id, and the power mode two calls that Windows 10 lacks: both are
+  left out of the panel where they are missing. Never link `powrprof` calls directly.
 - **Load:** the dock reads two numbers every fifth tick (`measure`), and the tick stops while it hides. Processes are looked at only while
   the list is open. An app is chosen by its program, never by its place, and nothing changes while the list asks before closing.
 - **Timer:** what it is for is private. Its text waits until hints are gone (`ring`).

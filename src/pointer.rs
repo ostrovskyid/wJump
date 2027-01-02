@@ -1,5 +1,6 @@
 //! What a click of the mouse on something of ours means. Pure logic, no Windows calls.
 
+use crate::controls::What;
 use crate::input::Key;
 use std::ops::Range;
 
@@ -14,6 +15,10 @@ pub enum Under {
     Match(usize),
     /// A window of the switcher, by its number in the list.
     Window(usize),
+    /// A tile of the control panel.
+    Tile(What),
+    /// A place on one of its sliders, in percent.
+    Level(What, u8),
     /// The same as pressing this key, with Shift if true.
     Key(Key, bool),
 }

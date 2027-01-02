@@ -218,18 +218,21 @@ the clock, and "wJump settings" is in the list of apps.
 ### Control panel
 
 `Shift+J` after the leader key shows what usually needs the mouse: the volume, also of each app that uses the speakers, the
-microphone, brightness, dark mode, Wi-Fi and Bluetooth, and how full the battery is. Each line has a letter.
+microphone, brightness, dark mode, Wi-Fi, Bluetooth, the power mode, and quiet, which holds back notifications. Below is how full
+the battery is. Each tile and slider has a letter.
 
 | Key | Does |
 |---|---|
-| a letter, or `J` `K` | choose a line. The letter again flips a switch |
+| a letter, or `J` `K` | choose a tile or slider. The letter again flips a switch, or goes on to the next power mode |
 | `H` `L` | less, more. With `Shift` in small steps |
 | `1` to `9`, `0` | 10 to 90 percent, 100 percent |
 | `M` | mute, also the microphone and single apps |
 | `Enter` | flip a switch, mute |
+| mouse | click a tile, drag a slider, or turn the wheel over it |
 
 It shows only what this PC can do: other screens need DDC/CI, which some have turned off in their own menu. The sound output and
-night light open the settings of Windows, as there is no official way to change them.
+night light open the settings of Windows, as there is no official way to change them. Quiet is "Do not disturb": what you allowed
+in the settings of Windows still gets through. The power mode is kept apart for battery and cable, and needs Windows 11.
 
 ### Processor, memory and the heaviest apps
 
@@ -360,7 +363,7 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `g` | click anywhere with a grid, see below |
 | `o` | go back to the text field you were in before, or to the window. Again: the other way |
 | `k`, hint, key | give an item a key of its own, see below |
-| `J` | the control panel: volume, brightness, dark mode, see below |
+| `J` | the control panel: volume, brightness, power mode, quiet, see below |
 | `M` | what needs processor and memory, see below |
 | `T` | show the hidden taskbar, or hide it again |
 | `I` | act on the status on the dock, see there |

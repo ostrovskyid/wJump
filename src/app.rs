@@ -13,7 +13,7 @@ use crate::model::{Action, BarPlace, Element, FileHow, MenuItem, PutHow, Find, F
 use crate::picture::Picture;
 use crate::now::Now;
 use crate::now_host::{self, Watch};
-use crate::overlay::{scale, Icon, Item, Overlay, Row, MSG_CLICKED, MSG_TURNED};
+use crate::overlay::{scale, Icon, Item, Overlay, Row, Tile, MSG_CLICKED, MSG_TURNED};
 use crate::pointer::{self, Under};
 use crate::desktop::MouseInput;
 use crate::input::{Key, Mods, Press};
@@ -2443,6 +2443,10 @@ impl App {
                 let key = if down { Key::Down } else { Key::Up };
                 r.session.key(Press { key, text: None, mods: Mods::default(), repeat: false }, step)
             }
+            Mode::Controls(ref mut panel) => match self.overlay.under_mouse() {
+                Some(Under::Level(what, _)) => crate::session::controlled(panel.turn(what, !down)),
+                _ => None,
+            },
             _ => None,
         };
         if let Some(effect) = effect {
@@ -2950,30 +2954,29 @@ impl App {
                 self.overlay.columns(target, rows).unwrap_or_default()
             }
             Mode::Controls(panel) => {
-                let row = |c: &controls::Control| {
-                    let key = controls::letter(c.what);
+                let cell = |c: &controls::Control| {
                     let (note, level) = match c.value {
                         Value::Level { muted: true, at } => ("muted".into(), Some((at, false))),
-                        Value::Level { at, .. } => (format!("{at}%").into(), Some((at, true))),
-                        Value::Switch(on) => (if on { "on" } else { "off" }.into(), None),
-                        Value::Button => ("".into(), None),
-                        Value::Page(_) => ("settings".into(), None),
+                        Value::Level { at, .. } => (format!("{at}%"), Some((at, true))),
+                        Value::Switch(on) => (if on { "On" } else { "Off" }.into(), None),
+                        Value::Choice(at, all) => (all.get(at as usize).copied().unwrap_or_default().into(), None),
+                        Value::Button => (String::new(), None),
+                        Value::Page(_) => ("In the settings".into(), None),
                     };
-                    Row {
-                        key: key.map(String::from).unwrap_or_default(),
-                        text: c.name.chars().take(40).collect(),
+                    Tile {
+                        place: Rect::default(),
+                        what: c.what,
+                        picture: controls::picture(c),
+                        key: controls::letter(c.what),
+                        name: c.name.chars().take(40).collect(),
                         note,
                         level,
+                        on: c.value == Value::Switch(true) || matches!(c.value, Value::Choice(at, _) if at != 1),
                         selected: c.what == panel.selected,
-                        pick: key.map(|k| Under::Key(Key::Letter(k), false)),
-                        ..Default::default()
                     }
                 };
-                let about = Some(&panel.about).filter(|a| !a.is_empty());
-                let title = about.map(|a| Row { text: a.clone(), dim: true, line: true, ..Default::default() });
-                let help = Row { text: controls::HELP.into(), dim: true, ..Default::default() };
-                let rows = title.into_iter().chain(panel.controls.iter().map(row)).chain([help]).collect();
-                self.overlay.columns(target, rows).unwrap_or_default()
+                let foot = [panel.about.clone(), controls::HELP.into()].into_iter().filter(|t| !t.is_empty()).collect();
+                self.overlay.board(target, panel.controls.iter().map(cell).collect(), foot).into_iter().collect()
             }
             Mode::DockMenu(menu) => {
                 let title = Row { text: menu.name.chars().take(50).collect(), dim: true, line: true, ..Default::default() };

@@ -4,6 +4,7 @@
 
 use crate::canvas::{shadow_reach, Canvas, Image};
 use crate::config::Config;
+use crate::controls::{self, Grid, Shape, What};
 use crate::hints::{place_badges, Sizes, Spot};
 use crate::dock::{Edge, Shown};
 use crate::model::{BarPlace, ListPlace, Place, Rect};
@@ -43,6 +44,23 @@ pub enum Item {
     Outline { rect: Rect, color: u32, thick: bool },
     /// `keys` is the width of the column for keys.
     Panel { rect: Rect, rows: Vec<Row>, keys: i32 },
+    /// The control panel, with lines of text below it.
+    Board { rect: Rect, cells: Vec<Tile>, foot: Vec<String> },
+}
+
+/// A tile or a slider.
+pub struct Tile {
+    /// On the screen. `board` finds it.
+    pub place: Rect,
+    pub what: What,
+    pub picture: Option<char>,
+    pub key: Option<char>,
+    pub name: String,
+    pub note: String,
+    /// In percent. False if it has no effect now.
+    pub level: Option<(u8, bool)>,
+    pub on: bool,
+    pub selected: bool,
 }
 
 /// The icon before a text.
@@ -113,6 +131,9 @@ struct Scene {
     /// For badges in crowded places.
     small_font: HFONT,
     panel_font: HFONT,
+    /// Smaller, for what is below a name.
+    note_font: HFONT,
+    sign_font: HFONT,
     /// The scaling the fonts were made for. 0 = none yet.
     dpi: i32,
     look: Config,
@@ -279,7 +300,7 @@ impl Overlay {
     pub fn draw(&self, target: HWND, items: Vec<Item>) -> Result<()> {
         prepare_fonts(target);
         let rect = |i: &Item| match i {
-            Item::Badge { spot: Spot { rect, .. }, .. } | Item::Outline { rect, .. } | Item::Panel { rect, .. } => *rect,
+            Item::Badge { spot: Spot { rect, .. }, .. } | Item::Outline { rect, .. } | Item::Panel { rect, .. } | Item::Board { rect, .. } => *rect,
         };
         let Some(area) = items.iter().map(rect).reduce(|a, b| a.union(&b)) else {
             self.hide();
@@ -416,6 +437,38 @@ impl Overlay {
         Ok(items)
     }
 
+    /// The control panel, in the middle of the screen or at the dock.
+    pub fn board(&self, target: HWND, mut cells: Vec<Tile>, foot: Vec<String>) -> Result<Item> {
+        prepare_fonts(target);
+        let px = |v: i32| scale(target, v);
+        let text = SCENE.with_borrow(|s| unsafe {
+            let dc = GetDC(None);
+            let old = SelectObject(dc, s.panel_font.into());
+            let widest = foot.iter().map(|f| text_size(dc, &wide(f)).cx).max().unwrap_or(0);
+            SelectObject(dc, old);
+            ReleaseDC(None, dc);
+            widest + px(2 * indent(&s.look))
+        });
+        let (font, row, side) = SCENE.with_borrow(|s| (s.look.bar_font_size, row_height(&s.look), board_edge(&s.look)));
+        let screen = desktop::screen_of(target)?;
+        let width = px(font * 30).max(text).min(screen.width() - 2 * px(side));
+        let grid = Grid { width, gap: px(6), tall: px(font * 18 / 5), slim: px(font * 9 / 4) };
+        let whats: Vec<_> = cells.iter().map(|c| c.what).collect();
+        let (places, high) = controls::places(&whats, &grid);
+        let (w, h) = (width + 2 * px(side), high + px(row) * foot.len() as i32 + 2 * px(side));
+        let (left, top) = (screen.center().0 - w / 2, list_top(target, &screen, h, h));
+        for (cell, p) in cells.iter_mut().zip(places) {
+            let (x, y) = (left + px(side), top + px(side));
+            cell.place = Rect::new(x + p.left, y + p.top, x + p.right, y + p.bottom);
+        }
+        Ok(Item::Board { rect: Rect::new(left, top, left + w, top + h), cells, foot })
+    }
+
+    /// What the mouse is on.
+    pub fn under_mouse(&self) -> Option<Under> {
+        SCENE.with_borrow(|s| hit(s, desktop::mouse()).pick)
+    }
+
     fn panel(&self, target: HWND, rows: Vec<Row>, width: i32, keys: i32, whole: bool) -> Result<Item> {
         let window = window_rect(target)?;
         let (place, row) = SCENE.with_borrow(|s| (s.look.bar_place, row_height(&s.look)));
@@ -458,6 +511,11 @@ fn edge(look: &Config) -> i32 {
     if look.bar_corners >= 8 { 7 } else { 4 }
 }
 
+/// The same for the control panel.
+fn board_edge(look: &Config) -> i32 {
+    edge(look) + 5
+}
+
 /// Space between a row and its text.
 fn indent(look: &Config) -> i32 {
     if look.bar_corners >= 8 { 10 } else { 8 }
@@ -488,11 +546,15 @@ fn prepare_fonts(target: HWND) {
             let _ = DeleteObject(s.badge_font.into());
             let _ = DeleteObject(s.small_font.into());
             let _ = DeleteObject(s.panel_font.into());
+            let _ = DeleteObject(s.note_font.into());
+            let _ = DeleteObject(s.sign_font.into());
         }
         let weight = if s.look.hint_bold { FW_BOLD } else { FW_NORMAL };
         s.badge_font = font(s.look.font_size, weight, &s.look.hint_font);
         s.small_font = font((s.look.font_size * 3 / 4).max(8), weight, &s.look.hint_font);
         s.panel_font = font(s.look.bar_font_size, FW_NORMAL, &s.look.bar_font);
+        s.note_font = font((s.look.bar_font_size * 6 / 7).max(9), FW_NORMAL, &s.look.bar_font);
+        s.sign_font = unsafe { sign_font((s.look.bar_font_size + 3) * dpi / 96) };
         s.dpi = dpi;
     });
 }
@@ -527,6 +589,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut track);
             hover(hwnd, true);
+            if w.0 & MK_LBUTTON != 0 {
+                slide();
+            }
             let dragging = SCENE.with(|s| {
                 let Ok(mut s) = s.try_borrow_mut() else { return false };
                 let is_hint = matches!(s.pressed, Some(Under::Hint(_)));
@@ -547,6 +612,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             SetCapture(hwnd);
             SCENE.with_borrow_mut(|s| (s.pressed, s.dragging) = (hit(s, event_place()).pick, false));
+            // A slider goes there at once, and then follows the mouse.
+            if let (WM_LBUTTONDOWN, Some(pick @ Under::Level(..))) = (msg, SCENE.with_borrow(|s| s.pressed)) {
+                set_slider(pick);
+            }
             LRESULT(0)
         }
         // Only now: the click that follows from this one must not come while the button is still down.
@@ -555,6 +624,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             let is_click = SCENE.with_borrow_mut(|s| {
                 let hit = hit(s, event_place());
                 let pressed = s.pressed.take();
+                if matches!(pressed, Some(Under::Level(..))) {
+                    return false;
+                }
                 let dropped = std::mem::take(&mut s.dragging) && hit.pick != pressed;
                 let pick = if dropped { pressed } else { hit.pick };
                 let dropped = dropped.then(|| (hit.pick, event_place()));
@@ -618,6 +690,33 @@ pub unsafe fn present(hwnd: HWND, at: (i32, i32), (width, height): (i32, i32), p
     result
 }
 
+/// Follows the mouse with the slider it went down on.
+fn slide() {
+    let new = SCENE.with(|s| {
+        let s = s.try_borrow().ok()?;
+        let Some(Under::Level(what, before)) = s.pressed else { return None };
+        let cell = s.items.iter().find_map(|i| match i {
+            Item::Board { cells, .. } => cells.iter().find(|c| c.what == what),
+            _ => None,
+        })?;
+        let at = level_at(&cell.place, event_place().0);
+        (at != before).then_some(Under::Level(what, at))
+    });
+    new.into_iter().for_each(set_slider);
+}
+
+fn set_slider(pick: Under) {
+    let waits = SCENE.with_borrow_mut(|s| {
+        let waits = matches!(s.click.pick, Some(Under::Level(..)));
+        (s.pressed, s.click) = (Some(pick), Click { pick: Some(pick), inside: true, ..Default::default() });
+        waits
+    });
+    // One message for each click that is taken: without one it would be a click next to the panel.
+    if !waits {
+        let _ = unsafe { PostThreadMessageW(GetCurrentThreadId(), MSG_CLICKED, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 /// Highlights what is under the mouse.
 unsafe fn hover(hwnd: HWND, over: bool) {
     SCENE.with(|s| {
@@ -658,6 +757,16 @@ fn hit(s: &Scene, at: (i32, i32)) -> Hit {
                 };
                 return Hit { pick, inside: true, rect: area };
             }
+            Item::Board { rect, cells, foot } if has(rect, at) => {
+                let cell = cells.iter().find(|c| has(&c.place, at));
+                if let Some(c) = cell {
+                    let pick = if c.level.is_some() { Under::Level(c.what, level_at(&c.place, at.0)) } else { Under::Tile(c.what) };
+                    return Hit { pick: Some(pick), inside: true, rect: Some(c.place) };
+                }
+                let line = (0..foot.len()).map(|i| (i, foot_rect(rect, i, foot.len(), s))).find(|l| has(&l.1, at));
+                let (pick, area) = line.and_then(|(i, line)| key_at(s, &foot[i], &line, at.0)).unzip();
+                return Hit { pick, inside: true, rect: area };
+            }
             _ => {}
         }
     }
@@ -669,6 +778,20 @@ fn row_rect(panel: &Rect, index: usize, s: &Scene) -> Rect {
     let height = px(row_height(&s.look));
     let top = panel.top + px(edge(&s.look)) + height * index as i32;
     Rect::new(panel.left + px(edge(&s.look)), top, panel.right - px(edge(&s.look)), top + height)
+}
+
+/// A line of text below the control panel.
+fn foot_rect(board: &Rect, index: usize, count: usize, s: &Scene) -> Rect {
+    let px = |v: i32| v * s.dpi.max(96) / 96;
+    let (side, height) = (px(board_edge(&s.look)), px(row_height(&s.look)));
+    // A little lower, so the text isn't too close to the tiles.
+    let top = board.bottom - side + px(4) - height * (count - index) as i32;
+    Rect::new(board.left + side, top, board.right - side, top + height)
+}
+
+/// The place on a slider in percent.
+fn level_at(place: &Rect, x: i32) -> u8 {
+    ((x - place.left) * 100 / (place.width() - 1).max(1)).clamp(0, 100) as u8
 }
 
 /// The key that a line of help names at this place, and where it is.
@@ -722,6 +845,22 @@ unsafe fn note_width(dc: HDC, row: &Row) -> i32 {
     text_size(dc, &wide(&row.note)).cx.max(if widest.is_empty() { 0 } else { text_size(dc, &wide(widest)).cx })
 }
 
+/// The font Windows has for its own signs. Windows 11 has a newer one.
+pub unsafe fn sign_font(size: i32) -> HFONT {
+    let make = |name| CreateFontW(-size, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, name);
+    let (new, dc) = (make(w!("Segoe Fluent Icons")), GetDC(None));
+    let old = SelectObject(dc, new.into());
+    let mut name = [0u16; 32];
+    GetTextFaceW(dc, Some(&mut name));
+    SelectObject(dc, old);
+    ReleaseDC(None, dc);
+    if String::from_utf16_lossy(&name).starts_with("Segoe Fluent Icons") {
+        return new;
+    }
+    let _ = DeleteObject(new.into());
+    make(w!("Segoe MDL2 Assets"))
+}
+
 /// The halfway mix of two colours, used to dim letters already typed.
 pub fn blend(a: u32, b: u32) -> u32 {
     ((a >> 1) & 0x7F7F7F) + ((b >> 1) & 0x7F7F7F)
@@ -740,7 +879,7 @@ pub fn to_windows(r: &Rect) -> RECT {
 fn blur(item: &Item, look: &Config) -> i32 {
     match item {
         Item::Badge { .. } if look.hint_shadow => HINT_BLUR,
-        Item::Panel { .. } if look.bar_shadow => BAR_BLUR,
+        Item::Panel { .. } | Item::Board { .. } if look.bar_shadow => BAR_BLUR,
         _ => 0,
     }
 }
@@ -765,7 +904,7 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
     for item in &s.items {
         let (rect, corners) = match item {
             Item::Badge { spot, .. } => (&spot.rect, badge_corners(spot)),
-            Item::Outline { rect, .. } | Item::Panel { rect, .. } => (rect, px(look.bar_corners)),
+            Item::Outline { rect, .. } | Item::Panel { rect, .. } | Item::Board { rect, .. } => (rect, px(look.bar_corners)),
         };
         let blur = px(blur(item, look));
         if blur > 0 {
@@ -879,6 +1018,93 @@ unsafe fn paint(dc: HDC, bits: *mut u32, (width, height): (i32, i32), s: &Scene)
                 canvas().finish(&r, &before, look.bar_opacity as u32);
                 // Last, so they stay solid like the text.
                 icons.into_iter().for_each(|(place, image, opacity)| canvas().image(&place, image, opacity));
+            }
+            Item::Board { rect, cells, foot } => {
+                let r = local(rect);
+                canvas().card(&r, px(look.bar_corners), look.bar_color, look.bar_border_color, line_px(look.bar_border));
+                let (ink, back, accent) = (look.bar_text_color, look.bar_color, look.outline_color);
+                let (track, lit, quiet) = (hint_of(ink, back), blend(blend(accent, back), back), blend(ink, back));
+                let round = px((look.bar_corners - edge(look)).clamp(0, 10));
+                // The part of a slider that is filled, and the circle of a tile.
+                let filled = |c: &Tile| c.level.map(|(at, _)| {
+                    let p = local(&c.place);
+                    Rect { right: p.left + p.width() * at as i32 / 100, ..p }
+                });
+                let circle = |c: &Tile| {
+                    let (p, size) = (local(&c.place), px(look.bar_font_size * 2 + 2));
+                    Rect::new(p.left + px(9), p.center().1 - size / 2, p.left + px(9) + size, p.center().1 - size / 2 + size)
+                };
+                for c in cells {
+                    let p = local(&c.place);
+                    canvas().fill(&p, round, if c.on { lit } else { track });
+                    if let (Some(f), Some((_, counts))) = (filled(c), c.level) {
+                        canvas().fill(&f, round, if counts { accent } else { quiet });
+                    } else if controls::shape(c.what) == Shape::Tile {
+                        let o = circle(c);
+                        canvas().fill(&o, o.height() / 2, if c.on { accent } else { hint_of(ink, track) });
+                    }
+                    if c.selected || s.hover == Some(c.place) {
+                        canvas().outline(&p, round, if c.selected { ink } else { quiet }, px(if c.selected { 2 } else { 1 }).max(1));
+                    }
+                }
+                if let Some(under) = s.hover.filter(|h| cells.iter().all(|c| c.place != *h) && rect.intersect(h) == Some(*h)) {
+                    canvas().fill(&local(&under), round, track);
+                }
+                let before = canvas().copy(&r);
+                let single = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+                let write = |text: &str, place: Rect, font: HFONT, rgb: u32, format: DRAW_TEXT_FORMAT| {
+                    // Windows crashes on a text without any characters.
+                    if !text.is_empty() {
+                        SelectObject(dc, font.into());
+                        SetTextColor(dc, color(rgb));
+                        DrawTextW(dc, &mut wide(text), &mut to_windows(&place), single | format);
+                    }
+                };
+                let width_of = |text: &str| { SelectObject(dc, s.panel_font.into()); text_size(dc, &wide(text)).cx };
+                for c in cells {
+                    let p = local(&c.place);
+                    let (picture, key) = (c.picture.map(String::from).unwrap_or_default(), c.key.map(String::from).unwrap_or_default());
+                    let inner = Rect { left: p.left + px(10), right: p.right - px(10), ..p };
+                    match (controls::shape(c.what), filled(c)) {
+                        (_, Some(f)) => {
+                            let after_key = Rect { right: inner.right - width_of("W") - px(8), ..inner };
+                            let name = Rect {
+                                left: inner.left + if picture.is_empty() { 0 } else { px(look.bar_font_size + 12) },
+                                right: after_key.right - width_of(if c.note.len() > 4 { &c.note } else { "100%" }) - px(8),
+                                ..inner
+                            };
+                            // Twice: on the filled part in the color of the panel.
+                            for (from, to, rgb) in [(p.left, f.right, back), (f.right, p.right, ink)] {
+                                let saved = SaveDC(dc);
+                                IntersectClipRect(dc, from, p.top, to, p.bottom);
+                                write(&picture, inner, s.sign_font, rgb, DT_LEFT);
+                                write(&c.name, name, s.panel_font, rgb, DT_LEFT);
+                                write(&c.note, after_key, s.panel_font, rgb, DT_RIGHT);
+                                write(&key, inner, s.panel_font, if rgb == back { back } else { accent }, DT_RIGHT);
+                                let _ = RestoreDC(dc, saved);
+                            }
+                        }
+                        (Shape::Small, _) => {
+                            let middle = p.top + p.height() * 3 / 5;
+                            write(&picture, Rect { top: p.top + px(3), bottom: middle, ..p }, s.sign_font, if c.on { accent } else { ink }, DT_CENTER);
+                            write(&c.name, Rect { left: p.left + px(3), right: p.right - px(3), top: middle - px(2), bottom: p.bottom - px(3) }, s.note_font, ink, DT_CENTER);
+                            write(&key, Rect { top: p.top + px(3), bottom: middle, right: p.right - px(7), ..p }, s.note_font, accent, DT_RIGHT);
+                        }
+                        _ => {
+                            let (o, middle) = (circle(c), p.center().1);
+                            write(&picture, o, s.sign_font, if c.on { back } else { ink }, DT_CENTER);
+                            let text = Rect { left: o.right + px(9), right: inner.right - width_of("W") - px(4), ..p };
+                            write(&c.name, Rect { top: p.top + px(5), bottom: middle + px(2), ..text }, s.panel_font, ink, DT_LEFT);
+                            write(&c.note, Rect { top: middle, bottom: p.bottom - px(5), ..text }, s.note_font, blend(ink, if c.on { lit } else { track }), DT_LEFT);
+                            write(&key, inner, s.panel_font, accent, DT_RIGHT);
+                        }
+                    }
+                }
+                for (i, text) in foot.iter().enumerate() {
+                    let line = foot_rect(&r, i, foot.len(), s);
+                    write(text, Rect { left: line.left + px(indent(look)), ..line }, s.panel_font, quiet, DT_LEFT);
+                }
+                canvas().finish(&r, &before, look.bar_opacity as u32);
             }
         }
     }

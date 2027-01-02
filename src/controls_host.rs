@@ -4,15 +4,17 @@
 use crate::controls::{Control, Value, What};
 use crate::signs::Battery;
 use crate::{apps, desktop};
+use std::ffi::c_void;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use windows::core::{w, Interface, Result, PCWSTR};
+use windows::core::{s, w, IUnknown, IUnknown_Vtbl, Interface, Result, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::IO::DeviceIoControl;
@@ -197,6 +199,12 @@ fn apps_with_sound(speakers: &IMMDevice) -> Result<Vec<(String, Vec<ISimpleAudio
 }
 
 fn work_on_devices(tell: &Tell, orders: Receiver<Order>) {
+    // These two take a millisecond.
+    let quiet = Quiet::new();
+    let mut lines: Vec<_> = power_mode().map(|at| Control::new(What::Power, "Power mode", Value::Choice(at, POWER_NAMES))).into_iter().collect();
+    lines.extend(quiet.as_ref().and_then(Quiet::is_on).map(|on| Control::new(What::Quiet, "Quiet", Value::Switch(on))));
+    tell.that(lines);
+
     let laptop = Laptop::open();
     let at = laptop.as_ref().and_then(Laptop::brightness);
     tell.that(at.map(|at| Control::new(What::Brightness, "Brightness", Value::Level { at, muted: false })).into_iter().collect());
@@ -220,6 +228,8 @@ fn work_on_devices(tell: &Tell, orders: Receiver<Order>) {
         (What::Brightness, Value::Level { at, .. }) => laptop.iter().for_each(|l| l.set(at)),
         (What::Screen(i), Value::Level { at, .. }) => screens.0.get(i).into_iter().for_each(|s| s.set(at)),
         (What::Dark, Value::Switch(on)) => set_dark(on),
+        (What::Quiet, Value::Switch(on)) => quiet.iter().for_each(|q| q.set(on)),
+        (What::Power, Value::Choice(at, _)) => set_power_mode(at),
         (What::Wifi | What::Bluetooth, Value::Switch(on)) => {
             let state = if on { RadioState::On } else { RadioState::Off };
             for (_, radio) in radios.iter().filter(|r| r.0 == what) {
@@ -342,6 +352,92 @@ fn set_dark(on: bool) {
     }
     let what = LPARAM(w!("ImmersiveColorSet").as_ptr() as isize);
     unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), what, SMTO_ABORTIFHUNG, 200, None) };
+}
+
+const POWER_NAMES: &[&str] = &["Saves energy", "Balanced", "Fast"];
+/// What Windows 11 calls best efficiency, balanced and best performance.
+const POWER_MODES: [GUID; 3] = [
+    GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a),
+    GUID::from_u128(0),
+    GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238),
+];
+
+/// Reads or sets it, for the battery or for the cable, as Windows keeps them apart. Windows 10 doesn't have these calls.
+fn power_call(sets: bool, id: &mut GUID) -> bool {
+    let on_battery = power().is_some_and(|b| !b.plugged_in);
+    let name = match (sets, on_battery) {
+        (false, false) => s!("PowerGetUserConfiguredACPowerMode"),
+        (false, true) => s!("PowerGetUserConfiguredDCPowerMode"),
+        (true, false) => s!("PowerSetUserConfiguredACPowerMode"),
+        (true, true) => s!("PowerSetUserConfiguredDCPowerMode"),
+    };
+    unsafe {
+        let Ok(library) = LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return false };
+        let Some(call) = GetProcAddress(library, name) else { return false };
+        let call: unsafe extern "system" fn(*mut GUID) -> u32 = std::mem::transmute(call);
+        call(id) == 0
+    }
+}
+
+fn power_mode() -> Option<u8> {
+    let mut id = GUID::zeroed();
+    let at = power_call(false, &mut id).then(|| POWER_MODES.iter().position(|m| *m == id))??;
+    Some(at as u8)
+}
+
+fn set_power_mode(at: u8) {
+    if let Some(mut id) = POWER_MODES.get(at as usize).copied() {
+        power_call(true, &mut id);
+    }
+}
+
+/// "Do not disturb" of Windows. Undocumented, so it is asked for by its exact id, and there is none if Windows changes it.
+struct Quiet(IUnknown);
+
+#[repr(C)]
+struct QuietCalls {
+    base: IUnknown_Vtbl,
+    profile: unsafe extern "system" fn(*mut c_void, *mut PWSTR) -> HRESULT,
+    set_profile: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
+}
+
+/// Lets all notifications through.
+const LOUD: PCWSTR = w!("Microsoft.QuietHoursProfile.Unrestricted");
+/// Only those that the user allowed in Windows' settings.
+const QUIET: PCWSTR = w!("Microsoft.QuietHoursProfile.PriorityOnly");
+
+impl Quiet {
+    fn new() -> Option<Self> {
+        const CLASS: GUID = GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf);
+        const ID: GUID = GUID::from_u128(0x6bff4732_81ec_4ffb_ae67_b6c1bc29631f);
+        unsafe {
+            let object: IUnknown = CoCreateInstance(&CLASS, None, CLSCTX_ALL).ok()?;
+            let mut out = std::ptr::null_mut();
+            object.query(&ID, &mut out).ok().ok()?;
+            (!out.is_null()).then(|| Self(IUnknown::from_raw(out)))
+        }
+    }
+
+    fn calls(&self) -> &QuietCalls {
+        unsafe { &**self.0.as_raw().cast::<*const QuietCalls>() }
+    }
+
+    fn is_on(&self) -> Option<bool> {
+        let mut name = PWSTR::null();
+        unsafe {
+            (self.calls().profile)(self.0.as_raw(), &mut name).ok().ok()?;
+            if name.is_null() {
+                return None;
+            }
+            let is_on = name.as_wide() != LOUD.as_wide();
+            CoTaskMemFree(Some(name.0 as *const _));
+            Some(is_on)
+        }
+    }
+
+    fn set(&self, on: bool) {
+        let _ = unsafe { (self.calls().set_profile)(self.0.as_raw(), if on { QUIET } else { LOUD }) };
+    }
 }
 
 /// Empty without a battery.

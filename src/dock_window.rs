@@ -8,7 +8,7 @@ use crate::extension::Tone;
 use crate::icons::{Icons, Of};
 use crate::model::Rect;
 use crate::now::Now;
-use crate::overlay::{blend, color, hint_of, present, text_size, to_windows, wide};
+use crate::overlay::{blend, color, hint_of, present, sign_font, text_size, to_windows, wide};
 use crate::virtual_desktop::{Desktops, Locator};
 use crate::load_host::Meter;
 use crate::commands::Command;
@@ -871,22 +871,6 @@ impl Scene {
         canvas().finish(&whole, &before, look.bar_opacity as u32);
         icons.into_iter().for_each(|(place, image, opacity)| canvas().image(&place, image, opacity));
     }
-}
-
-/// Windows 11 has a newer one.
-unsafe fn sign_font(size: i32) -> HFONT {
-    let make = |name| CreateFontW(-size, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, name);
-    let (new, dc) = (make(w!("Segoe Fluent Icons")), GetDC(None));
-    let old = SelectObject(dc, new.into());
-    let mut name = [0u16; 32];
-    GetTextFaceW(dc, Some(&mut name));
-    SelectObject(dc, old);
-    ReleaseDC(None, dc);
-    if String::from_utf16_lossy(&name).starts_with("Segoe Fluent Icons") {
-        return new;
-    }
-    let _ = DeleteObject(new.into());
-    make(w!("Segoe MDL2 Assets"))
 }
 
 /// Colors that can be read on a dark and on a light dock.

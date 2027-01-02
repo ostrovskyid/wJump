@@ -160,7 +160,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::Record, Group::Main, "key_record", 'Q', "Record a sequence, or stop"),
     info(Command::Windows, Group::Main, "key_windows", 'w', "Windows..."),
     info(Command::Desktops, Group::Main, "key_desktops", 'd', "Desktops..."),
-    info(Command::Controls, Group::Main, "key_controls", 'J', "Volume of each app, brightness, dark mode"),
+    info(Command::Controls, Group::Main, "key_controls", 'J', "Control panel: volume, brightness, power, quiet"),
     info(Command::Load, Group::Main, "key_load", 'M', "What needs processor and memory"),
     info(Command::Sound, Group::Main, "key_sound", 'j', "Music and volume..."),
     info(Command::Jump, Group::Main, "key_jump", '\'', "Go to a marked window"),

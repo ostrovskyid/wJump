@@ -1,13 +1,17 @@
-//! The control panel: volume, brightness and switches, each with its letter. No Windows code.
+//! The control panel: tiles and sliders for volume, brightness and switches, each with its letter. No Windows code.
 
 use crate::input::{Key, Press};
+use crate::model::Rect;
+use crate::signs;
 
 pub const HELP: &str = "H L  less, more    M  mute    1-9 and 0: percent    Esc";
 
 /// Held H and L should get there soon, but still stop where they should.
 const STEP: u8 = 5;
-/// For apps. H, J, K, L and M do something else, and E, R are for screens that are found later.
-const FREE: &str = "ASFGCQUXYZ";
+/// For apps. H, J, K, L and M do something else, and E, X are for screens that are found later.
+const FREE: &str = "ASFGCUYZ";
+/// For each turn of the mouse wheel.
+const TURN: u8 = 2;
 /// Below that some screens are black.
 const DARKEST: u8 = 1;
 
@@ -26,8 +30,24 @@ pub enum What {
     Dark,
     Wifi,
     Bluetooth,
+    /// Saves energy, or is as fast as it can be.
+    Power,
+    /// No notifications.
+    Quiet,
     Output,
     NightLight,
+}
+
+/// How it looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Two beside each other, with its state below the name.
+    Tile,
+    Slider,
+    /// Two beside each other, as there can be many.
+    AppSlider,
+    /// Four beside each other.
+    Small,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +55,8 @@ pub enum Value {
     /// In percent.
     Level { at: u8, muted: bool },
     Switch(bool),
+    /// One of these.
+    Choice(u8, &'static [&'static str]),
     /// Only does something.
     Button,
     /// Only Windows can change it, on this page of its settings.
@@ -77,18 +99,80 @@ pub enum Outcome {
 /// Where a line belongs, as some are found later than others.
 fn order(what: What) -> (u8, usize) {
     match what {
-        What::Volume => (0, 0),
-        What::Microphone => (1, 0),
-        What::App(n) => (2, n),
-        What::Play => (3, 0),
-        What::Brightness => (4, 0),
-        What::Screen(n) => (5, n),
-        What::Dark => (6, 0),
-        What::Wifi => (7, 0),
-        What::Bluetooth => (8, 0),
-        What::Output => (9, 0),
-        What::NightLight => (10, 0),
+        What::Wifi => (0, 0),
+        What::Bluetooth => (1, 0),
+        What::Power => (2, 0),
+        What::Output => (3, 0),
+        What::Volume => (4, 0),
+        What::Microphone => (5, 0),
+        What::Brightness => (6, 0),
+        What::Screen(n) => (7, n),
+        What::App(n) => (8, n),
+        What::Play => (9, 0),
+        What::Quiet => (10, 0),
+        What::Dark => (11, 0),
+        What::NightLight => (12, 0),
     }
+}
+
+pub fn shape(what: What) -> Shape {
+    match what {
+        What::Wifi | What::Bluetooth | What::Power | What::Output => Shape::Tile,
+        What::Volume | What::Microphone | What::Brightness | What::Screen(_) => Shape::Slider,
+        What::App(_) => Shape::AppSlider,
+        What::Play | What::Quiet | What::Dark | What::NightLight => Shape::Small,
+    }
+}
+
+/// Sizes in pixels. Tiles are as high as `tall`, sliders as `slim`.
+pub struct Grid {
+    pub width: i32,
+    pub gap: i32,
+    pub tall: i32,
+    pub slim: i32,
+}
+
+/// Where each goes, from the top left corner, and how high all of it is. A row that isn't full is filled by what is in it.
+pub fn places(all: &[What], g: &Grid) -> (Vec<Rect>, i32) {
+    let (mut out, mut top) = (vec![], 0);
+    for alike in all.chunk_by(|a, b| shape(*a) == shape(*b)) {
+        let (beside, height) = match shape(alike[0]) {
+            Shape::Tile => (2, g.tall),
+            Shape::Slider => (1, g.slim),
+            Shape::AppSlider => (2, g.slim),
+            Shape::Small => (4, g.tall),
+        };
+        for row in alike.chunks(beside) {
+            let count = row.len() as i32;
+            let left = |i: i32| i * (g.width + g.gap) / count;
+            out.extend((0..count).map(|i| Rect::new(left(i), top, left(i + 1) - g.gap, top + height)));
+            top += height + g.gap;
+        }
+    }
+    (out, (top - g.gap).max(0))
+}
+
+/// From the font that Windows has for its own. Apps need the room for their names.
+pub fn picture(c: &Control) -> Option<char> {
+    Some(match (c.what, c.value) {
+        (What::Volume, Value::Level { at, muted }) => signs::Volume { percent: at, muted }.picture(),
+        (What::Microphone, Value::Level { muted: true, .. }) => '\u{F781}',
+        (What::Power, Value::Choice(0, _)) => '\u{EC48}',
+        (What::Power, Value::Choice(1, _)) => '\u{EC49}',
+        (What::App(_), _) => return None,
+        (What::Volume, _) => '\u{E995}',
+        (What::Microphone, _) => '\u{E720}',
+        (What::Play, _) => '\u{E768}',
+        (What::Brightness, _) => '\u{E706}',
+        (What::Screen(_), _) => '\u{E7F4}',
+        (What::Dark, _) => '\u{E7A1}',
+        (What::Wifi, _) => '\u{E701}',
+        (What::Bluetooth, _) => '\u{E702}',
+        (What::Power, _) => '\u{EC4A}',
+        (What::Quiet, _) => '\u{E708}',
+        (What::Output, _) => '\u{E7F5}',
+        (What::NightLight, _) => '\u{F08C}',
+    })
 }
 
 /// Always the same, whatever else is in the list.
@@ -99,10 +183,12 @@ pub fn letter(what: What) -> Option<char> {
         What::App(n) => return FREE.chars().nth(n),
         What::Play => 'P',
         What::Brightness => 'B',
-        What::Screen(n) => return "ER".chars().nth(n),
+        What::Screen(n) => return "EX".chars().nth(n),
         What::Dark => 'D',
         What::Wifi => 'W',
         What::Bluetooth => 'T',
+        What::Power => 'R',
+        What::Quiet => 'Q',
         What::Output => 'O',
         What::NightLight => 'N',
     })
@@ -152,10 +238,31 @@ impl Panel {
                     // Without a keyboard or a network there is no way back, so those need the letter twice.
                     let at_once = matches!(line.value, Value::Button | Value::Page(_));
                     let again = std::mem::replace(&mut self.selected, line.what) == line.what;
-                    if at_once || again && matches!(line.value, Value::Switch(_)) { self.act() } else { Outcome::Redraw }
+                    if at_once || again && matches!(line.value, Value::Switch(_) | Value::Choice(..)) { self.act() } else { Outcome::Redraw }
                 }
                 None => Outcome::Ignore,
             },
+            _ => Outcome::Ignore,
+        }
+    }
+
+    /// With the mouse once is enough: nobody hits a tile by mistake as with a letter.
+    pub fn click(&mut self, what: What) -> Outcome {
+        self.selected = what;
+        if matches!(self.value(), Some(Value::Level { .. })) { Outcome::Redraw } else { self.act() }
+    }
+
+    /// The mouse is at this place of a slider, in percent.
+    pub fn slide(&mut self, what: What, at: u8) -> Outcome {
+        self.selected = what;
+        if matches!(self.value(), Some(Value::Level { .. })) { self.set_level(at) } else { Outcome::Ignore }
+    }
+
+    /// The mouse wheel over a slider.
+    pub fn turn(&mut self, what: What, up: bool) -> Outcome {
+        self.selected = what;
+        match self.value() {
+            Some(Value::Level { at, .. }) => self.set_level(if up { at + TURN } else { at.saturating_sub(TURN) }),
             _ => Outcome::Ignore,
         }
     }
@@ -188,6 +295,9 @@ impl Panel {
                 self.set_level(if up { at + step } else { at.saturating_sub(step) })
             }
             Some(Value::Switch(on)) if on != up => self.set(Value::Switch(up)),
+            Some(Value::Choice(at, all)) if if up { at as usize + 1 < all.len() } else { at > 0 } => {
+                self.set(Value::Choice(if up { at + 1 } else { at - 1 }, all))
+            }
             _ => Outcome::Ignore,
         }
     }
@@ -206,6 +316,7 @@ impl Panel {
         match self.value() {
             Some(Value::Level { at, muted }) if self.can_mute() => self.set(Value::Level { at, muted: !muted }),
             Some(Value::Switch(on)) => self.set(Value::Switch(!on)),
+            Some(Value::Choice(at, all)) => self.set(Value::Choice((at + 1) % all.len().max(1) as u8, all)),
             Some(Value::Button) => self.set(Value::Button),
             Some(Value::Page(page)) => Outcome::Page(page),
             _ => Outcome::Ignore,
@@ -246,7 +357,7 @@ mod tests {
     #[test]
     fn lines_that_are_found_later_get_to_their_place() {
         let order: Vec<_> = panel().controls.iter().map(|c| c.what).collect();
-        assert_eq!(order, [What::Volume, What::App(0), What::Play, What::Brightness, What::Dark, What::Wifi, What::Output]);
+        assert_eq!(order, [What::Wifi, What::Output, What::Volume, What::Brightness, What::App(0), What::Play, What::Dark]);
     }
 
     #[test]
@@ -286,13 +397,46 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_goes_on_and_around() {
+        const ALL: &[&str] = &["slow", "usual", "fast"];
+        let mut p = panel();
+        p.add(vec![Control::new(What::Power, "Power mode", Value::Choice(1, ALL))]);
+        assert_eq!(letter_key(&mut p, 'R'), Outcome::Redraw);
+        assert_eq!(letter_key(&mut p, 'R'), Outcome::Set(What::Power, Value::Choice(2, ALL)));
+        assert_eq!(letter_key(&mut p, 'L'), Outcome::Ignore, "nothing is faster");
+        assert_eq!(p.key(press(Key::Enter)), Outcome::Set(What::Power, Value::Choice(0, ALL)));
+        assert_eq!(letter_key(&mut p, 'H'), Outcome::Ignore);
+    }
+
+    #[test]
+    fn the_mouse_needs_one_click() {
+        let mut p = panel();
+        assert_eq!(p.click(What::Wifi), Outcome::Set(What::Wifi, Value::Switch(false)));
+        assert_eq!(p.click(What::Output), Outcome::Page("page"));
+        assert_eq!(p.slide(What::Volume, 73), Outcome::Set(What::Volume, level(73)));
+        assert_eq!(p.turn(What::Volume, false), Outcome::Set(What::Volume, level(71)));
+        assert_eq!(p.slide(What::Brightness, 0), Outcome::Set(What::Brightness, level(DARKEST)));
+        assert_eq!(p.turn(What::Dark, true), Outcome::Ignore);
+    }
+
+    #[test]
+    fn rows_are_filled() {
+        let g = Grid { width: 100, gap: 4, tall: 20, slim: 10 };
+        let (all, height) = places(&[What::Wifi, What::Bluetooth, What::Power, What::Volume, What::App(0), What::App(1), What::Play, What::Dark], &g);
+        assert_eq!(all[..3], [Rect::new(0, 0, 48, 20), Rect::new(52, 0, 100, 20), Rect::new(0, 24, 100, 44)]);
+        assert_eq!(all[3], Rect::new(0, 48, 100, 58));
+        assert_eq!(all[4..6], [Rect::new(0, 62, 48, 72), Rect::new(52, 62, 100, 72)]);
+        assert_eq!((all[7], height), (Rect::new(52, 76, 100, 96), 96));
+        assert_eq!(places(&[], &g), (vec![], 0));
+    }
+
+    #[test]
     fn walking_goes_around() {
         let mut p = panel();
         p.key(press(Key::Up));
         assert_eq!(p.selected, What::Output);
-        letter_key(&mut p, 'J');
-        letter_key(&mut p, 'J');
-        assert_eq!(p.selected, What::App(0));
+        (0..6).for_each(|_| _ = letter_key(&mut p, 'J'));
+        assert_eq!(p.selected, What::Wifi);
         assert_eq!(p.key(press(Key::Escape)), Outcome::Cancel);
     }
 
@@ -313,7 +457,7 @@ mod tests {
     #[test]
     fn letters_are_used_once() {
         let all = [What::Volume, What::Microphone, What::Play, What::Brightness, What::Screen(0), What::Screen(1), What::Dark, What::Wifi,
-            What::Bluetooth, What::Output, What::NightLight].into_iter().chain((0..FREE.len()).map(What::App));
+            What::Bluetooth, What::Power, What::Quiet, What::Output, What::NightLight].into_iter().chain((0..FREE.len()).map(What::App));
         let mut letters: Vec<_> = all.filter_map(letter).chain("HJKLM".chars()).collect();
         let count = letters.len();
         letters.sort_unstable();

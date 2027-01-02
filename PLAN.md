@@ -396,6 +396,8 @@ A letter selects a line, `h` `l` turn it down or up, a number sets it exactly. L
 - [x] Volume, also of each app; microphone; music; battery; dark mode
 - [x] Brightness, Wi-Fi and Bluetooth, where the hardware allows it
 - [x] Sound output and night light only open the page of Windows: there is no official way to change them
+- [x] Tiles and sliders, each with a letter, for keys, clicks, dragging and the wheel (asked for 2027-01-02)
+- [x] Power mode, and quiet: do not disturb
 
 ## Stage 30: resource monitor and timer
 

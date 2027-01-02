@@ -1038,7 +1038,32 @@ try {
         Down $SHIFT; Tap ([byte][char]$there); Up $SHIFT; Start-Sleep -Milliseconds 200; $changed = Volume
         Down $SHIFT; Tap ([byte][char]$back); Up $SHIFT; Start-Sleep -Milliseconds 200; $after = Volume
         Check 'leader, J shows the control panel, and Shift+H and L change the volume' ($open -and $changed -eq $before + $step -and $after -eq $before)
+        # The third row, below two with tiles. Its size goes by the width, which is 510 at 100%.
+        $b = [int[]]::new(4); [void][W.U]::GetWindowRect([W.U]::FindWindow('wJumpOverlay', [NullString]::Value), $b); $k = ($b[2] - $b[0]) / 510
+        $goal = $before + 10 * $step; $x = $b[0] + (10 + 4.9 * ($goal + 0.5)) * $k; $y = $b[1] + 157 * $k
+        [void][W.U]::SetCursorPos($b[0] + (10 + 4.9 * ($before + 0.5)) * $k, $y); Start-Sleep -Milliseconds 150; [W.U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 100
+        [void][W.U]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 100; [W.U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 200; $dragged = Volume
+        foreach ($i in 1..30) { $now = Volume; if ($now -eq $before) { break }; Down $SHIFT; Tap ([byte][char]$(if ($now -gt $before) { 'H' } else { 'L' })); Up $SHIFT; Start-Sleep -Milliseconds 120 }
+        Check "the mouse drags a slider, and the panel stays" ([Math]::Abs($dragged - $goal) -le 1 -and (OverlayVisible) -and (Volume) -eq $before)
         Tap $ESC; Check 'Esc closes it' (WaitFor { -not (OverlayVisible) } 1000)
+    }
+    # Power mode and quiet, and back. Read by another wJump, so it is what Windows says.
+    function Modes {
+        $all = @(& $Exe --controls | ForEach-Object { $_ }) -join "`n"
+        $power = [regex]::Match($all, '\tPower\t.*Choice\((\d)').Groups[1].Value
+        $quiet = [regex]::Match($all, '\tQuiet\t.*Switch\((\w+)').Groups[1].Value
+        "$power $quiet"
+    }
+    $before = Modes
+    if ($before -notmatch '^\d (true|false)$') { "SKIP  power mode and quiet, as this Windows doesn't have both" }
+    else {
+        FocusTarget; Leader 'J'; [void](WaitFor { OverlayVisible } 1500); Start-Sleep -Milliseconds 400
+        Tap ([byte][char]'R'); Tap ([byte][char]'R'); Tap ([byte][char]'Q'); Tap ([byte][char]'Q'); Start-Sleep -Milliseconds 300; $changed = Modes
+        Tap ([byte][char]'Q'); Tap ([byte][char]'R'); foreach ($i in 1..2) { Tap ([byte][char]'R') }; Start-Sleep -Milliseconds 300; $after = Modes
+        $p, $q = $before -split ' '; $other = "$(([int]$p + 1) % 3) $(if ($q -eq 'true') { 'false' } else { 'true' })"
+        Check 'letters change power mode and quiet, and back' ($changed -eq $other -and $after -eq $before)
+        if ($after -ne $before) { "power mode and quiet were '$before' and are now '$after': please set them back" }
+        Tap $ESC
     }
     #endregion
     #region extensions

@@ -232,6 +232,8 @@ const CONTROLS: Fixed = &[
     ("dark", "Choose dark mode", "d"),
     ("wifi", "Choose Wi-Fi", "w"),
     ("bluetooth", "Choose Bluetooth", "t"),
+    ("power", "Choose the power mode", "r"),
+    ("quiet", "Choose quiet: no notifications", "q"),
 ];
 const STEPS: Fixed = &[
     ("left", "Move the window left", "h left"),
