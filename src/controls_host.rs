@@ -2,6 +2,7 @@
 //! They end with the panel. Names of apps never go to the log.
 
 use crate::controls::{Control, Value, What};
+use crate::signs::Battery;
 use crate::{apps, desktop};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::core::{w, Interface, Result, PCWSTR};
@@ -108,7 +109,7 @@ fn level(at: f32, muted: bool) -> Value {
 }
 
 /// The speakers or the microphone that is in use.
-fn device(flow: EDataFlow) -> Option<IMMDevice> {
+pub fn device(flow: EDataFlow) -> Option<IMMDevice> {
     unsafe { CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?.GetDefaultAudioEndpoint(flow, eMultimedia).ok() }
 }
 
@@ -345,17 +346,27 @@ fn set_dark(on: bool) {
 
 /// Empty without a battery.
 pub fn battery() -> String {
-    const PLUGGED_IN: u8 = 1;
-    const NO_BATTERY: u8 = 128;
-    const UNKNOWN: u8 = 255;
-    let mut s = SYSTEM_POWER_STATUS::default();
-    if unsafe { GetSystemPowerStatus(&mut s) }.is_err() || s.BatteryFlag & NO_BATTERY != 0 || s.BatteryLifePercent == UNKNOWN {
-        return String::new();
-    }
-    let left = match (s.ACLineStatus == PLUGGED_IN, s.BatteryLifeTime) {
+    let Some((b, seconds_left)) = power_status() else { return String::new() };
+    let left = match (b.plugged_in, seconds_left) {
         (true, _) => ", plugged in".into(),
         (false, u32::MAX) => String::new(),
         (false, seconds) => format!(", {}:{:02} left", seconds / 3600, seconds / 60 % 60),
     };
-    format!("Battery {}%{left}", s.BatteryLifePercent)
+    format!("Battery {}%{left}", b.percent)
+}
+
+/// None without a battery.
+pub fn power() -> Option<Battery> {
+    power_status().map(|s| s.0)
+}
+
+/// With the seconds that are left.
+fn power_status() -> Option<(Battery, u32)> {
+    const PLUGGED_IN: u8 = 1;
+    const NO_BATTERY: u8 = 128;
+    const UNKNOWN: u8 = 255;
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s) }.ok()?;
+    let known = s.BatteryFlag & NO_BATTERY == 0 && s.BatteryLifePercent != UNKNOWN;
+    known.then_some((Battery { percent: s.BatteryLifePercent, plugged_in: s.ACLineStatus == PLUGGED_IN }, s.BatteryLifeTime))
 }

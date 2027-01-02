@@ -11,7 +11,10 @@ use crate::now::Now;
 use crate::overlay::{blend, color, hint_of, present, text_size, to_windows, wide};
 use crate::virtual_desktop::{Desktops, Locator};
 use crate::load_host::Meter;
-use crate::{apps, desktop, extension_host, load, now_host, timer, tray_icons};
+use crate::commands::Command;
+use crate::signs::Signs;
+use crate::signs_host::{Wanted, Watch};
+use crate::{action, apps, desktop, extension_host, load, now_host, timer, tray_icons};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -44,7 +47,7 @@ const LEFT_MS: u32 = 150;
 /// Something happened to windows or screens. A moment later, as more of it mostly follows.
 pub const SOON_TIMER: usize = 21;
 const SOON_MS: u32 = 60;
-/// Nobody tells about the language, the desktop and the time, so they are looked at. That takes some microseconds.
+/// Nobody tells about the language, the desktop, the battery and the time, so they are looked at. That takes some microseconds.
 pub const TICK_TIMER: usize = 20;
 const TICK_MS: u32 = 500;
 /// Processor and memory are looked at every so many ticks.
@@ -55,6 +58,7 @@ const MSG_EDGE: u32 = WM_APP + 70;
 /// Sizes at 100%.
 const PAD: i32 = 7;
 const MODERN_PAD: i32 = 9;
+const SIGN_PAD: i32 = 5;
 /// The rings for processor and memory, and the lines under what is open.
 const RING: i32 = 14;
 const LINE: i32 = 14;
@@ -82,6 +86,9 @@ struct Scene {
     look: Config,
     dpi: i32,
     font: HFONT,
+    /// Of Windows, with its pictures for network, volume and battery.
+    sign_font: HFONT,
+    signs: Signs,
     hover: Option<Go>,
     selected: Option<Go>,
     click: Option<Go>,
@@ -144,6 +151,7 @@ struct Status {
     now: Option<Now>,
     /// Of the timer.
     left: String,
+    signs: Signs,
     language: Option<String>,
     date: String,
     time: String,
@@ -165,6 +173,7 @@ pub struct Dock {
     held: Vec<Option<isize>>,
     status: Status,
     meter: Meter,
+    signs: Watch,
     ticks: u32,
     /// None while a name is being looked for.
     names: HashMap<Id, Option<String>>,
@@ -193,6 +202,7 @@ impl Dock {
             held: vec![],
             status: Status::default(),
             meter: Meter::default(),
+            signs: Watch::new(Wanted::default()),
             ticks: 0,
             names: HashMap::new(),
             found,
@@ -207,6 +217,11 @@ impl Dock {
     /// Uses these settings from now on. `refresh` draws it.
     pub fn set_look(&mut self, config: &Config) {
         self.shown = config.dock;
+        let has = |part| [&config.dock_left, &config.dock_middle, &config.dock_right].iter().any(|p| p.contains(&part));
+        let wanted = Wanted { network: has(Part::Network), volume: has(Part::Volume), battery: has(Part::Battery) };
+        if !self.signs.is_for(wanted) {
+            self.signs = Watch::new(wanted);
+        }
         SCENE.with_borrow_mut(|s| {
             s.look = config.clone();
             s.dpi = 0;
@@ -278,6 +293,8 @@ impl Dock {
                     -(height / 2), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                     CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, &HSTRING::from(s.look.bar_font.as_str()),
                 );
+                let _ = DeleteObject(s.sign_font.into());
+                s.sign_font = sign_font(s.icon_size());
             }
         });
     }
@@ -316,7 +333,7 @@ impl Dock {
     pub fn tick(&mut self, icons: &Icons) {
         self.ticks = self.ticks.wrapping_add(1);
         let measured = self.ticks.is_multiple_of(LOAD_TICKS) && self.measure();
-        if CHANGED.get() || measured || status() != self.status {
+        if CHANGED.get() || measured || self.status_now() != self.status {
             self.refresh(icons);
         }
     }
@@ -355,7 +372,7 @@ impl Dock {
         if self.meter.now.is_none() {
             self.measure();
         }
-        self.status = status();
+        self.status = self.status_now();
         let items = self.items();
         let new = SCENE.with_borrow(|s| {
             let width = s.area.width();
@@ -375,7 +392,7 @@ impl Dock {
             };
             placed.into_iter().map(|p| { let image = icon(&p.item); (p, image) }).collect::<Vec<_>>()
         });
-        SCENE.with_borrow_mut(|s| (s.items, s.load) = (new, self.meter.now));
+        SCENE.with_borrow_mut(|s| (s.items, s.load, s.signs) = (new, self.meter.now, self.status.signs));
         let shown = self.is_shown();
         // While it hides, all is read only so that names and icons are there when it is wanted.
         if !(hides && hid && shown && !moved) {
@@ -412,6 +429,10 @@ impl Dock {
         let named: Vec<_> = all.iter().map(|&w| (w, self.app_of(w))).collect();
         dock::hold(&mut self.held, &pinned, &named);
         sides.map(|parts| parts.into_iter().flat_map(|part| self.part(part, names, &all, &pinned)).collect())
+    }
+
+    fn status_now(&self) -> Status {
+        Status { signs: self.signs.now(), ..status() }
     }
 
     /// Empty until it is known.
@@ -464,6 +485,9 @@ impl Dock {
                 .collect(),
             Part::Status => self.status.now.map_or(vec![], |n| one(Go::Now, if n == Now::Timer { &self.status.left } else { n.text() })),
             Part::Load => self.meter.now.map_or(vec![], |(cpu, mem)| one(Go::Load, &load::on_dock(cpu, mem))),
+            Part::Network => self.status.signs.network.map_or(vec![], |_| one(Go::Network, "")),
+            Part::Volume => self.status.signs.volume.map_or(vec![], |_| one(Go::Volume, "")),
+            Part::Battery => self.status.signs.battery.map_or(vec![], |b| one(Go::Battery, &format!("{}%", b.percent))),
             Part::Language => self.status.language.as_deref().map_or(vec![], |l| one(Go::Language, l)),
             Part::Date => one(Go::Date, &self.status.date),
             Part::Clock => one(Go::Clock, &self.status.time),
@@ -650,6 +674,11 @@ impl Scene {
         self.px(if self.is_modern() { MODERN_PAD } else { PAD })
     }
 
+    /// Network, volume and battery belong together.
+    fn pad_of(&self, go: Go) -> i32 {
+        if matches!(go, Go::Network | Go::Volume | Go::Battery) { self.px(SIGN_PAD) } else { self.pad() }
+    }
+
     fn ring_size(&self) -> i32 {
         self.px(RING).min(self.area.height() - self.px(6))
     }
@@ -673,7 +702,18 @@ impl Scene {
                 let gap = if text > 0 && keys > 0 { self.px(GAP) } else { 0 };
                 keys + gap + text.min(self.px(APP_WIDTH)) + 2 * self.pad()
             }
+            Go::Network | Go::Volume | Go::Battery => self.icon_size() + if text > 0 { self.px(GAP) + text } else { 0 } + 2 * self.pad_of(item.go),
             _ => text + 2 * self.pad(),
+        }
+    }
+
+    /// The picture for network, volume or battery, and its color.
+    fn sign(&self, go: Go) -> Option<(char, Tone)> {
+        match go {
+            Go::Network => self.signs.network.map(|n| (n.picture(), n.tone())),
+            Go::Volume => self.signs.volume.map(|v| (v.picture(), Tone::Usual)),
+            Go::Battery => self.signs.battery.map(|b| (b.picture(), b.tone())),
+            _ => None,
         }
     }
 
@@ -784,9 +824,9 @@ impl Scene {
                 DrawTextW(dc, &mut wide(&(d + 1).to_string()), &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
                 continue;
             }
-            let mut left = p.left + self.pad();
+            let mut left = p.left + self.pad_of(p.item.go);
             let write = |text: &str, from: i32, rgb: u32| {
-                let mut place = RECT { left: from, top: 0, right: p.left + p.width - self.pad(), bottom: height };
+                let mut place = RECT { left: from, top: 0, right: p.left + p.width - self.pad_of(p.item.go), bottom: height };
                 SetTextColor(dc, color(rgb));
                 // Windows crashes on a text without any characters.
                 if !text.is_empty() {
@@ -807,7 +847,17 @@ impl Scene {
                 }
                 left += self.icon_size() + px(GAP);
             }
+            let sign = self.sign(p.item.go);
+            if let Some((picture, tone_of)) = sign {
+                let mut place = RECT { left, top: 0, right: left + self.icon_size(), bottom: height };
+                SelectObject(dc, self.sign_font.into());
+                SetTextColor(dc, color(tone(tone_of, look)));
+                DrawTextW(dc, &mut wide(picture.encode_utf8(&mut [0; 4])), &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_NOCLIP);
+                SelectObject(dc, self.font.into());
+                left += self.icon_size() + px(GAP);
+            }
             let color = match p.item.go {
+                _ if sign.is_some() => tone(sign.map_or(Tone::Usual, |s| s.1), look),
                 Go::Now => tone(now_host::current().map_or(Tone::Usual, Now::tone), look),
                 Go::Load => tone(self.load.map_or(Tone::Usual, |(cpu, mem)| load::tone(cpu, mem)), look),
                 Go::Extension(i) => tone(extension_host::tone(i), look),
@@ -821,6 +871,22 @@ impl Scene {
         canvas().finish(&whole, &before, look.bar_opacity as u32);
         icons.into_iter().for_each(|(place, image, opacity)| canvas().image(&place, image, opacity));
     }
+}
+
+/// Windows 11 has a newer one.
+unsafe fn sign_font(size: i32) -> HFONT {
+    let make = |name| CreateFontW(-size, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, name);
+    let (new, dc) = (make(w!("Segoe Fluent Icons")), GetDC(None));
+    let old = SelectObject(dc, new.into());
+    let mut name = [0u16; 32];
+    GetTextFaceW(dc, Some(&mut name));
+    SelectObject(dc, old);
+    ReleaseDC(None, dc);
+    if String::from_utf16_lossy(&name).starts_with("Segoe Fluent Icons") {
+        return new;
+    }
+    let _ = DeleteObject(new.into());
+    make(w!("Segoe MDL2 Assets"))
 }
 
 /// Colors that can be read on a dark and on a light dock.
@@ -857,7 +923,7 @@ fn status() -> Status {
     let desktops = Desktops::read();
     let now = now_host::current();
     let left = now_host::timer_left().filter(|_| now == Some(Now::Timer)).map_or(String::new(), |t| timer::left(t.0));
-    Status { desktops: (desktops.count(), desktops.current), now, left, language: language(), date: date(), time: time() }
+    Status { desktops: (desktops.count(), desktops.current), now, left, signs: Signs::default(), language: language(), date: date(), time: time() }
 }
 
 /// The language that is typed in the active window, as "EN". None if there is only one.
@@ -969,6 +1035,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 SCENE.with(|s| s.try_borrow_mut().iter_mut().for_each(|s| s.click = go));
                 let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_DOCK_CLICKED, WPARAM(1), LPARAM(0));
             }
+        }
+        // As on the taskbar.
+        WM_MOUSEWHEEL if at() == Some(Go::Volume) => {
+            let turned = (w.0 >> 16) as i16;
+            let _ = action::sound(if turned > 0 { Command::VolumeUp } else { Command::VolumeDown });
         }
         WM_LBUTTONDOWN => {
             let go = at();

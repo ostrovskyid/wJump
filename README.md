@@ -161,7 +161,8 @@ and come at once when the mouse touches the edge of the screen; or come only aft
 | `Tab`, then `Shift+H` or `Shift+L` | move the window or pinned app to the left or right |
 
 The language opens the next one, the clock and the date open the calendar and the last notifications. Everything on it can be
-clicked, too. What is on it, on which side and in which order comes from the settings:
+clicked, too. What is on it, on which side and in which order comes from the settings. There you see the dock as it will be, and
+drag its parts to where you want them, or use the arrow keys with `Shift`. In the file it looks like this:
 
 ```
 dock_apps    = Microsoft Edge, Telegram
@@ -200,6 +201,10 @@ after the leader key or a click acts on it. If there are several, only the first
 | `9 min` | a timer runs | stops it |
 | `mic` | an app uses the microphone | goes to that app |
 | `playing`, `paused` | music or a video plays, or you paused it like this | pauses it, goes on |
+
+**Network, volume and battery** are signs as on the taskbar: add `network`, `volume` and `battery`. A click opens the quick settings of
+Windows, and the mouse wheel over the volume changes it. The network is amber while there is no internet, the battery from 20% down.
+A PC without a battery shows none.
 
 **Buttons** run commands, your sequences and saved window layouts, and show the keys that do the same after the leader key.
 Both can be chosen from lists in the settings.

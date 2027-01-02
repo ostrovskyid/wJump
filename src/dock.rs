@@ -21,13 +21,17 @@ pub enum Part {
     Status,
     /// Processor and memory.
     Load,
+    /// These three are signs as on the taskbar.
+    Network,
+    Volume,
+    Battery,
     Language,
     Date,
     Clock,
 }
 
 pub const PARTS: &[(&str, Part)] =
-    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("extensions", Part::Extensions), ("desktops", Part::Desktops), ("status", Part::Status), ("load", Part::Load), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
+    &[("apps", Part::Apps), ("windows", Part::Windows), ("buttons", Part::Buttons), ("tray", Part::Tray), ("extensions", Part::Extensions), ("desktops", Part::Desktops), ("status", Part::Status), ("load", Part::Load), ("network", Part::Network), ("volume", Part::Volume), ("battery", Part::Battery), ("language", Part::Language), ("date", Part::Date), ("clock", Part::Clock)];
 
 /// When the dock is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,6 +235,10 @@ pub enum Go {
     Now,
     /// The list of the heaviest apps.
     Load,
+    /// These three open the quick settings of Windows.
+    Network,
+    Volume,
+    Battery,
     /// The next keyboard language.
     Language,
     /// These two open the calendar and the last notifications.
@@ -417,6 +425,16 @@ mod tests {
     fn clock() -> Item {
         Item { go: Go::Clock, number: None, keys: String::new(), text: "14:32".into(), active: false }
     }
+
+    /// A part that is missing there would be lost when another one is dragged.
+    #[test]
+    fn the_settings_page_knows_every_part() {
+        let page = include_str!("settings.html");
+        for (name, _) in PARTS {
+            assert!(page.contains(&format!("\n  {name}: ['")), "{name} is missing in settings.html");
+        }
+    }
+
     /// 10 for each letter, and 20 for the icon of a window.
     fn size(i: &Item) -> i32 {
         i.text.len() as i32 * 10 + if matches!(i.go, Go::Window(_)) { 20 } else { 0 }

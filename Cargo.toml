@@ -17,6 +17,7 @@ features = [
     "Graphics_Imaging",
     "Media_Control",
     "Media_Ocr",
+    "Networking_Connectivity",
     "Storage_Streams",
     "Win32_Devices_Display",
     "Win32_Foundation",

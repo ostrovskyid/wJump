@@ -32,6 +32,7 @@ use crate::controls_host::{self, Host, MSG_CONTROLS};
 use crate::dock_menu::{self, About, Menu};
 use crate::find_files::{self, Finder, MSG_FILES};
 use crate::load_host::{self, MSG_LOAD};
+use crate::signs_host::MSG_SIGNS;
 use crate::dock_window::{self, Dock, MSG_DOCK_CLICKED, MSG_DOCK_DRAGGED, MSG_DOCK_NAMES, MSG_DOCK_TOUCHED};
 use crate::switcher::{self, Switcher, Wanted};
 use crate::taskbar::{self, Hidden};
@@ -523,6 +524,7 @@ impl App {
             },
             MSG_CLICKED => self.clicked(),
             MSG_DOCK_NAMES => self.look_at_dock(true),
+            MSG_SIGNS => self.look_at_dock(false),
             MSG_DOCK_TOUCHED => {
                 let start = Instant::now();
                 if self.dock.as_mut().is_some_and(Dock::peek) {
@@ -877,6 +879,7 @@ impl App {
             Go::Desktop(number) => self.desktop_done(desktop::active(), virtual_desktop::go(virtual_desktop::To::Number(number))),
             Go::Now => self.act_on_now(desktop::active()),
             Go::Language => self.report("language", action::with_win(VK_SPACE)),
+            Go::Network | Go::Volume | Go::Battery => self.report("quick settings", action::with_win(VK_A)),
             Go::Date | Go::Clock => self.report("calendar", action::with_win(VK_N)),
         }
     }

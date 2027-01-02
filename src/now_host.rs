@@ -119,18 +119,18 @@ pub struct Watch {
 
 /// An event of Windows, by its number, so threads can share it. Never closed: a late message may still set it.
 #[derive(Clone, Copy)]
-struct Event(isize);
+pub struct Event(isize);
 
 impl Event {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         Ok(Self(unsafe { CreateEventW(None, false, false, None)? }.0 as isize))
     }
 
-    fn handle(self) -> HANDLE {
+    pub fn handle(self) -> HANDLE {
         HANDLE(self.0 as _)
     }
 
-    fn set(self) {
+    pub fn set(self) {
         let _ = unsafe { SetEvent(self.handle()) };
     }
 }

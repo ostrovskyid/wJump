@@ -71,6 +71,7 @@ talk through the config file plus `MSG_RELOAD` and `MSG_PAUSE`.
 | `src/dock_window.rs` | its window: the strip of the screen, what changed, drawing |
 | `src/controls.rs`, `src/controls_host.rs` | the control panel: its lines and keys, and the threads that read and set them. The first has no Windows code |
 | `src/load.rs`, `src/load_host.rs` | processor and memory for the dock, and the list of the heaviest apps with its thread. The first has no Windows code |
+| `src/signs.rs`, `src/signs_host.rs` | network, volume and battery on the dock: their pictures, and the thread that Windows tells about changes. The first has no Windows code |
 | `src/timer.rs` | what `timer 10 tea` means, and how the time left is shown. No Windows code |
 | `src/sums.rs` | sums and units typed in the launcher. No Windows code |
 | `src/links.rs` | links with a gap for what is typed. No Windows code |
@@ -204,6 +205,10 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
 - **Status on the dock** (`now_host.rs`): only while the dock has the part. Everything is told by Windows, never polled except CapsLock.
   Codes, players and who listens never go to the log, and the code is never shown. The notes for the microphone are asked to tell
   before they are read, or a change in between is missed.
+- **Signs on the dock** (`signs_host.rs`): the objects that Windows calls are never freed and only set an event, as a late call may still come.
+  Names of networks are never read.
+- **Drawn dock** in the settings: a new part of the dock goes into `parts` in `settings.html` (a test compares them). All changes go
+  through the three text fields below it, so save, undo and errors need nothing of their own.
 - **Pinned apps:** found by the name in the Start menu, as `apps::name_of` gives it for a window. They take the first numbers, so
   windows are numbered after them, whether the app is open or not. Buttons must show keys that work after the leader key.
 - **Places next to the dock** need the whole screen (`screen_at`): a dock that is always shown is not in the part that `screens` gives.

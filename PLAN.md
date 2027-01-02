@@ -462,11 +462,13 @@ A comes first. B is only tried if A is too slow or shows too much, and only as a
   which gets hints
 - [x] Icons the user picks are on the dock (`dock_tray`)
 - [x] Read when asked for, never all the time. Names of icons can be private: not in the log
-- [ ] Network, volume and battery open the quick settings of Windows
+- [x] Network, volume and battery open the quick settings of Windows. The mouse wheel changes the volume. Windows tells about
+  changes; only the strength of Wi-Fi is asked for every 30 seconds
 
 Asked for on 2026-12-31, in the same step:
 
 - [x] A menu for apps and windows on the dock, by right-click and `Shift` with the number
+- [x] A drawn dock in the settings, asked for on 2027-01-02: parts are dragged to where they should be, or moved with keys
 - [ ] Maybe: the recent files that the taskbar shows in its menu. Windows has no official way to read those of other apps
 
 **Done when** a week goes by without reaching for the tray icons of Windows.

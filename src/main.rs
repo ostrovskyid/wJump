@@ -64,6 +64,8 @@ mod search;
 mod select;
 mod sequence;
 mod session;
+mod signs;
+mod signs_host;
 mod settings;
 mod strategy;
 mod sums;

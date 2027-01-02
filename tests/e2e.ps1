@@ -168,6 +168,7 @@ function Caps($c, $mod) {
 function LastText { "$(@((Lines $events) -like 'text:*')[-1])" }
 function LeaderPalette($name) { LeaderHints 'p'; TypeText $name; Tap $ENTER }
 function LeaderHints($keys) { $n = ShownCount; Leader $keys; WaitShown $n }
+function Volume { $l = @(& $Exe --controls | Where-Object { $_ -like '*Volume*Level*' })[0]; if ($l -match 'at: (\d+), muted: false') { [int]$Matches[1] } }
 function Active { [W.U]::GetForegroundWindow() }
 function Left($h) { $r = [int[]]::new(4); [void][W.U]::GetWindowRect($h, $r); $r[0] }
 function OnTop($h) { ([W.U]::GetStyle($h, -20) -band 8) -ne 0 }
@@ -1003,10 +1004,32 @@ try {
     Check 'leader, M shows what needs processor and memory' (OverlayVisible)
     Tap $ESC; Check 'and Esc closes it' (WaitFor { -not (OverlayVisible) } 1000)
     #endregion
+    #region signs
+    # Alone on the left, so their place is known.
+    Reload "taskbar = false`nother_windows = false`nocr_when_empty = false`ndock = on`ndock_left = volume`ndock_middle =`ndock_right = network, battery"
+    $r = [int[]]::new(4); [void](WaitFor { $b = [W.U]::FindWindow('wJumpDock', [NullString]::Value); [void][W.U]::GetWindowRect($b, $r); $r[3] -gt $r[1] } 3000); Start-Sleep -Milliseconds 700
+    [void][W.U]::SetCursorPos($r[0] + 14, ($r[1] + $r[3]) / 2); Start-Sleep -Milliseconds 100
+    function Turn($by) { [W.U]::mouse_event(0x800, 0, 0, $by, [UIntPtr]::Zero); Start-Sleep -Milliseconds 400 }
+    $before = Volume
+    if ($null -eq $before) { 'SKIP  the wheel over the volume, as the sound is off' }
+    else {
+        $by = if ($before -ge 50) { -120 } else { 120 }
+        Turn $by; $changed = Volume; Turn (-$by); $after = Volume
+        if ($after -ne $before) { # an odd one: the keys for the volume go in steps of two
+            Leader 'J'; [void](WaitFor { OverlayVisible } 1500)
+            foreach ($i in 1..[Math]::Abs($after - $before)) { Down $SHIFT; Tap $(if ($after -lt $before) { 0x4C } else { 0x48 }); Up $SHIFT; Start-Sleep -Milliseconds 150 }
+            Tap $ESC; [void](WaitFor { -not (OverlayVisible) } 1000)
+        }
+        Check "the wheel over the volume changes it ($before, $changed, $after, $(Volume))" ($changed -ne $before -and [Math]::Abs($after - $before) -le 1 -and (Volume) -eq $before)
+    }
+    [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0)
+    $open = WaitFor { (Active) -ne $hwnd } 3000; Start-Sleep -Milliseconds 900
+    if ($open) { Tap $ESC }
+    Check "a click opens the quick settings of Windows, and Esc leaves them" ($open -and (WaitFor { (Active) -eq $hwnd } 2000))
+    #endregion
     #region controls
     # Only the volume, by one percent and back, and only if it is on: a change ends mute.
     Reload "taskbar = false`nother_windows = false`nocr_when_empty = false"
-    function Volume { $l = & $Exe --controls | Where-Object { $_ -like '*Volume*Level*' } | Select-Object -First 1; if ($l -match 'at: (\d+), muted: false') { [int]$Matches[1] } }
     $before = Volume
     if ($null -eq $before) { 'SKIP  the control panel, as the sound is off' }
     else {
