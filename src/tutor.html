@@ -283,7 +283,7 @@ const LESSONS = [
     { need: ['key_drag'], ...withPractice('<div class="many"><button id="box" class="go">Box</button></div>'), say: () => `Drag the box into the other window: press ${key('key_drag')}, ${hint('the box')}, then press the letter of "wJump practice" and <kbd>Space</kbd>.`, more: 'Space drops it in the middle. Zoom in first with the keys of the grid for another place.',
       watch: (on, ok) => { let from = false; on('mousedown', e => from = e.target.id === 'box'); on('mouseup', () => from && post('dropped')); on('practice', e => e.detail === 'dropped' && from && ok()); } },
     { need: ['alt_tab'], ...withPractice('<p class="big">Hold Alt</p>'), say: () => `Go to "wJump practice" with <kbd>Alt+Tab</kbd>: keep <kbd>Alt</kbd> down and press its letter.`, more: 'Tab goes on in the list, and letting go of Alt goes to the chosen one.', watch: (on, ok) => on('blur', ok) },
-    { need: ['key_switch', 'other_desktop'], ...withPractice('<p class="big">Send it away</p>'), say: () => `Send "wJump practice" to desktop ${has.other_desktop} without going there: press ${has.switch ? key('switch') : key('key_switch')}, <kbd>${has.other_desktop}</kbd> and its letter. <kbd>Esc</kbd> closes the list.`, watch: (on, ok) => on('practice', e => e.detail === 'away' && ok()) },
+    { need: ['key_switch', 'other_desktop'], ...withPractice('<p class="big">Send it away</p>'), say: () => `Send "wJump practice" to desktop ${has.other_desktop} without going there: press ${has.switch ? key('switch') : key('key_switch')}, <kbd>${has.other_desktop}</kbd> and its letter. <kbd>Esc</kbd> closes the list.`, more: () => `The active window goes away with ${key('key_send_away')} and the number of a desktop.`, watch: (on, ok) => on('practice', e => e.detail === 'away' && ok()) },
     { need: ['key_switch'], ...withPractice('<p class="big">Close the other one</p>'), say: () => `Close "wJump practice" from the list: press ${has.switch ? key('switch') : key('key_switch')}, then its letter with <kbd>Shift</kbd>. <kbd>Esc</kbd> closes the list.`, watch: (on, ok) => on('practice', e => e.detail === 'closed' && ok()) },
     { need: ['key_on_top'], ...withPractice(watchWindow), say: () => `Keep this window above all others: ${key('key_on_top')}. Then press the same keys again, so it no longer stays there.`, watch: (on, ok) => { let was = false; on('placed', e => { if (e.detail[5]) was = true; else if (was) ok(); }); } },
     { need: ['key_layouts'], scene: watchWindow, say: () => `Windows has layouts of its own: press ${key('key_layouts')}. Type the number on an empty layout, then the one of a place in it.`, more: 'Layouts that show apps move those windows as well, with one number. If Windows offers windows for the rest, Esc closes that.', watch: (on, ok) => { const from = where; on('placed', e => !e.detail[4] && [0, 1, 2, 3].some(i => !near(e.detail[i], from[i])) && ok()); } },
@@ -314,7 +314,7 @@ function go() {
   $('step').style.width = 100 * at / lesson.steps.length + '%';
   $('task').className = 'card';
   const tell = more => $('task').innerHTML = `<p>${s.say()}</p>` + (more ? `<p>${more}</p>` : '');
-  tell(s.more); $('scene').innerHTML = s.scene;
+  tell(typeof s.more === 'function' ? s.more() : s.more); $('scene').innerHTML = s.scene;
   if (s.after) control.signal.addEventListener('abort', s.after);
   // On the window, so that nothing in the scene looks clickable that isn't.
   const on = (type, run) => addEventListener(type, run, { capture: true, signal: control.signal });

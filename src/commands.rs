@@ -88,6 +88,7 @@ pub enum Command {
     DesktopRight,
     TakeLeft,
     TakeRight,
+    SendAway,
     AddDesktop,
     CloseDesktop,
     /// Only in the palette, without a key.
@@ -198,6 +199,7 @@ pub const COMMANDS: &[Info] = &[
     info(Command::DesktopRight, Group::Desktops, "key_desktop_right", 'l', "Go to the desktop on the right"),
     info(Command::TakeLeft, Group::Desktops, "key_take_left", 'H', "Take this window to the left"),
     info(Command::TakeRight, Group::Desktops, "key_take_right", 'L', "Take this window to the right"),
+    info(Command::SendAway, Group::Desktops, "key_send_away", 's', "Send this window away, stay here"),
     info(Command::AddDesktop, Group::Desktops, "key_add_desktop", 'n', "New desktop"),
     info(Command::CloseDesktop, Group::Desktops, "key_close_desktop", 'x', "Close this desktop, keep its windows"),
     info(Command::VolumeDown, Group::Sound, "key_volume_down", 'j', "Quieter"),

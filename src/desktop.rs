@@ -231,6 +231,26 @@ pub fn windows_elsewhere() -> Vec<(Window, String)> {
     found.collect()
 }
 
+/// Moves a window to another virtual desktop, and stays. Windows leaves it the focus although nobody sees it any more, so
+/// the next window here gets that, or the desktop itself.
+pub fn send_away(hwnd: HWND, to: To) -> Result<Option<&'static str>> {
+    if is_shell(hwnd) {
+        return Ok(Some("No window is active"));
+    }
+    let all = virtual_desktop::Desktops::read();
+    if all.find(to) == Some(all.current) {
+        return Ok(Some("The window is on this desktop"));
+    }
+    let had_focus = is_active(hwnd);
+    let result = virtual_desktop::move_window(hwnd, to)?;
+    if result.is_none() && had_focus {
+        let belongs = |h: HWND| unsafe { GetAncestor(h, GA_ROOTOWNER) } == hwnd;
+        let next = on_screen().into_iter().find(|&h| is_app_window(h) && !is_shell(h) && !belongs(h));
+        focus(next.unwrap_or_else(|| unsafe { GetShellWindow() }))?;
+    }
+    Ok(result)
+}
+
 /// Moves a window to another virtual desktop and goes there with it.
 pub fn take_along(hwnd: HWND, to: To) -> Result<Option<&'static str>> {
     if is_shell(hwnd) {

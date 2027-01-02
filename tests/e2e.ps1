@@ -399,7 +399,7 @@ try {
     1..3 | ForEach-Object { LeaderHints 's'; Tap $ESC; Start-Sleep -Milliseconds 60 }
     Check 'the commands that are used are counted' (WaitFor { (Lines "$dir\config.usage") -match '^key_scroll ([3-9]|\d\d)' } 1500)
     LeaderHints 'i'; Start-Sleep -Milliseconds 100; TypeText 'qq'
-    Check 'leader, i goes to the text field' (WaitFor { @((Lines $events) -like 'text:*qq*').Count -gt 0 } 1500)
+    Check 'leader, i goes to the text field' (WaitFor { @((Lines $events) -match '^text:.*\S\S').Count -gt 0 } 1500) # in any keyboard layout
     $n = (Count 'click:Alpha') - 1
     LeaderHints 'r'; $shown = ShownCount; TypeLabel $l; WaitShown $shown; TypeLabel $l; WaitShown ($shown + 1); Tap $ESC
     Check 'leader, r clicks one item after another' (WaitFor { (Count 'click:Alpha') -eq $n + 3 } 1500)
@@ -1200,6 +1200,13 @@ try {
         Check "leader, d takes the window to another desktop ($go)" (WaitFor { (Current) -ne $start -and (Active) -eq $first } 2500)
         Leader "d$($return.ToUpper())"
         Check 'and brings it back' (WaitFor { (Current) -eq $start -and (Active) -eq $first } 2500)
+        $number = 1 + [Array]::IndexOf(@(0..($ids.Count / 16 - 1) | ForEach-Object { [guid]::new([byte[]]$ids[($_ * 16)..($_ * 16 + 15)]).ToString() }), $start)
+        $beside = $number + $(if ($go -eq 'l') { 1 } else { -1 }); Leader "ds$beside"
+        $sent = WaitFor { Cloaked $first } 2500; Start-Sleep -Milliseconds 600
+        Check "leader, d, s sends the window there, and the user stays ($number to $beside, sent $sent, stayed $((Current) -eq $start), active $((Active) -eq $first))" ($sent -and (Current) -eq $start -and (Active) -ne $first)
+        $hwnd = Active; Leader "d$go"; [void](WaitFor { (Current) -ne $start } 2500); Start-Sleep -Milliseconds 500
+        $hwnd = $first; FocusTarget; Leader "d$($return.ToUpper())"
+        [void](WaitFor { (Current) -eq $start -and (Active) -eq $first } 2500); Start-Sleep -Milliseconds 300
         Leader "d$go"
         $away = WaitFor { (Current) -ne $start } 2500; Start-Sleep -Milliseconds 500
         $hwnd = Active; Leader "d$return"

@@ -335,6 +335,7 @@ also into `preview()` there; `overlay.rs` gets the settings through `set_look`.
   one window for each settings file (`wJumpFile`), so tests and the user's own window don't meet.
 - **Going several desktops:** one step at a time, each after the last has arrived (`step_on`). Windows drops those that come too early.
   A window that gets the focus from an empty desktop doesn't bring its desktop along, so `follow` goes there.
+- **Sending the active window away** goes through `desktop::send_away`: Windows leaves the focus in it, so typing would go where nobody looks.
 - **Look:** the dock is one full bar, never groups or pills. `edge` and `indent` in `overlay.rs` follow the round corners. A note with
   a tab in it is two columns. `dock_style = classic` must keep looking as before.
 - **Clipboard history:** `to_keep` in `clipboard.rs` decides before anything is read whether an app marked it as private. All that wJump puts

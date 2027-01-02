@@ -43,6 +43,8 @@ pub enum Mode {
     Leader(Group),
     /// Waiting for the letter of one of these, to set it or to use it.
     Letter { of: Slot, set: bool },
+    /// Waiting for the number of the desktop that gets this window.
+    SendAway,
     /// Waiting for the key that this item gets.
     GiveKey(usize),
     Mouse,
@@ -132,6 +134,8 @@ pub enum Effect {
     GoToDesktop(To),
     /// Move the window there and follow it.
     TakeToDesktop(To),
+    /// The user stays here.
+    SendToDesktop(To),
     AddDesktop,
     CloseDesktop,
     SetMark(char),
@@ -215,7 +219,7 @@ impl Effect {
         matches!(
             self,
             End | Fail(_) | Beside(_) | Carry { .. } | Sound { ends: true, .. } | Click(..) | OpenMenu(..) | Drag(..) | RunMenu(_) | GoToTab(..) | Extension(..) | Line(..) | Window(_) | FocusWindow(_)
-                | GoToDesktop(_) | TakeToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | WindowsPage(_) | GoToProgram(_) | Timer(_) | Focus | CopyColor | OpenCopied | Put(..) | ForgetCopied | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | OpenLink(..) | File(..) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
+                | GoToDesktop(_) | TakeToDesktop(_) | SendToDesktop(_) | AddDesktop | CloseDesktop | SetMark(_) | GoToMark(_) | SaveScene(_) | PutScene(_) | GoBack | GoToWaiting | ActOnNow | ToggleTaskbar | WindowsPage(_) | GoToProgram(_) | Timer(_) | Focus | CopyColor | OpenCopied | Put(..) | ForgetCopied | GiveKey(..) | Copy(_) | Report(_) | SelectText(..) | GoogleText(..) | ClickHereAndEnd | FixLayout | OpenTutor | Record | Play(_) | Launch(..) | OpenPage(_) | OpenLink(..) | File(..) | Power(_) | Dock(_) | RunDockMenu(..) | HandOver(_)
         )
     }
 }
@@ -412,6 +416,8 @@ impl Session {
             Command::DesktopRight => Effect::GoToDesktop(To::Right),
             Command::TakeLeft => Effect::TakeToDesktop(To::Left),
             Command::TakeRight => Effect::TakeToDesktop(To::Right),
+            Command::SendAway if self.desktops < 2 => Effect::Fail("There is only one desktop"),
+            Command::SendAway => self.show_mode(Mode::SendAway),
             Command::AddDesktop => Effect::AddDesktop,
             Command::CloseDesktop => Effect::CloseDesktop,
             Command::Mark => self.show_mode(Mode::Letter { of: Slot::Mark, set: true }),
@@ -524,6 +530,7 @@ impl Session {
                 self.keys.group(group).count() + more + 1
             }
             Mode::Letter { of, set: false } => self.saved(of).len(),
+            Mode::SendAway => self.desktops,
             _ => 0,
         }
     }
@@ -553,6 +560,7 @@ impl Session {
     fn run_row(&mut self, row: usize, press: Press) -> Option<Effect> {
         let group = match self.mode {
             Mode::Leader(group) => group,
+            Mode::SendAway => return Some(Effect::SendToDesktop(To::Number(row))),
             Mode::Letter { of, .. } => return self.saved(of).get(row).map(|&letter| use_letter(of, letter)),
             _ => return None,
         };
@@ -891,7 +899,7 @@ impl Session {
                 switcher.selected = index;
                 self.key(enter, step)
             }
-            (Under::Row(row), Mode::Leader(_) | Mode::Letter { .. }) => self.run_row(row, enter),
+            (Under::Row(row), Mode::Leader(_) | Mode::Letter { .. } | Mode::SendAway) => self.run_row(row, enter),
             _ => None,
         }
     }
@@ -1072,15 +1080,20 @@ impl Session {
                 }
                 scroll::Outcome::Area(n) => (n < self.elements.len()).then(|| self.start_scroll(n)),
             },
-            Mode::Leader(_) | Mode::Letter { .. } if matches!(press.key, Key::Up | Key::Down) => self.choose(press),
+            Mode::Leader(_) | Mode::Letter { .. } | Mode::SendAway if matches!(press.key, Key::Up | Key::Down) => self.choose(press),
             Mode::Leader(group) if press.repeat => {
                 // Only the volume goes on while its key is held.
                 let command = self.keys.find(*group, press.command_key()?);
                 command.filter(|c| matches!(c, Command::VolumeDown | Command::VolumeUp)).map(|c| self.command(c))
             }
-            Mode::Letter { .. } if press.repeat => None,
-            Mode::Leader(_) | Mode::Letter { .. } if matches!(press.key, Key::Enter | Key::Right) => self.choose(press),
-            Mode::Leader(_) | Mode::Letter { .. } if press.key == Key::Escape => Some(Effect::End),
+            Mode::Letter { .. } | Mode::SendAway if press.repeat => None,
+            Mode::Leader(_) | Mode::Letter { .. } | Mode::SendAway if matches!(press.key, Key::Enter | Key::Right) => self.choose(press),
+            Mode::Leader(_) | Mode::Letter { .. } | Mode::SendAway if press.key == Key::Escape => Some(Effect::End),
+            Mode::SendAway => match press.key {
+                Key::Digit(n) => Some(Effect::SendToDesktop(To::Number(n as usize - 1))),
+                Key::Backspace | Key::Left => Some(self.show_mode(Mode::Leader(Group::Desktops))),
+                _ => None,
+            },
             Mode::Leader(Group::Windows | Group::Desktops | Group::Sound) if matches!(press.key, Key::Backspace | Key::Left) => {
                 Some(self.show_mode(Mode::Leader(Group::Main)))
             }
@@ -2102,6 +2115,15 @@ mod tests {
         let mods = Mods { shift: true, ..Default::default() };
         let press = Press { key: Key::Digit(1), text: None, mods, repeat: false };
         assert_eq!(s.key(press, STEP), Some(TakeToDesktop(To::Number(0))));
+        let away = |desktops, typed| {
+            let (mut s, _) = after_leader("d");
+            s.desktops = desktops;
+            keys(&mut s, typed)
+        };
+        assert_eq!(away(3, "s2"), [Redraw, SendToDesktop(To::Number(1))]);
+        assert_eq!(away(3, "s↓↓\n").last(), Some(&SendToDesktop(To::Number(1))));
+        assert_eq!(away(3, "s←l").last(), Some(&GoToDesktop(To::Right)), "back to the commands");
+        assert!(matches!(away(1, "s")[..], [Fail(_)]));
     }
 
     #[test]

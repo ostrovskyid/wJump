@@ -418,10 +418,11 @@ How often each was used is kept in `config.usage`, next to the settings.
 | `w`, then `w` + letter | put all windows back as saved |
 | `d`, then `h` `l` or `1`-`9` | go to another virtual desktop |
 | `d`, then `H` `L` or `Shift` + number | take the window along to that desktop |
+| `d`, then `s` + number | send the window to that desktop and stay here |
 | `d`, then `n` / `x` | new desktop / close this one, keeping its windows |
 | `'` + letter | go to a marked window |
 
-To send a window to another desktop and stay where you are: open its menu on the dock (leader key, then `Shift` + its number) and press
+`d`, `s` and a number sends the active window to another desktop while you stay. For a window that isn't active, open its menu on the dock (leader key, then `Shift` + its number) and press
 the number of the desktop. In the window switcher, press that number and then the window's letter.
 
 `p` also finds windows on other desktops. Taking a window along needs Windows 11 24H2 or later.

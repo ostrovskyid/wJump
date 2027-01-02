@@ -1059,7 +1059,7 @@ impl App {
             D::Minimize if desktop::is_minimized(hwnd) => desktop::focus(hwnd).map(|_| None),
             D::Minimize => desktop::command(hwnd, Command::Minimize),
             D::Maximize => desktop::command(hwnd, Command::Maximize),
-            D::Send(number) => virtual_desktop::move_window(hwnd, virtual_desktop::To::Number(number)),
+            D::Send(number) => desktop::send_away(hwnd, virtual_desktop::To::Number(number)),
             D::Close => desktop::close(hwnd),
             // Each can ask to save first.
             D::CloseAll => windows.iter().map(|&w| desktop::close(HWND(w as _))).try_fold(None, |why, one| Ok(why.or(one?))),
@@ -1969,6 +1969,10 @@ impl App {
                 self.end();
                 self.desktop_done(target, desktop::take_along(target, to));
             }
+            Effect::SendToDesktop(to) => {
+                self.end();
+                self.desktop_done(target, desktop::send_away(target, to));
+            }
             Effect::AddDesktop => {
                 self.end();
                 self.report("new desktop", action::add_desktop());
@@ -2590,7 +2594,7 @@ impl App {
                 }
                 Some(Effect::ScrollVertical(if down { step } else { -step }))
             }
-            Mode::Search(_) | Mode::Switch(_) | Mode::Leader(_) | Mode::Letter { .. } => {
+            Mode::Search(_) | Mode::Switch(_) | Mode::Leader(_) | Mode::Letter { .. } | Mode::SendAway => {
                 let key = if down { Key::Down } else { Key::Up };
                 r.session.key(Press { key, text: None, mods: Mods::default(), repeat: false }, step)
             }
@@ -3044,6 +3048,19 @@ impl App {
                 let ask = "Press a letter or 1-9: it will always be the hint of this item    Backspace  take it away    Esc";
                 items.extend(self.overlay.line(target, ask));
                 items
+            }
+            Mode::SendAway => {
+                let all = Desktops::read();
+                let mut rows = vec![Row { text: "Send this window to".into(), dim: true, ..Default::default() }];
+                rows.extend((0..s.desktops).map(|i| Row {
+                    key: (i + 1).to_string(),
+                    text: all.name(i),
+                    note: if i == all.current { "here".into() } else { Default::default() },
+                    selected: s.row == Some(i),
+                    pick: Some(Under::Row(i)),
+                    ..Default::default()
+                }));
+                self.overlay.columns(target, rows).unwrap_or_default()
             }
             &Mode::Letter { of, set } => {
                 let ask = match (of, set) {
